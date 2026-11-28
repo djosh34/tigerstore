@@ -1032,11 +1032,11 @@ func (r *revisionOrder) lowestAfter(t int64) int64 {
 }
 
 // boundAt is the highest header revision of an acked op that returned
-// before time t, or 1.
+// before time t, or the revision the history starts from (#772).
 func (r *revisionOrder) boundAt(t int64) int64 {
 	n := sort.Search(len(r.returns), func(k int) bool { return r.returns[k] >= t })
 	if n == 0 {
-		return 1
+		return max(r.first, 1)
 	}
 	return r.highest[n-1]
 }
