@@ -58,6 +58,7 @@ func TestALaggingFollowersEntriesOutOfThePageCacheAreReadOffTheLoop(t *testing.T
 	for _, e := range ents[:30] {
 		s.letGo(e)
 	}
+	s.applied = 40
 	dropPageCache(t, dir)
 
 	got, err := s.Entries(5, 41, 1<<20)
@@ -108,6 +109,7 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	for _, e := range ents[:6] {
 		s.letGo(e)
 	}
+	s.applied = 10
 	l.away = s.ents[3].off - walEntHdr // entries 4 on
 	got, err := s.Entries(2, 11, 1000)
 	if err != nil {
@@ -172,6 +174,32 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	s.applySnapshot(&pb.SnapshotMetadata{Index: new(uint64(20)), Term: new(uint64(2)), ConfState: &pb.ConfState{}}, "c")
 	if len(s.fetched) != 0 || s.fetchedBytes != 0 || len(s.fetchedOrder) != 0 {
 		t.Fatalf("a snapshot left fetched %v, %d bytes", s.fetchedOrder, s.fetchedBytes)
+	}
+}
+
+// Entries answers in full for the entries past the applied index, those
+// a start let go before it applied them too, out of the page cache or
+// not: Raft's scan of them for a membership change panics on a short
+// answer ("got 0 entries"), as gosim's TestLeaseFreeForkTrace did. Up to
+// it, the answer stops at the first out of the page cache.
+func TestUnappliedEntriesAreAnsweredInFull(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	var ents []*pb.Entry
+	for i := uint64(1); i <= 6; i++ {
+		ents = append(ents, testEntry(i, 1, strings.Repeat("u", 100)))
+	}
+	storeEntries(t, s, l.memLog, ents...)
+	for _, e := range ents {
+		s.letGo(e)
+	}
+	s.trim(2, 1<<62)
+	got, err := s.Entries(3, 7, 1<<20)
+	if err != nil || len(got) != 4 || len(s.away) != 0 || s.failed != nil {
+		t.Fatalf("Entries of unapplied let-go entries out of the page cache: %d entries, away %v, %v %v; want 4, none away", len(got), s.away, err, s.failed)
+	}
+	if got, err := s.Entries(1, 7, 1<<20); err != nil || len(got) != 0 || fmt.Sprint(s.away) != "[1 2]" {
+		t.Fatalf("Entries of applied let-go entries out of the page cache: %d entries, away %v, %v; want none, 1 and 2 away", len(got), s.away, err)
 	}
 }
 

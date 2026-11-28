@@ -52,6 +52,14 @@ type logStorage struct {
 	// in fetching under way. fetched are the entries read, kept for
 	// Raft's next ask: fetchedBytes of their data, within fetchedMax, and
 	// counted in what trim keeps within heldMax (#704).
+	// applied is the node's applied index at the last trim, between
+	// turns, where Raft's is the same; Raft's never goes below it. Only
+	// entries up to it are read with noWait: Raft reads those but for a
+	// follower's append, which takes a short answer. Its scan of the
+	// unapplied entries for a membership change panics on one, and after
+	// a start the entries the log held are let go before they are applied
+	// (gosim's TestLeaseFreeForkTrace).
+	applied      uint64
 	away         []uint64
 	fetching     map[uint64]bool
 	fetched      map[uint64]*pb.Entry
@@ -144,10 +152,11 @@ func (s *logStorage) Entries(lo, hi, maxSize uint64) ([]*pb.Entry, error) {
 }
 
 // noteAway notes the let-go entries from lo, before hi and within maxSize
-// bytes but for the first, for the loop to read off it.
+// bytes but for the first, for the loop to read off it: those up to
+// applied, which alone Entries answers short for.
 func (s *logStorage) noteAway(lo, hi, maxSize uint64) {
 	var size uint64
-	for i := lo; i < hi; i++ {
+	for i := lo; i < min(hi, s.applied+1); i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		size += uint64(e.n) + 16
 		if i > lo && size > maxSize {
@@ -239,7 +248,7 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		// read off it (node.fetchEntries). Read here, the leader's loop
 		// stood 1.5 s in a pread behind checkpoints' writes (#704).
 		read := s.log.read
-		if r, ok := s.log.(noWaitReader); ok {
+		if r, ok := s.log.(noWaitReader); ok && i <= s.applied {
 			read = r.readNoWait
 		}
 		if err := read(rec, e.off-walEntHdr); errors.Is(err, errAway) {
@@ -390,10 +399,9 @@ func (s *logStorage) letGo(ent *pb.Entry) {
 // heldMax of their data, those fetched too, as long as they are applied
 // and their appends' responses are stepped: up to applied, and with their
 // data before stable in the log. It runs between turns, where Raft's
-// applied index is the node's: Raft reads no entry it let go but for a
-// follower's append (hasUnappliedConfChanges scans from its applied on),
-// which takes a short answer of Entries (#704).
+// applied index is the node's, and notes it (applied).
 func (s *logStorage) trim(applied uint64, stable int64) {
+	s.applied = max(s.applied, applied)
 	for i := max(s.trimmed, s.snapIndex+1); i <= s.lastIndex() && s.held+s.fetchedBytes > s.heldMax; i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		if i > applied || e.off+int64(e.n) > stable {
