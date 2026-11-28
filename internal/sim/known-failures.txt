@@ -10,3 +10,5 @@
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
 TestScenarios 492 https://github.com/djosh34/tigerstore/issues/799
+TestScenarios 323 https://github.com/djosh34/tigerstore/issues/866
+TestScenarios 1981 https://github.com/djosh34/tigerstore/issues/866
