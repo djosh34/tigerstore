@@ -157,7 +157,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 			return err
 		}
 	}
-	st, err := newStore()
+	st, err := newStoreFor(old.budget)
 	if err != nil {
 		_ = f.Close()
 		return err

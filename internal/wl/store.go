@@ -185,13 +185,17 @@ type store struct {
 }
 
 // The store's tables reserve their room once (maxKeys, maxHist, keyArena,
-// slabBytes: sys_os.go, sys_sim.go); the indexes double.
+// slabFor: sys_os.go, sys_sim.go); the indexes double.
 const (
 	hashStart = 1 << 20 // the hash index's first size, which doubles
 	dirStart  = 1 << 14 // the directory index's first size, which doubles
 )
 
-func newStore() (*store, error) {
+func newStore() (*store, error) { return newStoreFor(0) }
+
+// newStoreFor makes a store for a node of budget bytes, 0 for none, whose
+// slab reserves room for the records the budget may keep (slabFor).
+func newStoreFor(budget int64) (*store, error) {
 	st := &store{
 		tag:    new(byte),
 		rev:    1, // etcd's empty store is at revision 1
@@ -210,7 +214,7 @@ func newStore() (*store, error) {
 	if st.kmem, err = newSlab(keyArena); err != nil {
 		return nil, err
 	}
-	if st.slab, err = newSlab(slabBytes); err != nil {
+	if st.slab, err = newSlab(slabFor(budget)); err != nil {
 		return nil, err
 	}
 	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
@@ -613,7 +617,7 @@ func (st *store) setBudget(budget, mapped int64) {
 // outside Go's heap as they grow. Its freed slots stay mapped, but letting
 // records go never unmaps them: the limit is on the records alone, and
 // the freed slots are taken again before the slab grows. The limit is at
-// most half the slab, whose size is fixed (slabBytes): past it the slab
+// most half the slab, whose size is fixed (slabFor): past it the slab
 // filled before the records let go, and the node stopped (#776). The
 // slab's top then has room to grow past the limit with freed slots of
 // other sizes before shrinkSlab brings it down (topMax).
@@ -647,13 +651,14 @@ func (st *store) goLimit() int64 {
 }
 
 // shrinkSlab gives the slab's memory past its limit back to the system,
-// once its top grew past the limit by a 32nd of the budget. A freed slot
-// stays mapped and resident, so the slab kept the most it ever held while
-// the tables, which grow with the keys, lowered its limit: a node with a
-// 560 MiB budget, past-ram's, reached 658 MB and its cgroup killed it.
-// The records whose slots end past the page the limit falls in are let
-// go, as fit lets records go, and built again from the log when read; the
-// slab's top comes down to that page, and the pages past it go back.
+// once its top grew past topMax: the limit and a 32nd of the budget. A
+// freed slot stays mapped and resident, so the slab kept the most it ever
+// held while the tables, which grow with the keys, lowered its limit: a
+// node with a 560 MiB budget, past-ram's, reached 658 MB and its cgroup
+// killed it. The records whose slots end past the page the limit falls
+// in are let go, as fit lets records go, and built again from the log
+// when read; the slab's top comes down to that page, and the pages past
+// it go back, or to the slab's bottom once it holds no record (slab.shrink).
 func (st *store) shrinkSlab() {
 	if st.budget == 0 || int64(st.slab.top) <= st.topMax() {
 		return

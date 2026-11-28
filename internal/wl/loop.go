@@ -189,7 +189,7 @@ func run(ctx context.Context, cfg Config) error {
 		peers = append(peers, raft.Peer{ID: m.ID, Context: ccContext(0, 0, &mem)})
 		n.seed = append(n.seed, mem)
 	}
-	if n.st, err = newStore(); err != nil {
+	if n.st, err = newStoreFor(cfg.MemoryBudget); err != nil {
 		return err
 	}
 	n.fwd = make([]fwdBatch, fwdSlots)
