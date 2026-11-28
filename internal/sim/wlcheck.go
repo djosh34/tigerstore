@@ -282,6 +282,17 @@ func (s *Sim) survivorReads(live []*node) error {
 // lease renewal's batch commit. An entry committed before the loss may
 // still apply after it: a survivor can learn its commit late.
 func (s *Sim) checkUnavailable(res *Result) error {
+	s.mu.Lock()
+	own := s.lossWrite
+	s.mu.Unlock()
+	if own.tried && own.err == nil {
+		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms succeeded", s.quorumLostAt/Millisecond)
+	}
+	for _, op := range res.Log {
+		if p, ok := op.(*pb.PutRequest); ok && string(p.Key) == lossKey {
+			return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms is in the committed log", s.quorumLostAt/Millisecond)
+		}
+	}
 	writes := 0
 	for _, r := range res.History {
 		if r.Call <= s.quorumLostAt || !needsQuorum(r.req) {
@@ -300,6 +311,36 @@ func (s *Sim) checkUnavailable(res *Result) error {
 }
 
 // isWrite reports whether req changes the store, which needs a quorum.
+// lossKey is the key of the run's own write after a quorum loss.
+const lossKey = "/quorum-lost/write"
+
+// writeAfterLoss writes lossKey through a node still up, a second after
+// the cluster lost its quorum: it must fail and stay out of the log
+// (checkUnavailable), and a run whose clients tried no write after the
+// loss still checks one (#772). With no node left it tries none.
+func (s *Sim) writeAfterLoss() {
+	if !s.sleep(Second) {
+		return
+	}
+	s.mu.Lock()
+	var up *node
+	for _, n := range s.nodes {
+		if !n.out() && n.proc != nil {
+			up = n
+			break
+		}
+	}
+	s.mu.Unlock()
+	if up == nil {
+		return
+	}
+	_, err := s.call(up, &pb.PutRequest{Key: []byte(lossKey), Value: []byte("after the loss")}, s.cfg.ClientTimeout)
+	s.mu.Lock()
+	s.lossWrite.tried, s.lossWrite.err = true, err
+	s.tracef("unavailable: the run's own write after the loss, through node %d: %v", up.id, err)
+	s.mu.Unlock()
+}
+
 // needsQuorum reports whether a call can succeed only with a quorum: a
 // write, a Txn, whose reads are linearizable, a linearizable read, which
 // a ReadIndex round answers, or a lease renewal, which wl replicates in a

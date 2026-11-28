@@ -30,3 +30,21 @@ func TestNoCallThatNeedsAQuorumSucceedsAfterItsLoss(t *testing.T) {
 		t.Errorf("a serializable read after the loss failed: %v", err)
 	}
 }
+
+// The run's own write after a quorum loss must fail and stay out of the
+// committed log, so that a run whose clients tried no write after the
+// loss still checks one (#772).
+func TestTheRunsOwnWriteAfterALossMustFail(t *testing.T) {
+	s := &Sim{t0: time.Now(), quorumLostAt: 10 * Second}
+	s.lossWrite.tried = true
+	if s.checkUnavailable(&Result{}) == nil {
+		t.Error("the run's own write after the loss succeeded, and the check passed")
+	}
+	s.lossWrite.err = errClientTimeout
+	if err := s.checkUnavailable(&Result{}); err != nil {
+		t.Errorf("the run's own write timed out, and the check failed: %v", err)
+	}
+	if s.checkUnavailable(&Result{Log: []proto.Message{&pb.PutRequest{Key: []byte(lossKey)}}}) == nil {
+		t.Error("the run's own write is in the committed log, and the check passed")
+	}
+}
