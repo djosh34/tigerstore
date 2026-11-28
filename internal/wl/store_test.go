@@ -660,3 +660,18 @@ func TestKeysOnlyRangesReadNoValue(t *testing.T) {
 		t.Fatalf("a keys-only range sorted by value: %d values read, %v", st.loads-loads, err)
 	}
 }
+
+// With no budget the stats line shows the slab's limit off, not the
+// number below zero relimit computes, which nothing reads (#916).
+func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
+	st, _ := newTestStore(t)
+	defer func() { _ = st.close() }()
+	st.setBudget(0, 0)
+	if got := st.limitText(); got != "off" {
+		t.Fatalf("with no budget the limit shows %q, want off", got)
+	}
+	st.setBudget(256<<20, 0)
+	if got, want := st.limitText(), fmt.Sprintf("%d MB", st.limit>>20); got != want || st.limit <= 0 {
+		t.Fatalf("with a budget of 256 MiB the limit shows %q, want %q above 0", got, want)
+	}
+}
