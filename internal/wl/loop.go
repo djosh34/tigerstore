@@ -60,8 +60,12 @@ type loop struct {
 	// waitScratch is serveWaiting's.
 	waitScratch []*client
 
-	// ctx is done once the node stops: it ends the goroutines the node
-	// started (goes), which the stop then waits for (#819).
+	// stop is Run's context: once it is done the node stops, after a
+	// leader's leave. ctx is done once the loop stopped, or Run returned
+	// for another reason: it ends the goroutines the node started (goes),
+	// which shut then waits for (#819). Until then they serve, through a
+	// leave too (#942).
+	stop   context.Context
 	ctx    context.Context
 	cancel context.CancelFunc
 	goes   sync.WaitGroup
@@ -134,7 +138,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err := cfg.check(); err != nil {
 		return err
 	}
-	// A node that fails stops its goroutines as one that is stopped does.
+	// What the start runs ends when Run returns, failed or stopped.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sys, err := newSysEnv(&cfg)
@@ -305,7 +309,9 @@ func run(ctx context.Context, cfg Config) error {
 	if err := n.sys.epollCtl(l.epfd, unix.EPOLL_CTL_ADD, n.wal.wakeFD, unix.EPOLLIN, evFsync); err != nil {
 		return err
 	}
-	l.ctx, l.cancel = ctx, cancel
+	l.stop = ctx
+	l.ctx, l.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	defer l.cancel()
 	// The node's own client dials a TLS client listener, or a plain one
 	// when the node has none.
 	selfLn := slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners)[0]
@@ -349,10 +355,13 @@ func run(ctx context.Context, cfg Config) error {
 	up = true
 	defer l.shut(slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners, cfg.PeerListeners)...)
 	l.goes.Go(func() {
-		<-ctx.Done()
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.wake()
+		select {
+		case <-ctx.Done():
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.wake()
+		case <-l.ctx.Done():
+		}
 	})
 	for _, ln := range cfg.ClientListeners {
 		l.goes.Go(func() { l.accept(ln, cliTLS, kindClient, logger) })
@@ -620,7 +629,7 @@ func (l *loop) handOver(h *handoff) {
 var testLoops func(id uint64, l *loop)
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
-// its context is done and, if it leads, it has no one to hand the
+// Run's context (stop) is done and, if it leads, it has no one to hand the
 // leadership to (leave). The wake is read before the stop is looked at. A
 // cancel writes its wake after its context is done, so either the read
 // takes it and the check sees the cancel, or it comes after the read and
@@ -629,7 +638,7 @@ var testLoops func(id uint64, l *loop)
 func (l *loop) wakeStops() bool {
 	var b [8]byte
 	_, _ = sysRead(l.hoFD, b[:])
-	if l.ctx.Err() != nil && l.leaveBy.IsZero() && !l.leave() {
+	if l.stop.Err() != nil && l.leaveBy.IsZero() && !l.leave() {
 		return true
 	}
 	if f := testAfterStopCheck.Load(); f != nil {
@@ -1113,9 +1122,9 @@ func (l *loop) run() error {
 			return n.stopErr
 		}
 		// A leave also ends once the connection to the peer it hands the
-		// leadership to is gone. Its dials ended with the stop, so it never
-		// comes back: as for a process the simulator kills, whose network
-		// it cuts, and whose restart waits for this Run (#937's ci).
+		// leadership to is gone, without waiting for a dial again: as for
+		// a process the simulator kills, whose network it cuts, and whose
+		// restart waits for this Run (#937's ci).
 		if !l.leaveBy.IsZero() && (n.lead != 0 && n.lead != n.id || n.now.After(l.leaveBy) || n.peersOut[l.leaveTo] == nil) {
 			return errStopped
 		}
