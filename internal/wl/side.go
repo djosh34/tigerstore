@@ -389,6 +389,35 @@ func (l *loop) exchangePromote(ctx context.Context, lead uint64, addr string, fr
 	return answer, nil
 }
 
+// waitApplied waits, off the loop, until the node applied the entry that
+// made the simple token, while it has that entry in its log, or until ctx
+// ends.
+func (l *loop) waitApplied(ctx context.Context, token string) error {
+	index := tokenIndex(token)
+	for index > 0 {
+		wait := make(chan bool, 1)
+		l.post(func() error {
+			n := l.n
+			wait <- n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
+			return nil
+		})
+		select {
+		case w := <-wait:
+			if !w {
+				return nil
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // answerPromote runs the promotion a peer forwards, in the accept
 // goroutine, for the caller it names, and answers with a code, 0 or the
 // gRPC error's, then the reply or the error's message.
@@ -407,6 +436,13 @@ func (l *loop) answerPromote(s *sock) error {
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, requestTimeout)
 	defer cancel()
+	// A simple token names the entry that made it. A leader elected since
+	// may not have applied it yet; its own client retries a refused token
+	// for about 2.5 s only, so it waits for the entry, as waitForToken does
+	// for a call of a client's own (#939).
+	if err := l.waitApplied(ctx, frames[0]); err != nil {
+		return err
+	}
 	md := []string{sideCallerHeader, l.n.sideSecret + ":" + frames[1]}
 	if frames[0] != "" {
 		md = append(md, "token", frames[0])
