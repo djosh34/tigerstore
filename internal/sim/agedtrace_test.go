@@ -19,9 +19,10 @@ import (
 // draw, not a decision: an idle client's open streams move to its map of
 // streams (client.unslot), and a gosim map draws from the run's random
 // stream for each entry past the fourth. In the aging, no client waits
-// for buffers or room, with #741 or without; on 76cbe88d the first change
-// is at 885.7 ms, where a client of node 2 goes idle with 8 watch streams
-// open, and the next event comes 82 µs earlier.
+// for buffers or room, with #741 or without; on 76cbe88d and again on
+// fce32871 the first change is at 885.7 ms, where a client of node 2
+// goes idle with 8 watch streams open, and the next event comes 82 µs
+// earlier.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -35,7 +36,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 2a9566a0c4499f1e history 5926579e154aa000"
+			const want = "seed 1000: trace e623c32e7a3c42d1 history bc15c49cacf15670"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
