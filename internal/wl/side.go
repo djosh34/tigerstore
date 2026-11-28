@@ -403,7 +403,7 @@ func (l *loop) waitApplied(ctx context.Context, token string) error {
 		wait := make(chan bool, 1)
 		l.post(func() error {
 			n := l.n
-			wait <- n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
+			wait <- n.auth.enabled && n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
 			return nil
 		})
 		select {
