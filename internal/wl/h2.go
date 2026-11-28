@@ -428,8 +428,13 @@ func (c *client) idle() bool {
 		len(c.flow.held) == 0 && c.partial == 0 && !c.paused && c.tokenWait == 0
 }
 
-// giveBufs gives the buffers of an idle client back, and its stream slots
-// when no stream is open.
+// giveBufs gives the buffers of an idle client back, and its stream
+// slots: its open streams move to c.over, each counted at its size. Kept
+// while a stream was open (a watch, a keepalive, a call whose request has
+// not come), the slots of idle clients filled the read half, and a client
+// that waited for its buffers waited for good (#741). They stay while a
+// stream's Txn failure branch is in the side ring, whose span names the
+// stream's slot (batch.go), until its Txn applies.
 func (c *client) giveBufs() {
 	if c.in != nil {
 		c.node.active--
@@ -438,9 +443,37 @@ func (c *client) giveBufs() {
 	c.growOut(-cap(c.out))
 	c.in, c.pt, c.out = nil, nil, nil
 	c.ir, c.iw, c.pr, c.pw, c.ow = 0, 0, 0, 0, 0
-	if c.streams == 0 && c.over == nil {
-		c.grow(-slotBytes)
-		c.slots = nil
+	if c.slots == nil {
+		return
+	}
+	for i := range c.slots {
+		if s := &c.slots[i]; s.open && s.fail != nil && s.failAt >= 0 {
+			return
+		}
+	}
+	for i := range c.slots {
+		if s := &c.slots[i]; s.open {
+			c.unslot(s)
+		}
+	}
+	c.grow(-slotBytes)
+	c.slots = nil
+}
+
+// unslot moves open stream s out of c's slots into c.over.
+func (c *client) unslot(s *stream) {
+	o := new(stream)
+	*o = *s
+	if c.over == nil {
+		c.over = map[uint32]*stream{}
+	}
+	c.over[o.id] = o
+	c.grow(streamBytes)
+	if t := c.node.putTimings; t != nil {
+		if pt, ok := t.active[s]; ok {
+			delete(t.active, s)
+			t.active[o] = pt
+		}
 	}
 }
 
@@ -453,21 +486,20 @@ func (c *client) dropAll() {
 	c.node.giveRoom(c, true)
 	c.grow(-cap(c.in) - cap(c.pt) - int(c.partial) - cap(c.block))
 	c.growOut(-cap(c.out) - int(c.flow.bytes))
+	c.grow(-len(c.over) * streamBytes)
 	c.block = nil
 	if c.slots != nil {
 		c.grow(-slotBytes)
 	}
-	c.in, c.pt, c.out, c.slots = nil, nil, nil, nil
+	c.in, c.pt, c.out, c.slots, c.over = nil, nil, nil, nil, nil
 	c.partial, c.flow.bytes = 0, 0
 }
 
 func (c *client) get(id uint32) *stream {
-	if c.slots == nil {
-		return nil
-	}
-	s := &c.slots[id>>1&(streamSlots-1)]
-	if s.open && s.id == id {
-		return s
+	if c.slots != nil {
+		if s := &c.slots[id>>1&(streamSlots-1)]; s.open && s.id == id {
+			return s
+		}
 	}
 	if c.over != nil {
 		return c.over[id]
@@ -475,6 +507,8 @@ func (c *client) get(id uint32) *stream {
 	return nil
 }
 
+// newStream opens stream id in its slot, or in c.over, counted at its
+// size, when another holds the slot.
 func (c *client) newStream(id uint32, kind uint8) *stream {
 	s := &c.slots[id>>1&(streamSlots-1)]
 	if s.open {
@@ -483,6 +517,7 @@ func (c *client) newStream(id uint32, kind uint8) *stream {
 		}
 		s = &stream{}
 		c.over[id] = s
+		c.growLoose(streamBytes)
 	}
 	*s = stream{id: id, kind: kind, open: true, buf: s.buf[:0], wids: s.wids[:0], fail: nil, win: c.flow.initial}
 	c.streams++
@@ -510,6 +545,7 @@ func (c *client) endStream(s *stream) {
 	if c.over != nil {
 		if o, ok := c.over[s.id]; ok && o == s {
 			delete(c.over, s.id)
+			c.grow(-streamBytes)
 			if len(c.over) == 0 {
 				c.over = nil
 			}

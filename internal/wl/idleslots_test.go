@@ -103,3 +103,30 @@ func TestIdleClientsGiveTheirStreamSlotsBack(t *testing.T) {
 		t.Fatalf("a closed idle client let go of %d of the read half, want %d", before-n.cpool, streamBytes)
 	}
 }
+
+// An idle client keeps its slots while a stream's Txn failure branch is
+// in the side ring, whose span names the stream's slot, and gives them
+// back once the stream lets go of it.
+func TestAnIdleClientKeepsItsSlotsForAFailureBranch(t *testing.T) {
+	n, _ := testNode(t)
+	n.now = time.Now()
+	n.sizes, n.maxStreams = sizeFor(128<<20), defaultMaxStreams
+	c := partClient(t, n, 0)
+	p := putHeaders(t, 1)
+	c.pt, c.pr, c.pw = append(c.pt[:0], p...), 0, len(p)
+	if err := c.frames(n); err != nil {
+		t.Fatal(err)
+	}
+	s := c.get(1)
+	s.fail = append(n.side.reserve(4), "fail"...)
+	s.failAt = n.side.commit(s.fail, span{kind: spanFail, st: s}).start
+	c.giveBufs()
+	if c.slots == nil || c.get(1) != s || n.cpool != int64(slotBytes) {
+		t.Fatalf("slots given back under a failure branch: slots %v, stream in place %v, %d of the read half held", c.slots != nil, c.get(1) == s, n.cpool)
+	}
+	s.fail = nil // its Txn applied
+	c.giveBufs()
+	if c.slots != nil || c.get(1) == nil || n.cpool != int64(streamBytes) {
+		t.Fatalf("its failure branch let go of: slots %v, stream found %v, %d of the read half held", c.slots != nil, c.get(1) != nil, n.cpool)
+	}
+}
