@@ -613,6 +613,10 @@ type txnRun struct {
 	// byValue is set when a range sorted by value passed one piece: the
 	// reply is refused as a Range's is (txnRange).
 	byValue bool
+	// selFull is set when a range sorted otherwise than by value has more
+	// candidates than its selection holds at once (selRoom): the reply is
+	// refused so.
+	selFull bool
 }
 
 // sized adds n bytes of records to t's reply, and reports whether the
@@ -663,6 +667,8 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	switch {
 	case c != nil && t.byValue:
 		n.refuseValueSort(c, s)
+	case c != nil && t.selFull:
+		n.refuseSelFull(c, s)
 	case c != nil && t.big:
 		n.replyTooLarge(c, s, t.size)
 	case c != nil:

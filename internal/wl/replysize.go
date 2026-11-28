@@ -162,6 +162,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	}
 	sorts := r.sortsOther()
 	var matched, taken int64
+	room, full := n.selRoom(), false
 	keys := n.selKeys[:0]
 	defer func() {
 		clear(keys)
@@ -196,9 +197,23 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		case sortByMod:
 			v = s.mod
 		}
+		if room > 0 && int64(len(keys)+1)*selKeySize > room {
+			full = true
+			return false
+		}
 		keys = append(keys, sortedKey{id: id, v: v})
 		return true
 	})
+	switch {
+	case full && sorts:
+		t.big, t.selFull = true, true
+		return 0, false, nil
+	case full:
+		// Past its limit it would not hold them: a reply of so many
+		// records is past replyRoom too.
+		t.big = true
+		return 0, false, nil
+	}
 	if sorts {
 		// As shapeKVs sorts the records, so ties come out the same.
 		var x sort.Interface = sortedKeys{keys, st, r.sortTarget}
@@ -232,6 +247,29 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 
 // selKeep is the most keys txnRange's scratch keeps between Txns.
 const selKeep = 4096
+
+// selKeySize is what a Txn's range holds for each candidate it sorts, or
+// keeps for its reply: one sortedKey.
+const selKeySize = int64(unsafe.Sizeof(sortedKey{}))
+
+// selRoom is the most a Txn's range holds for its candidates at once: the
+// client pool and its reserve, a client's whole budget, as for a Range's
+// sort (#908). Past it a range sorted otherwise than by value is refused,
+// its writes applied (#967). A node of a test that sets no sizes holds
+// any, as 0 says.
+func (n *node) selRoom() int64 {
+	if n.sizes.clientPool == 0 {
+		return 0
+	}
+	return n.sizes.clientPool + n.sizes.reserve()
+}
+
+// refuseSelFull refuses the reply of stream s, a Txn whose range sorted
+// otherwise than by value has more candidates than selRoom holds.
+func (n *node) refuseSelFull(c *client, s *stream) {
+	room := n.selRoom()
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a Txn's sorted range is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+}
 
 // delRecsSize is the size of the record fields a DeleteRange with
 // prev_kv returns: its live keys' records before it, from their states.
