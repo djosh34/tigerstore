@@ -536,6 +536,7 @@ func askMembers(ctx context.Context, sys sysEnv, cfg *tls.Config, addr string) (
 	if err := sys.blocking(h.fd, snapTimeout); err != nil {
 		return nil, 0, err
 	}
+	defer interruptOn(ctx, h.fd)()
 	s := newSock(h, &counters{})
 	s.put(peerHelloBytes(membersAsk, 0, ""))
 	if err := flushAll(s); err != nil {

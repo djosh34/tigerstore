@@ -330,6 +330,9 @@ func (l *loop) streamSnapshot(mem member, m *pb.Message, f file, size int64) err
 	if err := l.n.sys.blocking(h.fd, snapTimeout); err != nil {
 		return err
 	}
+	// The node's stop ends a write the peer holds up, and the wait for
+	// its answer (#940).
+	defer interruptOn(l.ctx, h.fd)()
 	s := newSock(h, &counters{})
 	s.put(peerHelloBytes(l.n.id|snapMark, l.n.clusterID, ""))
 	putFrame(s, hdr)
@@ -443,52 +446,11 @@ func (l *loop) peerHello(h *handoff) {
 		_ = sysClose(h.fd)
 		return
 	}
-	s := newSock(h, &counters{})
-	// The hello's ID, cluster and length of the peer's address, then the
-	// address.
-	need := helloHdr
-	for s.pw-s.pr < need {
-		if err := s.open(); err != nil {
-			_ = sysClose(h.fd)
-			return
-		}
-		if s.pw-s.pr >= helloHdr {
-			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+16:]))
-		}
-		if s.pw-s.pr >= need {
-			break
-		}
-		if got, err := s.readSockBlocking(); err != nil || !got {
-			_ = sysClose(h.fd)
-			return
-		}
-	}
-	hello, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:])
-	h.addr = string(s.pt[s.pr+helloHdr : s.pr+need])
-	s.pr += need
-	if hello == membersAsk {
-		if err := l.answerMembers(s); err != nil {
-			l.logger.Printf("answer a node that asks for the members: %v", err)
-		}
-		_ = sysClose(h.fd)
-		return
-	}
-	if cluster != l.n.clusterID {
-		l.logger.Printf("refused a peer of cluster %x as %d: this is cluster %x", cluster, hello&^snapMark, l.n.clusterID)
-		_ = sysClose(h.fd)
-		return
-	}
-	if hello == promoteAsk {
-		if err := l.answerPromote(s); err != nil {
-			l.logger.Printf("answer a forwarded promotion: %v", err)
-		}
-		_ = sysClose(h.fd)
-		return
-	}
-	if hello&snapMark != 0 {
-		if err := l.receiveSnapshot(s, hello&^snapMark); err != nil {
-			l.logger.Printf("receive a snapshot from %d: %v", hello&^snapMark, err)
-		}
+	// The node's stop ends a read or write a peer holds up (#940).
+	release := interruptOn(l.ctx, h.fd)
+	pass := l.readPeerHello(h)
+	release()
+	if !pass {
 		_ = sysClose(h.fd)
 		return
 	}
@@ -500,8 +462,76 @@ func (l *loop) peerHello(h *handoff) {
 		_ = sysClose(h.fd)
 		return
 	}
-	h.pre, h.peer, h.beat = s, hello&^beatMark, hello&beatMark != 0
 	l.handOver(h)
+}
+
+// readPeerHello reads the hello on h's blocking socket, and serves there
+// what ends in the accept goroutine: a member list asked for, a forwarded
+// promotion, a snapshot stream. It reports whether the connection is a
+// peer's for the loop, then with what it read in h.
+func (l *loop) readPeerHello(h *handoff) bool {
+	s := newSock(h, &counters{})
+	// The hello's ID, cluster and length of the peer's address, then the
+	// address.
+	need := helloHdr
+	for s.pw-s.pr < need {
+		if err := s.open(); err != nil {
+			return false
+		}
+		if s.pw-s.pr >= helloHdr {
+			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+16:]))
+		}
+		if s.pw-s.pr >= need {
+			break
+		}
+		if got, err := s.readSockBlocking(); err != nil || !got {
+			return false
+		}
+	}
+	hello, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:])
+	h.addr = string(s.pt[s.pr+helloHdr : s.pr+need])
+	s.pr += need
+	if hello == membersAsk {
+		if err := l.answerMembers(s); err != nil {
+			l.logger.Printf("answer a node that asks for the members: %v", err)
+		}
+		return false
+	}
+	if cluster != l.n.clusterID {
+		l.logger.Printf("refused a peer of cluster %x as %d: this is cluster %x", cluster, hello&^snapMark, l.n.clusterID)
+		return false
+	}
+	if hello == promoteAsk {
+		if err := l.answerPromote(s); err != nil {
+			l.logger.Printf("answer a forwarded promotion: %v", err)
+		}
+		return false
+	}
+	if hello&snapMark != 0 {
+		if err := l.receiveSnapshot(s, hello&^snapMark); err != nil {
+			l.logger.Printf("receive a snapshot from %d: %v", hello&^snapMark, err)
+		}
+		return false
+	}
+	h.pre, h.peer, h.beat = s, hello&^beatMark, hello&beatMark != 0
+	return true
+}
+
+// interruptOn shuts socket fd down once ctx is done, which ends a read or
+// write blocked on it. release ends that, and returns only once a
+// shutdown that began is over: it must come before fd is closed or handed
+// on, so that a shutdown never meets another socket on fd's number.
+func interruptOn(ctx context.Context, fd int) (release func()) {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = sysShutdown(fd)
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
 }
 
 // receiveSnapshot writes the checkpoint a leader streams into a file,

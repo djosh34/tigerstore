@@ -66,6 +66,9 @@ type Sys interface {
 	// timeout, or never for 0; Nonblocking makes them not block again.
 	Blocking(fd int, timeout time.Duration) error
 	Nonblocking(fd int) error
+	// Shutdown ends socket fd's reads and writes, a blocked one too, as
+	// shutdown(2) does; fd stays open until Close.
+	Shutdown(fd int) error
 }
 
 // Hooks, in a binary built for the simulator, let it see what a node

@@ -499,6 +499,16 @@ func (o *OS) Write(fd int, p []byte) (int, error) {
 	return 0, unix.EINVAL
 }
 
+// Shutdown closes socket fd's connection, which ends a read or write
+// blocked on it; fd stays until Close.
+func (o *OS) Shutdown(fd int) error {
+	s, err := o.socket(fd)
+	if err != nil {
+		return err
+	}
+	return s.c.Close()
+}
+
 func (o *OS) Close(fd int) error {
 	o.mu.Lock()
 	e, ok := o.fds[fd]
