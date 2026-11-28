@@ -305,12 +305,7 @@ func (h *wlHooks) Applied(e *raftpb.Entry, hash uint64, state func() uint64) {
 	if e.GetIndex() > n.hs.commit && keptByReplay(e) {
 		s.fail("node %d applied entry %d, %s, past its durable commit %d: a crash now restarts it without the entry, which it may have answered for (#823)", n.id, e.GetIndex(), keptWhat(e), n.hs.commit)
 	}
-	if n.catchUp > 0 && e.GetIndex() >= n.catchUp {
-		// A replacing member caught up: the liveness rule holds it once
-		// it had the time to recover (replace).
-		n.stalls[n.catchUpWin][1] = s.now() + max(s.cfg.Faults.MaxDown, Second) + s.cfg.LiveAfter
-		n.catchUp = 0
-	}
+	s.caughtUpTo(n, e.GetIndex())
 	s.record(n, core.Applied{Index: e.GetIndex(), Term: e.GetTerm(), Type: e.GetType(), Data: e.GetData(), Hash: hash})
 	s.noteRevokes(e)
 	s.applied = max(s.applied, e.GetIndex())
@@ -475,6 +470,9 @@ func (h *wlHooks) Installed(index uint64) {
 		// The span ends once the node applied what the leader had
 		// committed now (Turn): a fixed target.
 		w.target = index
+		// A replacing member can catch up by the install alone: no entry
+		// may follow it for a while (#772).
+		s.caughtUpTo(p.n, index)
 		if lead := s.leaderIdx(); lead >= 0 && s.nodes[lead].proc != nil {
 			w.target = max(index, s.nodes[lead].proc.wl.turn.Commit)
 		}
