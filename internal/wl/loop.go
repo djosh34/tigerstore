@@ -198,7 +198,7 @@ func run(ctx context.Context, cfg Config) error {
 	n.sideReqs = map[handle][]byte{}
 	n.carryUntil = map[uint64]time.Time{}
 	n.sizes = sizeFor(cfg.MemoryBudget)
-	n.connOut, n.connIn = n.sizes.connOut(1), n.sizes.connIn(1)
+	n.connOut, n.connIn, n.credit = n.sizes.connOut(1), n.sizes.connIn(1), n.sizes.credit(1)
 	if n.ring, err = newRing(n.sizes.ring); err != nil {
 		return err
 	}
@@ -997,7 +997,7 @@ func (l *loop) input(idx int, hup bool) {
 		switch v := x.(type) {
 		case *client:
 			err = v.frames(n)
-			if err == nil && (v.paused || v.tokenWait != 0 || v.roomNeed != 0) {
+			if err == nil && (v.paused || v.tokenWait != 0) {
 				// Nothing more is read from it until a flush resumes it.
 				n.markDirty(&v.sock)
 			}
@@ -1265,7 +1265,7 @@ func (l *loop) flush() {
 				c.paused = false
 				resumed = append(resumed, c)
 			}
-			noIn = c.paused || c.starved || c.tokenWait != 0 || c.roomNeed != 0
+			noIn = c.paused || c.starved || c.tokenWait != 0
 		}
 		if ok == !s.wantOut && noIn == s.noIn {
 			continue
@@ -1344,7 +1344,7 @@ func (l *loop) clientTick() {
 		// Growth may let a reply fit; shrinkage may require pieces.
 		n.roomFreed = true
 	}
-	n.connOut, n.connIn = out, n.sizes.connIn(n.active)
+	n.connOut, n.connIn, n.credit = out, n.sizes.connIn(n.active), n.sizes.credit(n.active)
 }
 
 // sending is how many clients share what waits to be sent (connOut):
@@ -1372,16 +1372,15 @@ func (n *node) reshare() {
 	}
 }
 
-// serveWaiting gives the clients whose request's part waits for room in
-// the client buffers that room, and then those that wait for the buffers
-// theirs, each in the order they came, while the buffers have room; it
-// runs every turn while any waits. A client that waits for buffers takes
-// none while a part waits: what it needs, the waiting parts' clients
-// hold. Then a client that holds buffers, has nothing under way and has
-// not read since the last tick gives them back, and waits in turn when it
-// reads again: a fixed set of busy clients is served a tick each, round
-// by round, and none waits for good. A part that waited requestTimeout
-// is refused in its place in line (partwait.go).
+// serveWaiting gives the clients that wait in line for window the
+// window they lack, and then those that wait for the buffers theirs, each
+// in the order they came, while the buffers have room; it runs every turn
+// while any waits. A client that waits for buffers takes none while one
+// waits for window: what it needs, the waiting clients hold. Then a
+// client that holds buffers, has nothing under way and has not read since
+// the last tick gives them back, and waits in turn when it reads again: a
+// fixed set of busy clients is served a tick each, round by round, and
+// none waits for good (partwait.go).
 func (l *loop) serveWaiting() {
 	n := l.n
 	l.endTurn()
@@ -1420,25 +1419,21 @@ func (l *loop) serveWaiting() {
 	}
 	blocked := false
 	for _, c := range waits {
-		if c == nil || c.dead || c.roomNeed == 0 {
+		if c == nil || c.dead || c.creditNeed == 0 || c.in == nil {
 			continue
 		}
 		if !blocked {
 			n.takeTurn(c)
 		}
-		if blocked || !n.roomFor(c, c.roomNeed) {
+		if blocked || !n.serveCredit(c) {
 			blocked = true
-			if n.now.Sub(c.roomAt) < requestTimeout {
-				continue
-			}
 		}
-		l.serveRoom(c)
 	}
 	kept := l.waitScratch[:0]
 	for _, c := range waits {
 		switch {
 		case c == nil || c.dead || c.linePass == pass:
-		case c.roomNeed != 0:
+		case c.creditNeed != 0:
 			kept = append(kept, c)
 		case !c.starved:
 		case blocked || n.cpool+c.bufNeed() > n.sizes.clientInBufs():

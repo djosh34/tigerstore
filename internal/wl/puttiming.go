@@ -37,7 +37,7 @@ func (n *node) putTimingOf(s *stream) *putTiming {
 	return n.putTimings.active[s]
 }
 
-// Observe a known length before waitsForRoom can park the DATA frame.
+// Observe a known length as the DATA frame comes.
 // The gRPC header can be split between the old part and this frame.
 func (n *node) tracePutHeader(s *stream, p []byte) {
 	if len(s.buf)+len(p) < 5 {

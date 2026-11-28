@@ -37,36 +37,33 @@ func TestAStarvedClientWhoseOtherEndClosedIsClosed(t *testing.T) {
 	}
 }
 
-// A client served that waits again at its next part goes behind those
-// that wait still, once: it is not served again before them (N2).
+// A client served that waits again for window goes behind those that
+// wait still, once: it is not served again before them (N2).
 func TestAClientServedThatWaitsAgainGoesBehind(t *testing.T) {
-	n, a, b, l, _, tooMany := partNode(t)
+	n, a, b, l, feed, tooMany := partNode(t)
 	n.reserved = n.sizes.reserve() // replies hold the reserve: no turn
-	p := append(putPart(t, 1, true), putPart(t, 1, false)...)
-	p = append(p, putPart(t, 1, false)...)
-	a.pt, a.pr, a.pw = append(a.pt[:0], p...), 0, len(p)
-	if err := a.frames(n); err != nil {
-		t.Fatal(err)
-	}
-	q := putPart(t, 3, true)
-	b.pt, b.pr, b.pw = append(b.pt[:0], q...), 0, len(q)
-	if err := b.frames(n); err != nil {
-		t.Fatal(err)
-	}
-	n.cpool -= part
+	feed(a, putPart(t, 1, true))
+	feed(b, putPart(t, 3, true))
+	n.cpool -= a.creditNeed
 	l.serveWaiting()
+	if a.creditNeed != 0 || b.creditNeed == 0 {
+		t.Fatalf("room for a's window: a waits for %d, b for %d", a.creditNeed, b.creditNeed)
+	}
+	a.cwin = 0 // it spent its window
+	feed(a, nil)
 	if len(n.waiting) != 2 || n.waiting[0] != b || n.waiting[1] != a {
 		t.Fatalf("a served and waiting again: %d in line, b first %v", len(n.waiting), len(n.waiting) > 0 && n.waiting[0] == b)
 	}
-	n.cpool -= part
+	n.cpool -= b.creditNeed
 	l.serveWaiting()
-	if b.roomNeed != 0 || a.roomNeed != part || tooMany() != 0 {
-		t.Fatalf("room for one part again: b needs %d, a needs %d, %d refused; want b served", b.roomNeed, a.roomNeed, tooMany())
+	if b.creditNeed != 0 || a.creditNeed == 0 || tooMany() != 0 {
+		t.Fatalf("room for one window again: b waits for %d, a for %d, %d refused; want b served", b.creditNeed, a.creditNeed, tooMany())
 	}
 }
 
 // The room a turn gives back goes to the ranges that wait for the reserve
-// before another turn takes it (N4).
+// before another turn takes it (N4): once its client's window no longer
+// holds the read half past its half.
 func TestTheReserveGoesToWaitingRepliesBeforeTheNextTurn(t *testing.T) {
 	n, a, b, l, feed, _ := partNode(t)
 	feed(a, putPart(t, 1, true))
@@ -77,28 +74,10 @@ func TestTheReserveGoesToWaitingRepliesBeforeTheNextTurn(t *testing.T) {
 	}
 	n.roomWait = append(n.roomWait, roomRead{h: mkHandle(b, 99)}) // a range waits for room
 	a.endStream(a.get(1))
+	a.giveBufs()
 	l.serveWaiting()
 	if len(n.roomWait) != 0 {
 		t.Fatalf("the turn's room went on with %d ranges waiting for it", len(n.roomWait))
-	}
-}
-
-// A part's refusal for its wait is for the stream that waited: when that
-// stream ended while it waited, another stream's part behind it waits as
-// any, and is not refused at once (N5).
-func TestALateRefusalIsForTheStreamThatWaited(t *testing.T) {
-	n, a, _, l, _, tooMany := partNode(t)
-	n.reserved = n.sizes.reserve() // replies hold the reserve: no turn
-	p := append(putPart(t, 1, true), putPart(t, 3, true)...)
-	a.pt, a.pr, a.pw = append(a.pt[:0], p...), 0, len(p)
-	if err := a.frames(n); err != nil {
-		t.Fatal(err)
-	}
-	a.endStream(a.get(1))
-	n.now = n.now.Add(requestTimeout)
-	l.serveWaiting()
-	if tooMany() != 0 || a.roomNeed != part || a.roomSid != 3 {
-		t.Fatalf("stream 3's part behind an ended stream: %d refused, needs %d on stream %d; want it waiting", tooMany(), a.roomNeed, a.roomSid)
 	}
 }
 
@@ -181,37 +160,38 @@ func TestTheTurnsClientGoesFirstInLine(t *testing.T) {
 	feed(a, putPart(t, 1, true))
 	feed(b, putPart(t, 3, true))
 	l.serveWaiting()
-	if n.inTurn != a || a.roomNeed != 0 || b.roomNeed != part {
-		t.Fatalf("setup: turn a %v, a needs %d, b needs %d", n.inTurn == a, a.roomNeed, b.roomNeed)
+	if n.inTurn != a || a.creditNeed != 0 || b.creditNeed == 0 {
+		t.Fatalf("setup: turn a %v, a waits for %d, b for %d", n.inTurn == a, a.creditNeed, b.creditNeed)
 	}
-	n.cpool = n.turnLimit // other buffers fill the turn's limit
-	feed(a, putPart(t, 1, false))
-	if a.roomNeed != part || len(n.waiting) != 2 || n.waiting[0] != b {
-		t.Fatalf("a in its turn, the limit full: needs %d, %d in line, b first %v", a.roomNeed, len(n.waiting), len(n.waiting) > 0 && n.waiting[0] == b)
+	a.cwin = 0 // it spent its window
+	feed(a, nil)
+	if a.creditNeed == 0 || len(n.waiting) != 2 || n.waiting[0] != b {
+		t.Fatalf("a in its turn, its window spent: waits for %d, %d in line, b first %v", a.creditNeed, len(n.waiting), len(n.waiting) > 0 && n.waiting[0] == b)
 	}
-	n.cpool -= part
 	l.serveWaiting()
-	if a.roomNeed != 0 || b.roomNeed != part || tooMany() != 0 {
-		t.Fatalf("room within a's turn: a needs %d, b needs %d, %d refused; want a served", a.roomNeed, b.roomNeed, tooMany())
+	if a.creditNeed != 0 || b.creditNeed == 0 || tooMany() != 0 {
+		t.Fatalf("room within a's turn: a waits for %d, b for %d, %d refused; want a served", a.creditNeed, b.creditNeed, tooMany())
 	}
 }
 
 // What the buffers take with no check of their room while a turn runs, a
 // new connection's handshake leftovers among them, does not take the
 // turn's room: its client goes on within its turn. Taken from it, the
-// turn's client waited at a part its turn could not serve, first in line,
-// and every client behind it waited requestTimeout (#735's loop on
-// 38cf23e4, as clients connected).
+// turn's client waited for room its turn could not give, first in line,
+// and every client behind it waited (#735's loop on 38cf23e4, as clients
+// connected).
 func TestATurnKeepsItsRoomPastWhatIsTakenUnchecked(t *testing.T) {
 	n, a, b, l, feed, tooMany := partNode(t)
 	feed(a, putPart(t, 1, true))
 	l.serveWaiting()
-	if n.inTurn != a || a.roomNeed != 0 {
-		t.Fatalf("setup: turn a %v, a needs %d", n.inTurn == a, a.roomNeed)
+	if n.inTurn != a || a.creditNeed != 0 {
+		t.Fatalf("setup: turn a %v, a waits for %d", n.inTurn == a, a.creditNeed)
 	}
 	b.growLoose(int(n.turnLimit - n.cpool)) // as a connection's handshake leftovers
-	feed(a, putPart(t, 1, false))
-	if a.roomNeed != 0 || a.partial != 2*part || tooMany() != 0 {
-		t.Fatalf("the turn's client after others took its room unchecked: needs %d, holds %d in part, %d refused", a.roomNeed, a.partial, tooMany())
+	a.cwin = 0                              // it spent its window
+	feed(a, nil)
+	l.serveWaiting()
+	if a.creditNeed != 0 || a.cwin == 0 || tooMany() != 0 {
+		t.Fatalf("the turn's client after others took its room unchecked: waits for %d, window %d, %d refused", a.creditNeed, a.cwin, tooMany())
 	}
 }

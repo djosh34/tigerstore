@@ -40,7 +40,7 @@ func TestPutTimingDoesNotChangeDefaultBuffers(t *testing.T) {
 	}
 }
 
-func TestPutTimingStartsBeforeParkingDATA(t *testing.T) {
+func TestPutTimingStartsAtItsFirstDATA(t *testing.T) {
 	c, s := flowClient(t)
 	n := c.node
 	var out putTimingLog
@@ -48,11 +48,9 @@ func TestPutTimingStartsBeforeParkingDATA(t *testing.T) {
 	n.putTimings = &putTimings{pending: map[uint64][]*putTiming{}}
 	n.sizes = sizeFor(1 << 30)
 	n.connIn, n.connOut = 1<<25, 1<<25
-	n.cpool = n.sizes.clientInBufs()
 	n.now = time.Now()
 	s.kind, c.preface, c.lastSid = kPut, true, s.id
-	// Only the gRPC length is here. The full client pool parks this
-	// frame before data() takes it, and its timeout later refuses it.
+	// Only the gRPC length is here: the put's timing starts with it.
 	frame := make([]byte, 14)
 	putFrameHeader(frame, 5, frData, 0, s.id)
 	binary.BigEndian.PutUint32(frame[10:], putTimingBytes)
@@ -61,32 +59,13 @@ func TestPutTimingStartsBeforeParkingDATA(t *testing.T) {
 	if err := c.frames(n); err != nil {
 		t.Fatal(err)
 	}
-	if c.roomNeed == 0 || c.pr != 0 {
-		t.Fatal("the DATA frame was not parked")
-	}
 	groups := timingGroups(t, out.text())
 	if len(groups) != 1 {
-		t.Fatalf("parked known-size put has no request ID: %s", out.text())
+		t.Fatalf("a put of known size has no request ID: %s", out.text())
 	}
 	for _, events := range groups {
-		if len(events) != 2 || events[0]["stage"] != "receive" || events[1]["stage"] != "receive_wait" {
-			t.Fatalf("wait not visible before parking: %v", events)
-		}
-	}
-	// Advance the diagnostic clock without a real seven-second sleep.
-	n.putTimingOf(s).began = n.putTimingOf(s).began.Add(-requestTimeout)
-	n.now = n.now.Add(requestTimeout)
-	l := &loop{n: n}
-	l.serveRoom(c)
-	groups = timingGroups(t, out.text())
-	if len(groups) != 1 {
-		t.Fatal("refusal created another request ID")
-	}
-	for _, events := range groups {
-		last := events[len(events)-1]
-		elapsed, err := strconv.ParseInt(last["elapsed_ns"], 10, 64)
-		if err != nil || elapsed < int64(requestTimeout) || last["stage"] != "reply_queued" || last["code"] != "8" {
-			t.Fatalf("parked put's wait/refusal disappeared: %v", events)
+		if len(events) != 1 || events[0]["stage"] != "receive" {
+			t.Fatalf("the put's first DATA: %v, want its receive", events)
 		}
 	}
 }

@@ -1,157 +1,173 @@
 package wl
 
-// A request sent in parts whose next part finds the read half of the
-// client buffers full waits its turn for room, as a connection waits for
-// its buffers, instead of being refused (#735). Refused, a client's large
-// writes were refused on every try while many small clients kept the
-// buffers near full, and etcd refuses "too many requests" only past its
-// apply gap, never for memory.
+import "encoding/binary"
+
+// The read half of the client buffers (sizes.clientInBufs) is shared out
+// with HTTP/2's flow control: a client sends DATA only within its
+// connection's window (client.cwin), and the node gives window only with
+// room of the read half for it. The window counts in the read half
+// (node.cpool) while its client reads, with its buffers; a DATA frame
+// moves its bytes out of the window, into a request in part or, once the
+// message is whole, out of the read half, so it never adds to cpool. A
+// client that sends past its window breaks its connection with
+// FLOW_CONTROL_ERROR (RFC 9113 §6.9.1). Before, a part that found the
+// read half full stopped the reading of its whole connection, with the
+// client's WINDOW_UPDATEs, resets and pings behind it (#735, #739).
 //
-// The part's DATA frame stops the reading of its connection: the node
-// reads none of its frames past it, and nothing more of its socket, so
-// TCP holds the sender, until the buffers have room for what the part
-// adds. The connection waits in the same line as the connections that
-// wait for their buffers (node.waiting, loop.serveWaiting), and no
-// connection that comes after it takes buffers before it is served. A
-// part past the connection's own share (connIn) can never fit and is
-// refused, as before.
+// A client's window is topped up to its credit, its share of the read
+// half (node.credit), once half of it is spent, in one WINDOW_UPDATE
+// (giveCredit). With plenty of room nothing waits. When the read half has
+// no room for a top-up, the client waits in line for it (node.waiting,
+// loop.serveWaiting) with the clients that wait for their buffers, while
+// it goes on sending within the window it holds and the node goes on
+// reading it; nothing is refused for want of room.
 //
-// Waiting connections hold what they hold, their buffers and stream
-// slots and requests in part: if every one that holds the buffers waited
-// for more, none would go on. So the first in line that finds no room
-// takes the turn (node.inTurn), with room of the reserve (#727, which
-// holds at least one request) for what its share of requests in part
-// has left: while it holds the turn, the buffers may hold that much past
-// what they held when it took it (node.turnLimit), for its connection
-// alone, and past what they take with no check of their room meanwhile
-// (node.looseGrown: a new connection's handshake leftovers, a read buffer
-// grown for a frame, a header block). Taken from the turn's room, those
-// left its client waiting at a part its turn could not serve, first in
-// line, and every client behind it for requestTimeout (#735's loop on
-// 38cf23e4, as clients connected). While many connections
-// read, a share is one request (connIn), so the turn is all it needs to
-// finish what it holds. The turn ends once its client holds no request
-// in part and waits for none, or the buffers are back within the read
-// half, and its room goes back to the reserve, whose waiting ranges and
-// replies take it before the next turn. A waiting connection's buffers
-// are not taken by one that waits for buffers, as those come after it
-// (serveWaiting).
+// Waiting clients hold what they hold, requests in part among it: if
+// every one that holds the read half waited for more, none would go on.
+// So the first in line that finds no room takes the turn (node.inTurn),
+// with room of the reserve (#727) for its credit: while it holds the
+// turn, the read half may hold that much past what it held when it took
+// it (node.turnLimit), for its client alone, and past what it takes with
+// no check of its room meanwhile (node.looseGrown: a new connection's
+// handshake leftovers, a read buffer grown for a frame, a header block).
+// The turn ends once its client holds no request in part and waits for
+// no credit, or the read half is back within its half. Window it was
+// given stays its own until it sends in it or goes idle, so the room of
+// the reserve the read half is still past its half by stays lent
+// (lendBack) until the read half comes back within it.
 //
 // A turn lasts requestTimeout at most: then the requests its client still
-// holds in part are refused, as etcd refuses too many requests, and the
-// room goes back, so a client that stops sending does not hold the
-// reserve for good. A client that keeps starting requests in its turn
-// keeps it that long (a known limit). A part that waits requestTimeout is
-// refused too, and its connection reads on: the reserve was spent on
-// replies, or the turn's room did not finish a share of more than the
-// reserve. Both the turn and a debt of what a turn left past the read
-// half were tried: the client of a debt stopped at its next part, its
-// requests in part never finished, and the debt held the reserve until
-// every waiting part was refused (CI on 86a91c73).
+// holds in part are refused, as etcd refuses too many requests, so a
+// client that stops sending does not hold the reserve for good. A client
+// that keeps starting requests in its turn keeps it that long (#739).
 
 // roomFor reports whether the client buffers have room for client c to
-// hold k more of requests in part: within the read half, or within the
-// turn's limit for the turn's client.
+// hold k more: within the read half, or within the turn's limit for the
+// turn's client.
 func (n *node) roomFor(c *client, k int64) bool {
 	return n.cpool+k <= n.sizes.clientInBufs() || n.inTurn == c && n.cpool+k <= n.turnLimit+n.looseGrown-n.turnLoose
 }
 
-// waitsForRoom reports whether DATA p of stream s, which does not fit
-// the read half as it is, waits for room in the client buffers; if so,
-// c's reading stops before it, and c waits in line. A part that fits
-// once the whole messages in it are taken, or that can never fit and is
-// refused, does not wait (client.data).
-func (c *client) waitsForRoom(n *node, s *stream, p []byte) bool {
-	if c.roomLate && s.id == c.roomSid {
-		// It waited requestTimeout: the part is refused (client.data).
-		return false
+// creditDue is the window client c lacks of its credit, or 0 while it
+// holds more than half of it.
+func (n *node) creditDue(c *client) int64 {
+	if c.cwin > n.credit/2 {
+		return 0
 	}
-	grow := partTail(s.buf, p) - s.counted
-	if grow <= 0 || c.partial+grow > n.connIn || n.roomFor(c, grow) {
-		return false
+	return n.credit - c.cwin
+}
+
+// giveWindow gives c k more of its connection's window, with room the
+// caller found.
+func (c *client) giveWindow(k int64) {
+	b := c.frame(9 + 4)
+	putFrameHeader(b, 4, frWindowUpdate, 0, 0)
+	binary.BigEndian.PutUint32(b[9:], uint32(k))
+	c.cwin += k
+	c.grow(int(k))
+	c.node.markDirty(&c.sock)
+}
+
+// giveCredit runs after each read of client c: it tops c's window up if
+// the read half has room and none waits before it, and otherwise has it
+// wait in line for that.
+func (n *node) giveCredit(c *client) {
+	if c.dead || c.in == nil || c.creditNeed != 0 {
+		return
 	}
-	c.roomNeed, c.roomSid, c.roomAt = grow, s.id, n.now
-	n.stats.partsWaited++
+	k := n.creditDue(c)
+	if k == 0 {
+		return
+	}
+	if len(n.waiting) == 0 && n.roomFor(c, k) {
+		c.giveWindow(k)
+		return
+	}
+	c.creditNeed = k
 	c.linePass = n.waitPass
 	n.waiting = append(n.waiting, c)
-	n.markDirty(&c.sock)
+	n.stats.partsWaited++
+}
+
+// serveCredit gives c, which waits in line for credit, the window it
+// lacks if the read half has room for it, or what its turn has room for;
+// it reports whether c was served.
+func (n *node) serveCredit(c *client) bool {
+	k := n.creditDue(c)
+	if k > 0 && !n.roomFor(c, k) {
+		if n.inTurn != c {
+			return false
+		}
+		k = min(k, n.turnLimit+n.looseGrown-n.turnLoose-n.cpool)
+		if k <= 0 {
+			return false
+		}
+	}
+	if k > 0 {
+		c.giveWindow(k)
+	}
+	c.creditNeed = 0
 	return true
 }
 
-// partTail is what of a stream's buffer a and DATA b stays in the buffer
-// once the whole gRPC messages in them are taken (client.data): none for
-// a message past the limit, which is refused.
-func partTail(a, b []byte) int64 {
-	at := func(i int) byte {
-		if i < len(a) {
-			return a[i]
-		}
-		return b[i-len(a)]
-	}
-	total, off := len(a)+len(b), 0
-	for total-off >= 5 {
-		l := int(at(off+1))<<24 | int(at(off+2))<<16 | int(at(off+3))<<8 | int(at(off+4))
-		if l > maxMsg {
-			return 0
-		}
-		if total-off-5 < l {
-			break
-		}
-		off += 5 + l
-	}
-	return int64(total - off)
-}
-
-// takeTurn gives c, the first in line for room, the turn when the read
-// half has no room for its part and the reserve has room for what its
-// share has left, at most the whole reserve, unless another holds it. A
-// turn of less room did not finish its client's requests, and waited for
-// its end though the reserve came free (#689's O re-check, Opus O2).
+// takeTurn gives c, the first in line for credit, the turn when the read
+// half has no room for it and the reserve has room for its credit,
+// unless another holds it. The room the read half is past its half by,
+// which an earlier turn lent, stays with the new one.
 func (n *node) takeTurn(c *client) {
 	in := n.sizes.clientInBufs()
-	if n.inTurn != nil || n.cpool+c.roomNeed <= in {
+	if n.inTurn != nil || n.cpool+c.creditNeed <= in {
 		return
 	}
-	room := min(n.connIn-c.partial, n.sizes.reserve())
-	if n.reserved+room > n.sizes.reserve() {
+	over := max(n.cpool-in, 0)
+	room := min(max(n.credit, n.connIn-c.partial), n.sizes.reserve())
+	if n.reserved-n.turnRoom+over+room > n.sizes.reserve() {
 		return
 	}
-	limit := max(n.cpool, in) + room
-	n.reserved += room
-	n.inTurn, n.turnRoom, n.turnLimit, n.turnLoose, n.turnAt = c, room, limit, n.looseGrown, n.now
+	n.reserved += over + room - n.turnRoom
+	n.inTurn, n.turnRoom, n.turnLimit, n.turnLoose, n.turnAt = c, over+room, max(n.cpool, in)+room, n.looseGrown, n.now
 }
 
 // endTurn ends the turn of a client that closed, that holds no request in
-// part and waits for none, or that finds the buffers back within the read
-// half; or that held it requestTimeout, whose requests in part are
-// refused and which reads on. Its room goes back to the reserve, and the
-// ranges and replies that wait for the reserve take it first.
+// part and waits for no credit, or that finds the read half back within
+// its half; or that held it requestTimeout, whose requests in part are
+// refused. The room of the reserve the read half is still past its half
+// by stays lent (lendBack).
 func (l *loop) endTurn() {
 	n := l.n
 	c := n.inTurn
-	if c == nil {
-		return
-	}
-	late := !c.dead && n.now.Sub(n.turnAt) >= requestTimeout
-	if !c.dead && !late && (c.roomNeed != 0 || c.partial > 0 && n.cpool > n.sizes.clientInBufs()) {
-		return
-	}
-	n.inTurn = nil
-	n.reserved -= n.turnRoom
-	n.turnRoom, n.turnLimit = 0, 0
-	n.roomFreed = n.roomFreed || len(n.roomWait) > 0 || len(n.heldReplies) > 0
-	n.roomShort = false
-	if late {
-		c.eachStream(func(s *stream) {
-			if s.counted > 0 {
-				n.reject(c, s, errTooManyRequests)
-			}
-		})
-		if c.roomNeed != 0 {
-			// The part it stopped at goes on with room, or is refused.
-			l.serveRoom(c)
+	if c != nil {
+		late := !c.dead && n.now.Sub(n.turnAt) >= requestTimeout
+		if !c.dead && !late && (c.creditNeed != 0 || c.partial > 0 && n.cpool > n.sizes.clientInBufs()) {
+			return
+		}
+		n.inTurn, n.turnLimit = nil, 0
+		if late {
+			c.eachStream(func(s *stream) {
+				if s.counted > 0 {
+					n.reject(c, s, errTooManyRequests)
+				}
+			})
 		}
 	}
+	n.lendBack()
+}
+
+// lendBack gives the reserve back the room the read half no longer takes
+// past its half, once no turn holds it; the ranges and replies that wait
+// for the reserve take it first.
+func (n *node) lendBack() {
+	if n.inTurn != nil || n.turnRoom == 0 {
+		return
+	}
+	over := max(n.cpool-n.sizes.clientInBufs(), 0)
+	if over >= n.turnRoom {
+		return
+	}
+	n.reserved -= n.turnRoom - over
+	n.turnRoom = over
+	n.roomFreed = n.roomFreed || len(n.roomWait) > 0 || len(n.heldReplies) > 0
+	n.roomShort = false
 	n.serveRoomWait()
 }
 
@@ -165,21 +181,4 @@ func (c *client) eachStream(f func(*stream)) {
 	for _, s := range c.over {
 		f(s)
 	}
-}
-
-// serveRoom lets c, which waited for room, read on from the part it
-// stopped at: with room, or refused when it has none (it waited
-// requestTimeout, or its turn ended so).
-func (l *loop) serveRoom(c *client) {
-	n := l.n
-	if !n.roomFor(c, c.roomNeed) {
-		c.roomLate = true
-	}
-	c.roomNeed = 0
-	c.busy = l.tick
-	n.markDirty(&c.sock)
-	if err := c.frames(n); err != nil {
-		l.closeClient(c.idx, err)
-	}
-	c.roomLate = false
 }
