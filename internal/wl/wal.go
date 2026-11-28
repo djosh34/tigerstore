@@ -175,7 +175,11 @@ type wal struct {
 	// that hold no segment, freed the segments a cut let go of, which the
 	// maker renames to spares (freedCh wakes it). How many segments are
 	// free the loop counts itself (ringFree).
-	ring    *ringInfo
+	ring *ringInfo
+	// archive, for tests only (Config.LogArchive), is a directory each
+	// segment the ring lets go of is copied into, before its space is
+	// reused; "" for none.
+	archive string
 	spares  []string
 	nextSp  int64 // the next spare's number (spareSeq)
 	freed   []int64
@@ -238,10 +242,25 @@ func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *wal
 	return openWALRing(sys, dir, stage, 0, keep, from, fn)
 }
 
+// openWALArchived is openWALRing with an archive (Config.LogArchive), ""
+// for none.
+func openWALArchived(sys sysEnv, dir, archive string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	if archive != "" {
+		if err := mkdirSynced(sys, archive); err != nil {
+			return nil, err
+		}
+	}
+	return openLog(sys, dir, archive, stage, ring, keep, from, fn)
+}
+
 // openWALRing is openWAL with a ring of ring bytes (logring.go), 0 for
 // none: a log with no segment formats it. A log formatted before keeps
 // its ring, and one made without a ring keeps none.
 func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openLog(sys, dir, "", stage, ring, keep, from, fn)
+}
+
+func openLog(sys sysEnv, dir, archive string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
 	if err := mkdirSynced(sys, dir); err != nil {
 		return nil, err
 	}
@@ -281,7 +300,7 @@ func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn f
 		return nil, err
 	}
 	w := &wal{
-		sys: sys, dir: dir, kickFD: kick, wakeFD: wake, made: make(chan segment, 1),
+		sys: sys, dir: dir, archive: archive, kickFD: kick, wakeFD: wake, made: make(chan segment, 1),
 		stop: make(chan struct{}), madeDone: make(chan struct{}), helperDone: make(chan struct{}),
 		formatted: formatted,
 	}
@@ -417,6 +436,8 @@ func (w *wal) letGo(k, to int64, zero bool) error {
 			if err := w.zeroFrom(path, 0); err != nil {
 				return err
 			}
+		} else if err := w.archiveSeg(path); err != nil {
+			return err
 		}
 		spare := sparePath(w.dir, w.nextSp)
 		w.nextSp++
@@ -701,6 +722,9 @@ func (w *wal) recycle() error {
 	}
 	spares := make([]string, 0, len(freed))
 	for _, k := range freed {
+		if err := w.archiveSeg(segPath(w.dir, k)); err != nil {
+			return err
+		}
 		spare := sparePath(w.dir, w.nextSp)
 		w.nextSp++
 		if err := w.sys.rename(segPath(w.dir, k), spare); err != nil {
@@ -715,6 +739,28 @@ func (w *wal) recycle() error {
 	w.spares = append(w.spares, spares...)
 	w.mu.Unlock()
 	return nil
+}
+
+// archiveSeg copies the segment at path into the log's archive, if it has
+// one, before the ring reuses its space: to a file of its own, synced, and
+// renamed into place. An error stops the log, as any write of it does: an
+// archive that lost a segment would read as a log with a gap (#948).
+func (w *wal) archiveSeg(path string) error {
+	if w.archive == "" {
+		return nil
+	}
+	b, err := w.sys.readFile(path)
+	if err != nil {
+		return fmt.Errorf("archive the log's segment %s: %w", path, err)
+	}
+	to := filepath.Join(w.archive, filepath.Base(path))
+	if err := writeFileSynced(w.sys, to+".tmp", b); err != nil {
+		return fmt.Errorf("archive the log's segment %s: %w", path, err)
+	}
+	if err := w.sys.rename(to+".tmp", to); err != nil {
+		return fmt.Errorf("archive the log's segment %s: %w", path, err)
+	}
+	return syncDir(w.sys, w.archive)
 }
 
 // fail stops the log with err, as the helper does.

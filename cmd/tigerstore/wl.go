@@ -20,12 +20,13 @@ import (
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
-// runWL runs internal/wl with the node's identity, listeners, TLS and
-// memory budget until a signal or an error stops it.
-func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget, diskBudget, logRing int64, lg *zap.Logger) error {
+// runWL runs internal/wl with the node's identity, listeners, TLS, memory
+// budget and tigerstore's own flags until a signal or an error stops it.
+func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget int64, own ownFlags, lg *zap.Logger) error {
 	cfg := wl.Config{
 		Name: ec.Name, ID: ident.id, ClusterID: ident.cluster, DataDir: ec.Dir,
-		ClientTLS: ctls, PeerListeners: pcfg.Listeners, MemoryBudget: budget, DiskBudget: diskBudget, LogRing: logRing,
+		ClientTLS: ctls, PeerListeners: pcfg.Listeners, MemoryBudget: budget,
+		DiskBudget: own.DiskBudget, LogRing: own.UnsafeLogRing, LogArchive: own.UnsafeLogArchive,
 		CORS: ec.CORS, HostWhitelist: ec.HostWhitelist, Pprof: ec.EnablePprof,
 		Logger:         log.New(os.Stderr, "tigerstore-wl ", log.LstdFlags|log.Lmicroseconds|log.LUTC),
 		TraceLargePuts: os.Getenv("TIGERSTORE_TRACE_LARGE_PUTS") == "1",

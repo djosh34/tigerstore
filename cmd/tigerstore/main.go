@@ -180,7 +180,7 @@ func start(c *config, lg *zap.Logger) error {
 			return err
 		}
 	}
-	return runWL(ec, ident, pcfg, ctls, clientLns, budget, c.own.DiskBudget, c.own.UnsafeLogRing, lg)
+	return runWL(ec, ident, pcfg, ctls, clientLns, budget, c.own, lg)
 }
 
 // nodeLog returns what the node, its peers and its server log with, and

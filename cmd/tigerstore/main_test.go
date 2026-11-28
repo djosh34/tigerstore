@@ -135,12 +135,12 @@ func TestDroppedLogFlagsAreRefused(t *testing.T) {
 	if err := os.Unsetenv("ETCD_UNSAFE_LOG_RING_BYTES"); err != nil {
 		t.Fatal(err)
 	}
-	c, err := parseArgs(t, "--unsafe-segment-bytes", "1048576", "--unsafe-log-ring-bytes", "134217728", "--disk-budget-bytes", "1073741824")
+	c, err := parseArgs(t, "--unsafe-segment-bytes", "1048576", "--unsafe-log-ring-bytes", "134217728", "--disk-budget-bytes", "1073741824", "--unsafe-log-archive-dir", "/archive")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.own.UnsafeSegment != 1<<20 || c.own.UnsafeLogRing != 128<<20 || c.own.DiskBudget != 1<<30 {
-		t.Errorf("segment %d, ring %d, disk budget %d", c.own.UnsafeSegment, c.own.UnsafeLogRing, c.own.DiskBudget)
+	if c.own.UnsafeSegment != 1<<20 || c.own.UnsafeLogRing != 128<<20 || c.own.DiskBudget != 1<<30 || c.own.UnsafeLogArchive != "/archive" {
+		t.Errorf("segment %d, ring %d, disk budget %d, archive %q", c.own.UnsafeSegment, c.own.UnsafeLogRing, c.own.DiskBudget, c.own.UnsafeLogArchive)
 	}
 }
 
