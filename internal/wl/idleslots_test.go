@@ -104,14 +104,17 @@ func TestIdleClientsGiveTheirStreamSlotsBack(t *testing.T) {
 	}
 }
 
-// An idle client keeps its slots while a stream's Txn failure branch is
-// in the side ring, whose span names the stream's slot, and gives them
-// back once the stream lets go of it.
-func TestAnIdleClientKeepsItsSlotsForAFailureBranch(t *testing.T) {
+// A Txn's failure branch in the side ring names its stream by handle, so
+// the span follows the stream as its idle client gives its slots back:
+// it is held while the moved stream keeps the branch, and let go of once
+// the stream lets go of it. Named by pointer, the span kept the slots
+// given back alive, and was let go of by the copy left in them.
+func TestAFailureBranchFollowsItsStream(t *testing.T) {
 	n, _ := testNode(t)
 	n.now = time.Now()
 	n.sizes, n.maxStreams = sizeFor(128<<20), defaultMaxStreams
 	c := partClient(t, n, 0)
+	n.socks, n.gens = []any{c}, []uint16{1}
 	p := putHeaders(t, 1)
 	c.pt, c.pr, c.pw = append(c.pt[:0], p...), 0, len(p)
 	if err := c.frames(n); err != nil {
@@ -119,14 +122,67 @@ func TestAnIdleClientKeepsItsSlotsForAFailureBranch(t *testing.T) {
 	}
 	s := c.get(1)
 	s.fail = append(n.side.reserve(4), "fail"...)
-	s.failAt = n.side.commit(s.fail, span{kind: spanFail, st: s}).start
+	sp := n.side.commit(s.fail, span{kind: spanFail, h: mkHandle(c, 1)})
+	s.failAt = sp.start
 	c.giveBufs()
-	if c.slots == nil || c.get(1) != s || n.cpool != int64(slotBytes) {
-		t.Fatalf("slots given back under a failure branch: slots %v, stream in place %v, %d of the read half held", c.slots != nil, c.get(1) == s, n.cpool)
+	_, o := n.clientOf(sp.h)
+	if c.slots != nil || o == nil || o == s || o != c.over[1] || n.cpool != int64(streamBytes) {
+		t.Fatalf("the slots given back: slots %v, the span finds the moved stream %v, %d of the read half held", c.slots != nil, o != nil && o == c.over[1], n.cpool)
 	}
-	s.fail = nil // its Txn applied
-	c.giveBufs()
-	if c.slots != nil || c.get(1) == nil || n.cpool != int64(streamBytes) {
-		t.Fatalf("its failure branch let go of: slots %v, stream found %v, %d of the read half held", c.slots != nil, c.get(1) != nil, n.cpool)
+	if n.spanFree(sp, n.now) {
+		t.Fatal("the failure branch was let go of while its moved stream keeps it")
+	}
+	o.fail = nil // its Txn applied
+	if !n.spanFree(sp, n.now) {
+		t.Fatal("the failure branch was kept after its stream let go of it")
+	}
+}
+
+// The streams idle clients hold open leave the read half room for one
+// client to read: past sizes.openStreams a new stream is refused, and a
+// client that waits for its buffers, as to read a cancellation, gets them
+// once the others are idle. Eight clients with 1,024 streams each, at 128
+// MiB, held all but 256 KiB of the read half, and a client needs 352 KiB
+// to read (#955's review).
+func TestIdleStreamsLeaveRoomForAReader(t *testing.T) {
+	n, _ := testNode(t)
+	n.now = time.Now()
+	n.sizes, n.connOut, n.maxStreams = sizeFor(128<<20), 64<<10, defaultMaxStreams
+	l := &loop{n: n}
+	half := n.sizes.clientInBufs()
+	idle := make([]*client, 8)
+	for i := range idle {
+		c := partClient(t, n, i)
+		idle[i] = c
+		n.socks, n.gens = append(n.socks, c), append(n.gens, 1)
+		for first := uint32(1); first < 2*streamSlots; first += 2 * 256 {
+			var p []byte
+			for sid := first; sid < first+2*256; sid += 2 {
+				p = append(p, putHeaders(t, sid)...)
+			}
+			c.pt, c.pr, c.pw = append(c.pt[:0], p...), 0, len(p)
+			if err := c.frames(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.seal()
+		c.ow = len(c.out) // its refusals sent
+	}
+	if max := n.sizes.openStreams(); n.streams != max {
+		t.Errorf("%d streams open of %d asked, want %d", n.streams, 8*streamSlots, max)
+	}
+	l.tick = 2
+	l.clientTick()
+	for i, c := range idle {
+		if c.in != nil {
+			t.Fatalf("idle client %d kept its buffers", i)
+		}
+	}
+	a := idle[0]
+	a.starved = true
+	n.waiting = append(n.waiting, a)
+	l.serveWaiting()
+	if a.starved || a.in == nil {
+		t.Fatalf("an idle client that reads again was not served: %d of the read half's %d held, it needs %d", n.cpool, half, a.bufNeed())
 	}
 }

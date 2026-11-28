@@ -393,8 +393,9 @@ func (c *client) addBlock(p []byte, first bool) error {
 	return nil
 }
 
-// streamBytes is one stream's size, and slotBytes a client's stream
-// slots, taken with its other buffers.
+// streamBytes is one stream's own size, which an open stream of an idle
+// client counts in the read half (client.unslot), its map entry left out;
+// slotBytes is a client's stream slots, taken with its other buffers.
 const (
 	streamBytes = int(unsafe.Sizeof(stream{}))
 	slotBytes   = streamSlots * streamBytes
@@ -429,12 +430,10 @@ func (c *client) idle() bool {
 }
 
 // giveBufs gives the buffers of an idle client back, and its stream
-// slots: its open streams move to c.over, each counted at its size. Kept
-// while a stream was open (a watch, a keepalive, a call whose request has
-// not come), the slots of idle clients filled the read half, and a client
-// that waited for its buffers waited for good (#741). They stay while a
-// stream's Txn failure branch is in the side ring, whose span names the
-// stream's slot (batch.go), until its Txn applies.
+// slots: its open streams move to c.over. Kept while a stream was open (a
+// watch, a keepalive, a call whose request has not come), the slots of
+// idle clients filled the read half, and a client that waited for its
+// buffers waited for good (#741).
 func (c *client) giveBufs() {
 	if c.in != nil {
 		c.node.active--
@@ -447,11 +446,6 @@ func (c *client) giveBufs() {
 		return
 	}
 	for i := range c.slots {
-		if s := &c.slots[i]; s.open && s.fail != nil && s.failAt >= 0 {
-			return
-		}
-	}
-	for i := range c.slots {
 		if s := &c.slots[i]; s.open {
 			c.unslot(s)
 		}
@@ -460,10 +454,14 @@ func (c *client) giveBufs() {
 	c.slots = nil
 }
 
-// unslot moves open stream s out of c's slots into c.over.
+// unslot moves open stream s of an idle client out of its slots into
+// c.over, counted at its own size, and gives its empty buffer back. What
+// names a stream finds it by its handle (node.clientOf).
 func (c *client) unslot(s *stream) {
 	o := new(stream)
 	*o = *s
+	c.node.putBuf(o.buf)
+	o.buf = nil
 	if c.over == nil {
 		c.over = map[uint32]*stream{}
 	}
@@ -492,7 +490,8 @@ func (c *client) dropAll() {
 		c.grow(-slotBytes)
 	}
 	c.in, c.pt, c.out, c.slots, c.over = nil, nil, nil, nil, nil
-	c.partial, c.flow.bytes = 0, 0
+	c.node.streams -= c.streams
+	c.partial, c.flow.bytes, c.streams = 0, 0, 0
 }
 
 func (c *client) get(id uint32) *stream {
@@ -521,6 +520,7 @@ func (c *client) newStream(id uint32, kind uint8) *stream {
 	}
 	*s = stream{id: id, kind: kind, open: true, buf: s.buf[:0], wids: s.wids[:0], fail: nil, win: c.flow.initial}
 	c.streams++
+	c.node.streams++
 	return s
 }
 
@@ -534,6 +534,7 @@ func (c *client) endStream(s *stream) {
 	c.partial -= s.counted
 	c.grow(-int(s.counted))
 	c.streams--
+	c.node.streams--
 	s.counted = 0
 	s.fail = nil // the side ring may take its bytes again
 	if s.big {
@@ -904,8 +905,9 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 			clear(c.hdrCache)
 		}
 	}
-	if uint32(c.streams) >= n.maxStreams {
-		// One past the limit the client was told: refused, as grpc-go
+	if uint32(c.streams) >= n.maxStreams || n.streams >= n.sizes.openStreams() {
+		// One past the limit the client was told, or past what the read
+		// half keeps open (sizes.openStreams): refused, as grpc-go
 		// refuses it, and the client may send it again.
 		var p [4]byte
 		binary.BigEndian.PutUint32(p[:], codeRefusedStream)

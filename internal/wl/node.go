@@ -27,10 +27,11 @@ type node struct {
 	// (sizes.connIn), and clients the client connections the node holds;
 	// cpool is what they hold of the client buffers (sizes.clientBufs) to
 	// read, and cout what waits to be sent to them; active is how many
-	// hold buffers to read.
-	connIn          int64
-	clients, active int
-	cpool, cout     int64
+	// hold buffers to read, and streams how many streams they hold open
+	// (sizes.openStreams).
+	connIn                   int64
+	clients, active, streams int
+	cpool, cout              int64
 	// turnCkpt is where the turn's checkpoint step spent its time, and
 	// turnReady where ready() spent it.
 	turnCkpt  ckptTurn
