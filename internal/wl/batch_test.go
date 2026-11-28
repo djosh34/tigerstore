@@ -90,7 +90,7 @@ func TestATurnsBatchIsCappedAtTheRequestLimit(t *testing.T) {
 	}
 
 	// A put exactly at the limit, as checkRequest counts it.
-	size := func(m []byte) int { return raftRequestBytes(len(m)) + len(m) }
+	size := func(m []byte) int { return raftRequestBytes(len(m), 0) + len(m) }
 	vl := maxRequestBytes - size(putReqOf("/cap", make([]byte, maxRequestBytes-64))) + maxRequestBytes - 64
 	at := putReqOf("/cap", make([]byte, vl))
 	if size(at) != maxRequestBytes {

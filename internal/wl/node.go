@@ -478,10 +478,6 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.reject(c, s, errLearner)
 		return nil
 	}
-	if rawWrite(s.kind) && raftRequestBytes(len(msg))+len(msg)+c.identityOf(s) > n.requestLimit() {
-		n.reject(c, s, invalid(msgTooLarge))
-		return nil
-	}
 	if sideKind(s.kind) {
 		n.sideRequest(c, s, msg)
 		return nil
@@ -490,6 +486,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		return n.authRequest(c, s, msg)
 	}
 	if n.auth.enabled && s.kind != kWatch && !n.authAllows(c, s, msg) {
+		return nil
+	}
+	if rawWrite(s.kind) && raftRequestBytes(len(msg), n.headerBytes(c, s))+len(msg) > n.requestLimit() {
+		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}
 	switch s.kind {
@@ -520,7 +520,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		n.queueRead(mkHandle(c, s.id), s.kind, msg)
 	case kTxn:
-		if err := checkRequest(kTxn, msg, c.identityOf(s), n.requestLimit(), n.txnOps()); err != nil {
+		if err := checkRequest(kTxn, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
@@ -538,7 +538,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
 		}
-		if err := checkRequest(s.kind, msg, c.identityOf(s), n.requestLimit(), n.txnOps()); err != nil {
+		if err := checkRequest(s.kind, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
@@ -601,7 +601,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 // proposeAuth.
 func rawWrite(kind uint8) bool {
 	switch kind {
-	case kAlarm, kDowngrade, kLeaseKeepAlive, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+	case kAlarm, kLeaseKeepAlive, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
 		return true
 	}
 	return false

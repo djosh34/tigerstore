@@ -115,6 +115,11 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 		n.replyDowngrade(c, s, n.clusterVersion())
 		return nil
 	}
+	if r.action == downgradeCancel {
+		// As etcd's, a CANCEL drops the Version it may carry: the log
+		// takes that it cancels, and no limit applies to the rest (#952).
+		msg = appendVarintField(nil, 1, downgradeCancel)
+	}
 	n.addOp(mkHandle(c, s.id), kDowngrade, msg)
 	return nil
 }

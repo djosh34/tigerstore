@@ -120,6 +120,10 @@ type stream struct {
 	// its copies interrupted by log cuts; both start anew with the stream.
 	snapRequested bool
 	snapRetries   uint8
+	// who is what the caller's identity, as authAllows found it, adds to
+	// the header of its writes (headerBytes); it fits the padding before
+	// began, so slots keep their size.
+	who int32
 	// began is the turn of the call's request, for its time; readonly
 	// says a Txn has no write, etcd's ReadonlyTxn.
 	began    time.Time

@@ -28,9 +28,28 @@ const (
 func invalid(msg string) error { return requestErr(codeInvalidArgument, msg) }
 
 // raftRequestBytes is what etcd's InternalRaftRequest adds around a
-// write of n bytes: its header, field 100 with a request ID of 10 bytes,
-// etcd's longest, and the write's tag, one byte, and length.
-func raftRequestBytes(n int) int { return 2 + 1 + 1 + 10 + 1 + sizeVarint(uint64(n)) }
+// write of n bytes: its header, field 100 of hdr bytes (headerBytes) with
+// its length, and the write's tag, one byte, and length.
+func raftRequestBytes(n, hdr int) int {
+	return 2 + sizeVarint(uint64(hdr)) + hdr + 1 + sizeVarint(uint64(n))
+}
+
+// maxRequestID is the largest request ID etcd's member id gives: its ID's
+// low 16 bits, then 48 bits of time and count (idutil.Generator).
+func maxRequestID(id uint64) uint64 { return uint64(uint16(id))<<48 | (1<<48 - 1) }
+
+// headerBytes is what the header of etcd's InternalRaftRequest holds for
+// a write of s: a request ID of this member's width, and the caller's
+// name and auth revision. With auth on, that is the identity authAllows
+// found, a token's user too; with it off, a client certificate's name,
+// with --client-cert-auth (#952).
+func (n *node) headerBytes(c *client, s *stream) int {
+	who := c.identityOf(s)
+	if n.auth.enabled {
+		who = int(s.who)
+	}
+	return sizeVarintField(1, maxRequestID(n.id)) + who
+}
 
 // identityBytes is what a client's name adds to etcd's InternalRaftRequest:
 // with --client-cert-auth, etcd puts the name of the client's certificate
@@ -44,10 +63,10 @@ func identityBytes(cn string) int {
 
 // checkRequest checks a write or a Txn of kind before it is proposed. As
 // etcd's server, it limits the size of the request as etcd would
-// replicate it, with identity, what the client's name adds, to limit
+// replicate it, with hdr, its header (headerBytes), to limit
 // (node.requestLimit), and a Txn to maxOps operations (--max-txn-ops).
-func checkRequest(kind uint8, msg []byte, identity, limit, maxOps int) error {
-	if raftRequestBytes(len(msg))+len(msg)+identity > limit {
+func checkRequest(kind uint8, msg []byte, hdr, limit, maxOps int) error {
+	if raftRequestBytes(len(msg), hdr)+len(msg) > limit {
 		return invalid(msgTooLarge)
 	}
 	switch kind {
