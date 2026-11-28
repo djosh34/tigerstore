@@ -142,8 +142,9 @@ type store struct {
 	// when they came, oldest first (keepFetched, trimFetched).
 	fetchedBytes int64
 	fetchedOrder []fetchedAt
-	// bad is the first value read back that did not match its checksum:
-	// the loop stops on it, and no read serves it (#708).
+	// bad is the first value read back that did not match its checksum
+	// (#708), or the slab's pages it could not give back: the loop stops
+	// on it, and no read serves it.
 	bad error
 
 	// The budget: the slab's records may take limit bytes; past it, the
@@ -617,10 +618,11 @@ func (st *store) setBudget(budget, mapped int64) {
 // outside Go's heap as they grow. Its freed slots stay mapped, but letting
 // records go never unmaps them: the limit is on the records alone, and
 // the freed slots are taken again before the slab grows. The limit is at
-// most half the slab, whose size is fixed (slabFor): past it the slab
-// filled before the records let go, and the node stopped (#776). The
-// slab's top then has room to grow past the limit with freed slots of
-// other sizes before shrinkSlab brings it down (topMax).
+// most half the slab, whose size is set from the budget as the store is
+// made (slabFor): past it the slab filled before the records let go, and
+// the node stopped (#776). The slab's top then has room to grow past the
+// limit with freed slots of other sizes before shrinkSlab brings it down
+// (topMax).
 func (st *store) relimit() {
 	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)
 }
@@ -672,7 +674,11 @@ func (st *store) shrinkSlab() {
 			st.evictions++
 		}
 	}
-	st.slab.shrink(to)
+	if err := st.slab.shrink(to); err != nil && st.bad == nil {
+		// Pages kept that the store no longer counts would take the node
+		// past its budget: it stops, as for a value that does not check.
+		st.bad = err
+	}
 	st.shrinks++
 }
 

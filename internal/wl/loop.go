@@ -1183,7 +1183,8 @@ func (l *loop) run() error {
 		if err := n.st.bad; err != nil {
 			// A value read back did not match its checksum: the reads
 			// that met it were refused, and the node stops before it
-			// answers anything more (#708).
+			// answers anything more (#708). Or the slab kept pages it no
+			// longer counts, past the budget (#962's review).
 			return err
 		}
 		t3 := time.Now()

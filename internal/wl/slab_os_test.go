@@ -2,7 +2,12 @@
 
 package wl
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
 
 // A budget past 24 GiB reserves a slab of twice its size, so the store
 // keeps records up to the budget's limit, not up to half a slab of a
@@ -22,5 +27,46 @@ func TestALargeBudgetKeepsRecordsPastHalfTheFixedSlab(t *testing.T) {
 		if err := st.close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A slab that lets go of every record gives every page it held back to
+// the system, as its top comes down to its bottom (#962's review): from
+// byte 64, not a page, madvise failed, the pages stayed resident, and the
+// store counted none of them.
+func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
+	s, err := newSlab(64 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unixMunmap(s.mem) })
+	var offs []uint64
+	for s.top < 32<<20 {
+		off, err := s.alloc(64 << 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 64<<10; i += pageSize {
+			s.mem[int(off)+i] = 1
+		}
+		offs = append(offs, off)
+	}
+	top := s.top
+	for _, off := range offs {
+		s.free(off, 64<<10)
+	}
+	if err := s.shrink(pageSize); err != nil {
+		t.Fatalf("an emptied slab gave its pages back with %v", err)
+	}
+	vec := make([]byte, (top+pageSize-1)/pageSize)
+	if _, _, e := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&s.mem[0])), uintptr(top), uintptr(unsafe.Pointer(&vec[0]))); e != 0 {
+		t.Fatal(e)
+	}
+	resident := 0
+	for _, v := range vec {
+		resident += int(v & 1)
+	}
+	if resident != 0 || s.top != minClass {
+		t.Fatalf("an emptied slab keeps %d of its %d pages resident, its top at %d", resident, len(vec), s.top)
 	}
 }
