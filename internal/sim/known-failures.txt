@@ -10,6 +10,7 @@
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
 TestScenarios 39 https://github.com/djosh34/tigerstore/issues/770
+TestScenarios 38 https://github.com/djosh34/tigerstore/issues/770 # came in with #955's shifted draws: https://github.com/djosh34/tigerstore/pull/955#issuecomment-7246903921
 TestScenarios 99 https://github.com/djosh34/tigerstore/issues/851
 TestScenarios 483 https://github.com/djosh34/tigerstore/issues/866
 TestScenarios 885 https://github.com/djosh34/tigerstore/issues/785
