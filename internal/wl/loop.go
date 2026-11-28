@@ -175,7 +175,7 @@ func run(ctx context.Context, cfg Config) error {
 		ckptDir: filepath.Join(cfg.DataDir, "ckpt"), ckptLog: cmp.Or(cfg.CheckpointLog, ckptMin), ckptKeys: cfg.CheckpointChunkKeys, catchup: cmp.Or(cfg.CatchupEntries, storageWindow), confState: &pb.ConfState{},
 		self:   member{id: cfg.ID, name: cfg.Name, clientURLs: cfg.ClientURLs},
 		format: baseFormat, auth: newAuthStore(), tokens: map[string]*simpleToken{}, logins: map[handle]authLogin{},
-		oldPeerWire: cfg.oldPeerWire, holdCkpt: cfg.holdCkpt,
+		oldPeerWire: cfg.oldPeerWire, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
 	}
 	if cfg.TraceLargePuts {
 		n.putTimings = &putTimings{pending: make(map[uint64][]*putTiming)}
@@ -440,13 +440,18 @@ func (l *loop) syncDials() {
 		}
 	}
 	keep := map[uint64]bool{}
+	self := n.peerAddr()
 	for i := range want {
 		m := &want[i]
-		if m.id == n.id {
+		addr := m.peerAddr()
+		// A member at this node's own address is one it replaced, whose
+		// removal it has not applied yet. Dialed, it would be this node,
+		// which would take what Raft sends that member; etcd's peer
+		// handler refuses a stream not meant for it.
+		if m.id == n.id || addr == self {
 			continue
 		}
 		keep[m.id] = true
-		addr := m.peerAddr()
 		if d := l.dials[m.id]; d != nil && d.addr == addr {
 			continue
 		}
@@ -1383,11 +1388,37 @@ func (l *loop) clientTick() {
 		}
 	}
 	l.serveWaiting()
-	if out := n.sizes.connOut(n.active); out != n.connOut && (len(n.roomWait) > 0 || len(n.heldReplies) > 0) {
+	out := n.sizes.connOut(n.sending())
+	if out != n.connOut && (len(n.roomWait) > 0 || len(n.heldReplies) > 0) {
 		// Growth may let a reply fit; shrinkage may require pieces.
 		n.roomFreed = true
 	}
-	n.connOut, n.connIn = n.sizes.connOut(n.active), n.sizes.connIn(n.active)
+	n.connOut, n.connIn = out, n.sizes.connIn(n.active)
+}
+
+// sending is how many clients share what waits to be sent (connOut):
+// those that hold buffers, and those idle but for a large reply under
+// way, which writes up to a share into its socket whenever its windows
+// open. Counted out once idle, readers stalled behind shut windows gave
+// the others their shares, past the client pool once they read on
+// (#919's review).
+func (n *node) sending() int { return n.active + n.idleLarges }
+
+// reshare shrinks the share of what waits to be sent at once when more
+// clients share it than it was made for, so that clients that start to
+// read or write within a tick do not each write the share of fewer: three
+// idle ones that sent ranges in one turn each wrote a lone client's share,
+// past the client pool (#919's re-check). It grows back at the next tick
+// (clientTick). As there, a smaller share may have a waiting reply go in
+// pieces, so the replies that wait for room are served again.
+func (n *node) reshare() {
+	if n.sizes.clientPool == 0 {
+		return // a node of a test that sets its shares itself
+	}
+	if out := n.sizes.connOut(n.sending()); out < n.connOut {
+		n.connOut = out
+		n.roomFreed = n.roomFreed || len(n.roomWait) > 0 || len(n.heldReplies) > 0
+	}
 }
 
 // serveWaiting gives the clients whose request's part waits for room in
