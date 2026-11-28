@@ -27,9 +27,11 @@ type node struct {
 	// (sizes.connIn), and clients the client connections the node holds;
 	// cpool is what they hold of the client buffers (sizes.clientBufs) to
 	// read, and cout what waits to be sent to them; active is how many
-	// hold buffers to read.
+	// hold buffers to read, and idleLarges how many hold none but have a
+	// large reply under way (node.sending).
 	connIn          int64
 	clients, active int
+	idleLarges      int
 	cpool, cout     int64
 	// turnCkpt is where the turn's checkpoint step spent its time, and
 	// turnReady where ready() spent it.
@@ -271,6 +273,10 @@ type node struct {
 	// sideSecret marks the side calls' own client, which names the
 	// client each call is for (side.go).
 	sideSecret string
+	// peerUnchecked is whether the node's peer TLS checks no certificate
+	// of the peers it dials (--peer-auto-tls): it forwards no client's
+	// token over it.
+	peerUnchecked bool
 	// leaseIDs is the suffix of the lease IDs the node gives grants that
 	// ask for none (newLeaseID).
 	leaseIDs uint64
