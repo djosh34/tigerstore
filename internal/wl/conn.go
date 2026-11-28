@@ -39,6 +39,8 @@ type sock struct {
 	stats   *counters
 	// sent, if any, counts the bytes written: a peer connection's.
 	sent *atomic.Uint64
+	// written counts the bytes this socket wrote (peerOut.queued).
+	written uint64
 	// broken is set when a reply came out another length than it said:
 	// the stream is corrupt, and the connection is closed at its flush.
 	broken bool
@@ -405,6 +407,7 @@ func (s *sock) flush() (bool, error) {
 		n, err := sysWrite(s.fd, s.out[s.ow:])
 		if n > 0 {
 			s.ow += n
+			s.written += uint64(n)
 			if s.sent != nil {
 				s.sent.Add(uint64(n))
 			}

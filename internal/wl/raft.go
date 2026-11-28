@@ -561,6 +561,11 @@ func (n *node) sendPeer(m *pb.Message) {
 	if p == nil || p.dead {
 		return
 	}
+	to := m.GetTo()
+	carry := time.Now().Before(n.carryUntil[to])
+	if p.holds(m, carry, n.now) {
+		return
+	}
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
 		// The peer takes less than it is sent, as one that catches up:
 		// Raft probes it again instead of piling up appends here.
@@ -569,8 +574,6 @@ func (n *node) sendPeer(m *pb.Message) {
 	}
 	ents := m.GetEntries()
 	app := m.GetType() == pb.MsgApp
-	to := m.GetTo()
-	carry := time.Now().Before(n.carryUntil[to])
 	mctx := n.propContext(m)
 	size := msgHdr + 4 + len(mctx)
 	for _, e := range ents {
@@ -633,6 +636,56 @@ func (n *node) sendPeer(m *pb.Message) {
 	if app && p.appSince.IsZero() {
 		p.appSince = n.now
 	}
+	if app && len(ents) > 0 {
+		p.queue(m, carry)
+	}
+}
+
+// holds reports whether append m carries only entries that appends sent
+// on p and not answered yet carry, from the same index on: those reach
+// the follower first, and m would add nothing. Raft sends a follower it
+// probes the same append again at each heartbeat answer, and the
+// ReadIndex rounds answer many a second: on a slow link the copies, each
+// up to MaxSizePerMsg, queued behind each other, and the entries after
+// them waited seconds (#770, #851). Raft takes m as lost, and sends it
+// again later if it must. A follower that drops an append for lack of
+// room answers nothing (followerDrops), so m waits only while the appends
+// before it are still in p's buffer, and for an election timeout after.
+// An append that carries the batches it would name (carry) goes, unless
+// those before it carried theirs too: the follower lacked one.
+func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
+	ents := m.GetEntries()
+	q := &p.queued
+	if m.GetType() != pb.MsgApp || len(ents) == 0 || q.last == 0 || m.GetTerm() != q.term ||
+		m.GetIndex() < q.prev || ents[len(ents)-1].GetIndex() > q.last || carry && !q.carry {
+		return false
+	}
+	if p.written < q.end {
+		return true
+	}
+	if q.out.IsZero() {
+		q.out = now
+	}
+	return now.Sub(q.out) < electionTicks*tickEvery
+}
+
+// queue notes append m, just put in p's buffer (queued).
+func (p *peerOut) queue(m *pb.Message, carry bool) {
+	ents := m.GetEntries()
+	q := &p.queued
+	if q.last == 0 || m.GetTerm() != q.term || m.GetIndex() != q.last {
+		*q = queued{term: m.GetTerm(), prev: m.GetIndex(), carry: true}
+	}
+	q.last, q.carry, q.out = ents[len(ents)-1].GetIndex(), q.carry && carry, time.Time{}
+	q.end = p.written + uint64(len(p.out)-p.ow)
+}
+
+// answered notes the follower's answer m to an append sent on p: a
+// rejection, or an answer that it holds the queued appends, ends them.
+func (p *peerOut) answered(m *pb.Message) {
+	if m.GetReject() || m.GetIndex() >= p.queued.last {
+		p.queued = queued{}
+	}
 }
 
 // onBeats reports whether m goes on its peer's connection of heartbeats
@@ -685,6 +738,7 @@ func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	if t == pb.MsgAppResp {
 		if o := n.peersOut[p.from]; o != nil {
 			o.appSince = time.Time{}
+			o.answered(m)
 		}
 	}
 	if t == pb.MsgHeartbeat && p.beat != n.beatAsked[p.from] {

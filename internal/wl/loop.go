@@ -32,6 +32,20 @@ type peerOut struct {
 	// appSince is when the first append sent since the peer last
 	// answered one went out, zero while none waits (onBeats).
 	appSince time.Time
+	// queued are the appends sent one after another and not answered
+	// yet (sendPeer).
+	queued queued
+}
+
+// queued are appends sent to a peer, one after another at one term, and
+// not answered yet: the index before their first entry, their last
+// entry, where the last one's bytes end, counted as sock.written counts,
+// when they were all seen written, and whether each carried the batches
+// it would name.
+type queued struct {
+	term, prev, last, end uint64
+	out                   time.Time
+	carry                 bool
 }
 
 type peerIn struct {
