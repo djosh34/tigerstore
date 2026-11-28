@@ -337,9 +337,10 @@ func (w *watchClient) receive(r *pb.WatchResponse) bool {
 // model's history of its range from its start, in order, without
 // duplicates, with previous values where asked. The current one must reach
 // the final revision, unless the cluster lost its quorum; one that a
-// compaction ended must be complete up to its last event. A current one that a compaction restarted less than
-// watchRestart before the end may not be created yet: a client may need a
-// second try on another node (#259).
+// compaction ended must be complete up to its last event. A current one
+// that a compaction restarted less than watchRestart before the end may
+// not be created yet: a client may need a second try on another node
+// (#259).
 func (s *Sim) checkWatches(model *mvcc.Store, res *Result) error {
 	for _, w := range s.watchers {
 		segs := append(slices.Clone(w.ended), segment{start: w.start, responses: w.responses})
