@@ -303,6 +303,11 @@ func TestReset(t *testing.T) {
 	}
 }
 
+// TestRateMakesOneLinkSlower checks that a rate limits its link alone: 128
+// KiB at 256 KiB/s take the rate's half second at least, and the link
+// without one takes at most half that. Its round trip is the runner's load
+// alone, which under the race detector on a shared runner took 94 ms, so
+// a slow link ten times as slow failed once on a rate that held (#791).
 func TestRateMakesOneLinkSlower(t *testing.T) {
 	addr := echo(t)
 	fast, cf := start(t, addr, 1)
@@ -311,7 +316,7 @@ func TestRateMakesOneLinkSlower(t *testing.T) {
 	msg := make([]byte, 128<<10)
 	_, df := roundTrip(t, cf, msg)
 	_, ds := roundTrip(t, cs, msg)
-	if ds < 400*time.Millisecond || ds < 10*df {
+	if ds < 400*time.Millisecond || df > ds/2 {
 		t.Fatalf("128 KiB took %v on the slow link and %v on the fast one", ds, df)
 	}
 	if slow.Stats().Hits == 0 || fast.Stats().Hits != 0 {
