@@ -1233,11 +1233,55 @@ type walRecord struct {
 	data  []byte // an entry's data or a hard state, valid until the next record
 }
 
+// segChunk is the most of a segment of the log a scan reads at once (#915).
+var segChunk int64 = 1 << 20
+
+// segFile is a segment of the log, read a chunk at a time.
+type segFile struct {
+	f    file
+	size int64
+}
+
+// openSeg opens segment k of the log in dir.
+func openSeg(sys sysEnv, dir string, k int64) (*segFile, error) {
+	f, err := sys.openFile(segPath(dir, k), os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &segFile{f: f, size: size}, nil
+}
+
+// chunks calls fn with the segment's bytes from at on, a chunk at a time
+// in buf, which it reuses, each with where it starts in the segment, until
+// fn returns false or the segment ends.
+func (s *segFile) chunks(at int64, buf []byte, fn func(p []byte, at int64) bool) error {
+	p := buf[:min(int64(len(buf)), max(s.size-at, 0))]
+	for at < s.size {
+		n := min(int64(len(p)), s.size-at)
+		if _, err := s.f.ReadAt(p[:n], at); err != nil {
+			return fmt.Errorf("read the log at %d: %w", at, err)
+		}
+		if !fn(p[:n], at) {
+			return nil
+		}
+		at += n
+	}
+	return nil
+}
+
+func (s *segFile) close() error { return s.f.Close() }
+
 // scanWAL reads dir's records in order from offset from, where a record
 // starts, and calls fn, if any, with each, until the first that does not
 // check. It returns the log's end: the offset after the last good record.
 func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (int64, error) {
 	var buf []byte
+	chunk := make([]byte, segChunk)
 	var r walRecord
 	off := from
 	ring, err := readRing(sys, dir)
@@ -1269,70 +1313,101 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 		return fn(r)
 	}
 	for k := from / segSize; ; k++ {
-		b, err := sys.readFile(segPath(dir, k))
+		seg, err := openSeg(sys, dir, k)
 		if errors.Is(err, os.ErrNotExist) {
 			break
 		}
 		if err != nil {
 			return 0, err
 		}
-		if int64(len(b)) > segSize {
+		if seg.size > segSize {
+			_ = seg.close()
 			return 0, fmt.Errorf("segment %d is longer than a segment", k)
 		}
-		short := int64(len(b)) < segSize
+		short := seg.size < segSize
+		at := int64(0)
 		if k == from/segSize {
-			if int64(len(b)) < from%segSize {
+			if seg.size < from%segSize {
 				// The log ends before where its checkpoint left it: what
 				// lay between was older than the checkpoint and not yet
 				// durable.
+				_ = seg.close()
 				return from, nil
 			}
-			b = b[from%segSize:]
+			at = from % segSize
 		}
-		buf = append(buf, b...)
-		for len(buf) >= recHead {
-			l := int64(binary.LittleEndian.Uint32(buf[4:]))
-			if l <= maxWALRecBody && int64(len(buf)) < recHead+l {
-				break
-			}
-			if l > maxWALRecBody || !checks(buf[:recHead+l], off) && !plantedAccepts(buf[:recHead+l], off, lastIndex) {
-				var err error
-				if ring != nil {
-					err = ringDamaged(sys, dir, k, off, buf)
-				} else {
-					err = damaged(sys, dir, k, short, off, buf)
+		// The segment is read a chunk at a time, up to the first record
+		// that does not check: read whole, a start held each 64 MiB
+		// segment of a ring twice over (#915).
+		bad, read := false, at
+		var stop error
+		err = seg.chunks(at, chunk, func(p []byte, _ int64) bool {
+			read += int64(len(p))
+			buf = append(buf, p...)
+			for len(buf) >= recHead {
+				l := int64(binary.LittleEndian.Uint32(buf[4:]))
+				if l <= maxWALRecBody && int64(len(buf)) < recHead+l {
+					break
 				}
-				if err == nil && heldOff >= 0 && tornRecord(buf) {
-					// Planted (B04b): the record before a torn tail is
-					// cut too.
-					return heldOff, nil
+				if l > maxWALRecBody || !checks(buf[:recHead+l], off) && !plantedAccepts(buf[:recHead+l], off, lastIndex) {
+					bad = true
+					return false
 				}
-				return off, err
-			}
-			rec := buf[:recHead+l]
-			if rec[8] == recSynced {
-				// A ring's mark of what was durable: recovery's, not the
-				// log's callers' (ringDamaged).
+				rec := buf[:recHead+l]
+				if rec[8] == recSynced {
+					// A ring's mark of what was durable: recovery's, not
+					// the log's callers' (ringDamaged).
+					off += recHead + l
+					buf = buf[recHead+l:]
+					continue
+				}
+				r = walRecord{off: off + recHead, kind: rec[8], data: rec[recHead:]}
+				if r.kind == recEntry {
+					r.index = binary.LittleEndian.Uint64(rec[9:])
+					r.term = binary.LittleEndian.Uint64(rec[17:])
+					r.typ = pb.EntryType(rec[25])
+					r.off += entHead
+					r.data = rec[walEntHdr:]
+					lastIndex = r.index
+				}
+				if stop = emit(&r); stop != nil {
+					return false
+				}
 				off += recHead + l
 				buf = buf[recHead+l:]
-				continue
 			}
-			r = walRecord{off: off + recHead, kind: rec[8], data: rec[recHead:]}
-			if r.kind == recEntry {
-				r.index = binary.LittleEndian.Uint64(rec[9:])
-				r.term = binary.LittleEndian.Uint64(rec[17:])
-				r.typ = pb.EntryType(rec[25])
-				r.off += entHead
-				r.data = rec[walEntHdr:]
+			return true
+		})
+		if err == nil {
+			err = stop
+		}
+		if err != nil {
+			_ = seg.close()
+			return 0, err
+		}
+		if bad {
+			if ring != nil {
+				err = ringDamaged(sys, dir, k, off, buf, seg, read, chunk)
+			} else {
+				// An old log's damage reads what follows the record in
+				// its segment, as it did whole.
+				if err = seg.chunks(read, chunk, func(p []byte, _ int64) bool {
+					buf = append(buf, p...)
+					return true
+				}); err == nil {
+					err = damaged(sys, dir, k, short, off, buf)
+				}
 			}
-			if r.kind == recEntry {
-				lastIndex = r.index
+			_ = seg.close()
+			if err == nil && heldOff >= 0 && tornRecord(buf) {
+				// Planted (B04b): the record before a torn tail is cut
+				// too.
+				return heldOff, nil
 			}
-			if err := emit(&r); err != nil {
-				return 0, err
-			}
-			off += recHead + l
-			buf = buf[recHead+l:]
+			return off, err
+		}
+		if err := seg.close(); err != nil {
+			return 0, err
 		}
 		if short {
 			// A segment that ends short is the last: the log ends in it.
@@ -1340,7 +1415,7 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 		}
 	}
 	if ring != nil {
-		if err := ringDamaged(sys, dir, math.MaxInt64-1, off, buf); err != nil {
+		if err := ringDamaged(sys, dir, math.MaxInt64-1, off, buf, nil, 0, nil); err != nil {
 			return off, err
 		}
 	} else if chainAfter(buf, off) {
