@@ -512,25 +512,29 @@ func (l *loop) membersChanged() {
 // seed 958846293).
 func (n *node) mayPeer(id uint64) bool { return !n.removed[id] }
 
-// helloHdr is a hello's ID, cluster and the length of the address after
-// it.
-const helloHdr = 8 + 8 + 2
+// helloHdr is a hello's ID, the member it is for, its cluster and the
+// length of the address after it.
+const helloHdr = 8 + 8 + 8 + 2
 
 // peerHelloBytes is what a node says first on a connection to a peer:
 // its ID, with snapMark for a snapshot's or beatMark for the heartbeats',
-// its cluster's, and the address it takes peers at, if it is one they
-// should dial.
-func peerHelloBytes(id, cluster uint64, addr string) []byte {
+// the ID of the member it means to reach, its cluster's, and the address
+// it takes peers at, if it is one they should dial. A node refuses a
+// hello meant for another member, as etcd's peer handler refuses a
+// stream not meant for it: a member may sit at an address another had,
+// and a node that lags still dials the other there (#939).
+func peerHelloBytes(id, to, cluster uint64, addr string) []byte {
 	b := binary.LittleEndian.AppendUint64(nil, id)
+	b = binary.LittleEndian.AppendUint64(b, to)
 	b = binary.LittleEndian.AppendUint64(b, cluster)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(addr)))
 	return append(b, addr...)
 }
 
-// PeerHello is the hello that a connection to a node of cluster as its
+// PeerHello is the hello that a connection to node to of cluster as its
 // peer id says first, with no address to be dialed back at: for a test
 // that speaks to a node as one of its peers (cmd/chaos's rolling upgrade).
-func PeerHello(id, cluster uint64) []byte { return peerHelloBytes(id, cluster, "") }
+func PeerHello(id, to, cluster uint64) []byte { return peerHelloBytes(id, to, cluster, "") }
 
 // peerAddr is the address this node takes peers at, as its list or the
 // members it was told of name it.
@@ -861,7 +865,7 @@ func (l *loop) takeHandoffs() {
 			if old != nil && !old.dead {
 				l.closeSock(old.idx)
 			}
-			s.put(peerHelloBytes(hello, n.clusterID, n.peerAddr()))
+			s.put(peerHelloBytes(hello, h.peer, n.clusterID, n.peerAddr()))
 			n.markDirty(s)
 		}
 		s.idx, s.gen = idx, n.gens[idx]

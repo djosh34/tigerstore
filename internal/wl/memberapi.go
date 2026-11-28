@@ -291,7 +291,7 @@ func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
 		return nil
 	}
 	h := mkHandle(c, s.id)
-	n.sideCalls[h] = n.shell.forwardPromote(h, addr, bytes.Clone(msg))
+	n.sideCalls[h] = n.shell.forwardPromote(h, n.lead, addr, bytes.Clone(msg))
 	return nil
 }
 

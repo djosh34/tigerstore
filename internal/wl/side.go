@@ -317,14 +317,14 @@ var errForwardTimeout = status.Error(codes.Unavailable, msgTimeout)
 // MemberPromote req for the client of h, in a goroutine of its own, and
 // answers that client with the leader's answer. It returns what ends the
 // forward.
-func (l *loop) forwardPromote(h handle, addr string, req []byte) context.CancelFunc {
+func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc {
 	var token, name string
 	if c, s := l.n.clientOf(h); c != nil {
 		token, name = s.token, c.nameOf(s)
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, forwardTimeout)
 	go func() {
-		reply, err := l.askPromote(ctx, addr, []byte(token), []byte(name), req)
+		reply, err := l.askPromote(ctx, lead, addr, []byte(token), []byte(name), req)
 		l.post(func() error { l.n.sideEnd(h, true, reply, err); return nil })
 	}()
 	return cancel
@@ -332,8 +332,8 @@ func (l *loop) forwardPromote(h handle, addr string, req []byte) context.CancelF
 
 // askPromote sends the leader at addr the frames of a promotion, and
 // returns its answer: the reply, or the error it answered with.
-func (l *loop) askPromote(ctx context.Context, addr string, frames ...[]byte) ([]byte, error) {
-	b, err := l.exchangePromote(ctx, addr, frames)
+func (l *loop) askPromote(ctx context.Context, lead uint64, addr string, frames ...[]byte) ([]byte, error) {
+	b, err := l.exchangePromote(ctx, lead, addr, frames)
 	code, k := binary.Uvarint(b)
 	if err == nil && k <= 0 {
 		err = errRecord
@@ -351,7 +351,7 @@ func (l *loop) askPromote(ctx context.Context, addr string, frames ...[]byte) ([
 // exchangePromote sends frames on a peer connection to addr and reads
 // the answer, on Go's TLS: ctx's deadline bounds the dial, the handshake
 // and every read and write, and ctx's end ends them.
-func (l *loop) exchangePromote(ctx context.Context, addr string, frames [][]byte) ([]byte, error) {
+func (l *loop) exchangePromote(ctx context.Context, lead uint64, addr string, frames [][]byte) ([]byte, error) {
 	nc, err := l.n.sys.dial(ctx, addr, 0)
 	if err != nil {
 		return nil, err
@@ -366,7 +366,7 @@ func (l *loop) exchangePromote(ctx context.Context, addr string, frames [][]byte
 	cfg.ServerName, _, _ = net.SplitHostPort(addr)
 	cfg.MinVersion = tls.VersionTLS13
 	tc := tls.Client(nc, cfg)
-	b := peerHelloBytes(promoteAsk, l.n.clusterID, "")
+	b := peerHelloBytes(promoteAsk, lead, l.n.clusterID, "")
 	for _, f := range frames {
 		b = binary.LittleEndian.AppendUint32(b, uint32(len(f)))
 		b = append(b, f...)
