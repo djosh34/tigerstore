@@ -227,16 +227,19 @@ func readBytes(t *testing.T) int64 {
 
 // A start of an almost empty ring reads the segment its log ends in and
 // at most the next: past the log's end, it reads two stages at most for a
-// sync's mark (ringDamaged, #915). It read every segment past it, those
-// made ahead of the helper too, each whole. Counted at the seam, the bytes
-// the process read: a ring of 8 segments of 1 MiB, whose first three are
-// made, and a largest stage of 64 KiB.
+// sync's mark (ringDamaged, #915), where this binary wrote the log. It
+// read every segment past it, those made ahead of the helper too, each
+// whole. Where a start's run does not follow the last of this binary's
+// directly, an older binary's may have written the log in between, and
+// the start reads to the ring's end (marked). Counted at the seam, the
+// bytes the process read: a ring of 8 segments of 1 MiB, whose first three
+// are made, and a largest stage of 64 KiB.
 func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 	wasSeg, wasStage := segSize, maxStage
 	segSize, maxStage = 1<<20, func() int64 { return 64 << 10 }
 	t.Cleanup(func() { segSize, maxStage = wasSeg, wasStage })
 	dir := t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, nil)
+	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,14 +257,131 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 	if len(files) < 3 {
 		t.Fatalf("the ring has %d segments made, want the one written and the two made ahead", len(files))
 	}
-	before := readBytes(t)
-	n := 0
-	if _, err := scanWAL(sysEnv{}, dir, 0, func(*walRecord) error { n++; return nil }); err != nil {
+	// start returns what start run read, and the segments it found.
+	start := func(run uint64) (int64, int64) {
+		t.Helper()
+		made, err := filepath.Glob(filepath.Join(dir, "*.seg"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := readBytes(t)
+		n := 0
+		w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, run, func(*walRecord) error { n++; return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := readBytes(t) - before
+		w.close()
+		if n != 10 {
+			t.Fatalf("start %d read %d records, want 10", run, n)
+		}
+		t.Logf("start %d of a ring of 8 segments of 1 MiB, %d made, its log of 10 records in the first, read %d KiB", run, len(made), read>>10)
+		return read, int64(len(made))
+	}
+	// Two stages past the log's end lie within its segment: it reads that,
+	// and the ring's and the marked file's few bytes.
+	if read, _ := start(2); read > segSize+block {
+		t.Fatalf("start 2, after this binary's start 1, read %d KiB, past the segment its log ends in", read>>10)
+	}
+	// Start 3 was an older binary's, or failed before it wrote the file.
+	if read, made := start(4); read < made*segSize {
+		t.Fatalf("start 4, after start 3 of another binary maybe, read %d KiB, not the ring's %d segments to its end", read>>10, made)
+	}
+	if read, _ := start(5); read > segSize+block {
+		t.Fatalf("start 5, after this binary's start 4, read %d KiB, past the segment its log ends in", read>>10)
+	}
+}
+
+// fillStage writes records into w's stage until it has no room for a
+// sync's mark.
+func fillStage(t *testing.T, w *wal, index uint64) {
+	t.Helper()
+	for {
+		room := w.stageLen - block - (w.off - w.done.Load())
+		var err error
+		switch {
+		case room < markLen:
+			return
+		case room > walEntHdr:
+			err = w.write([]*pb.Entry{testEntry(index, 1, strings.Repeat("f", int(min(room-walEntHdr, block))))}, nil)
+		default:
+			err = w.write(nil, make([]byte, room-recHead))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A ring that a binary before #915's wrote, whose syncs left out their
+// marks in a stage too full for them, is read to its end at the first
+// starts of this binary: the mark that claims a record may lie any number
+// of stages past it. Here four syncs in a row leave it out, written as
+// that binary wrote them (markRoom 0), and a record they follow is
+// damaged. Read within two stages, the damage would read as a torn tail,
+// and the log would end before it, with the entries after it committed.
+// The start reads on, finds the mark and stops on the damage, as main's
+// does, until this binary has written past it: from where the marked file
+// says, with each start's run following the last's.
+func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
+	const stage = 16 << 10
+	wasSeg, wasStage, wasRoom, wasChunk := segSize, maxStage, markRoom, segChunk
+	segSize, maxStage, markRoom, segChunk = 64<<10, func() int64 { return stage }, 0, 1<<10
+	t.Cleanup(func() { segSize, maxStage, markRoom, segChunk = wasSeg, wasStage, wasRoom, wasChunk })
+	dir := t.TempDir()
+	// The old binary's run: run 0 writes no marked file.
+	w, err := openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	read := readBytes(t) - before
-	t.Logf("a start of a ring of 8 segments of 1 MiB, its log of %d records in the first, read %d KiB", n, read>>10)
-	if n != 10 || read > 2*segSize {
-		t.Fatalf("a start of a ring of 8 segments of 1 MiB read %d records and %d KiB, past two segments", n, read>>10)
+	if err := w.write([]*pb.Entry{testEntry(1, 1, strings.Repeat("a", 100))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := w.offs[0] - walEntHdr
+	syncWAL(t, w)
+	for i := range uint64(4) {
+		claimed := w.claimed
+		fillStage(t, w, 2+i)
+		syncWAL(t, w)
+		if w.claimed != claimed {
+			t.Fatalf("the sync of full stage %d wrote its mark", i)
+		}
+	}
+	if err := w.write([]*pb.Entry{testEntry(6, 1, "z")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syncWAL(t, w)
+	if w.claimed <= a || w.off-a <= 2*maxStage()+markLen {
+		t.Fatalf("the first mark that claims the record at %d ends at %d, claiming to %d: not past two stages", a, w.off, w.claimed)
+	}
+	w.close()
+	markRoom = markLen
+	// This binary's first start: it reads the ring to its end, and writes
+	// its end in the marked file. Its second reads from there within two
+	// stages.
+	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := w.off
+	if err := w.write([]*pb.Entry{testEntry(7, 1, "n")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syncWAL(t, w)
+	w.close()
+	if got := readMarked(sysEnv{}, dir, 2); got != from {
+		t.Fatalf("the marked file says this binary wrote from %d, want %d", got, from)
+	}
+	read, write := segs(t, dir)
+	bs := read()
+	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
+	write(bs)
+	if end, err := scanWALBounded(sysEnv{}, dir, 0, 0, nil); end != a || err != nil {
+		t.Fatalf("read within two stages, the log ends at %d, %v; want it cut at the damage, %d", end, err, a)
+	}
+	for _, run := range []uint64{2, 9} {
+		if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil); !errors.Is(err, ErrCorruptLog) {
+			t.Fatalf("start %d: %v, want %v", run, err, ErrCorruptLog)
+		}
 	}
 }
