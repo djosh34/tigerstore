@@ -268,6 +268,7 @@ func run(ctx context.Context, cfg Config) error {
 		hs.Commit = new(n.storage.snapIndex)
 	}
 	n.term, n.commit = n.storage.hs.GetTerm(), n.storage.hs.GetCommit()
+	n.startCommit = n.commit
 	// Every entry the log holds past the commit has its commit synced
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()

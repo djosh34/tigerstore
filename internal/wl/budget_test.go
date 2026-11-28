@@ -1,9 +1,11 @@
 package wl
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -15,6 +17,7 @@ import (
 
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // The node's bounded buffers, each at its worst (sizes.worst), fit
@@ -207,3 +210,38 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
 	}
 }
+
+// A member whose budget does not keep the cluster says so as it applies
+// an add, once: a start replays the entries up to its hard state's
+// commit, which it applied, and logged, before (#781).
+func TestAnAddPastTheBudgetIsLoggedOnceNotAtEachStart(t *testing.T) {
+	n := gateNode(t)
+	n.rn = newTestRawNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	st.setBudget(leastBudget(2), 0) // three members, not four
+	var logged bytes.Buffer
+	n.shell = &logShell{putTimingShell{logger: log.New(&logged, "", 0)}}
+	n.startCommit = 20
+	add := func(id, index uint64) {
+		t.Helper()
+		cc := &pb.ConfChange{Type: pb.ConfChangeAddNode.Enum(), NodeId: new(id), Context: ccContext(0, 0, &member{id: id, peerURLs: []string{fmt.Sprintf("https://10.0.0.%d:2380", id)}})}
+		if err := n.applyConfChange(cc, index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(4, 15) // replayed at the start
+	if logged.Len() != 0 {
+		t.Fatalf("a replayed add logged: %s", logged.String())
+	}
+	add(5, 21) // past the start's commit
+	if !strings.Contains(logged.String(), "does not keep the cluster's 5 members") {
+		t.Fatalf("an add past the budget logged %q", logged.String())
+	}
+}
+
+// logShell is a shell that logs, and has no members to dial.
+type logShell struct{ putTimingShell }
+
+func (s *logShell) membersChanged() {}
