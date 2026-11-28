@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -123,7 +124,10 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			t.big, t.byValue = true, true
 			return 0, false, nil
 		}
-		if t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0); err != nil {
+		if t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0); errors.Is(err, errSortRoom) {
+			t.big, t.sortRoom = true, r
+			return 0, false, nil
+		} else if err != nil {
 			return 0, false, err
 		}
 		size := 0
