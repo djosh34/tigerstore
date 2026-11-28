@@ -820,11 +820,18 @@ func (l *loop) takeHandoffs() {
 			n.socks[idx] = c
 			s = &c.sock
 		case kindPeerIn:
-			if !n.mayPeer(h.peer) {
+			// As etcd v3.7.2's stream handler, a removed sender is told so
+			// before the target is checked: a member removed while it was
+			// down may reach only members that replaced its old peers at
+			// their addresses. The notice names this node, so that the
+			// sender counts it as itself, not as the member it dialed.
+			if !n.mayPeer(h.peer) || h.to != n.id {
 				if n.removed[h.peer] {
-					// As etcd does, it tells a removed member so.
-					h.pre.put(binary.LittleEndian.AppendUint64(nil, removedNotice))
+					notice := binary.LittleEndian.AppendUint64(nil, removedNotice)
+					h.pre.put(binary.LittleEndian.AppendUint64(notice, n.id))
 					_, _ = h.pre.flush()
+				} else {
+					l.logger.Printf("refused a peer connection from %x meant for member %x", h.peer, h.to)
 				}
 				_ = sysClose(h.fd)
 				l.free = append(l.free, idx)
@@ -1009,9 +1016,13 @@ func (l *loop) input(idx int, hup bool) {
 			err = n.peerFrames(v)
 		case *peerOut:
 			// Nothing comes back on an outgoing peer connection but the
-			// notice that this node was removed.
-			if s.pw-s.pr >= 8 && binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
-				n.removalNotice(v.peer)
+			// notice that this node was removed, which names the member
+			// that sent it.
+			if s.pw-s.pr < 16 {
+				break
+			}
+			if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
+				n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
 			}
 			s.pr = s.pw
 		}

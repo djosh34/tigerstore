@@ -477,8 +477,10 @@ func (l *loop) peerHello(h *handoff) {
 		_ = sysClose(h.fd)
 		return
 	}
-	if to != l.n.id {
-		l.logger.Printf("refused a peer connection from %x meant for member %x", hello&^(snapMark|beatMark), to)
+	if (hello == promoteAsk || hello&snapMark != 0) && to != l.n.id {
+		// A Raft connection's target is checked on the loop, after it
+		// tells a removed sender so (takeHandoffs).
+		l.logger.Printf("refused a peer connection from %x meant for member %x", hello&^snapMark, to)
 		_ = sysClose(h.fd)
 		return
 	}
@@ -504,7 +506,7 @@ func (l *loop) peerHello(h *handoff) {
 		_ = sysClose(h.fd)
 		return
 	}
-	h.pre, h.peer, h.beat = s, hello&^beatMark, hello&beatMark != 0
+	h.pre, h.peer, h.beat, h.to = s, hello&^beatMark, hello&beatMark != 0, to
 	l.handOver(h)
 }
 

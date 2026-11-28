@@ -174,7 +174,7 @@ var (
 var ErrRemoved = errors.New("the member was removed from the cluster")
 
 // removedNotice is what a member says on a connection from a member the
-// cluster removed, before it closes it.
+// cluster removed, then its own ID, before it closes it.
 const removedNotice = 0x6465766f6d6572 // "removed"
 
 func (n *node) memberAt(id uint64) int {
