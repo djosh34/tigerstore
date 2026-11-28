@@ -11,6 +11,8 @@ import (
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/core"
@@ -36,7 +38,7 @@ func (s *Sim) checkLive(res *Result) error {
 			// elect another (seed 50214159).
 			continue
 		}
-		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3) {
+		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3 || goneWith(r.Err)) {
 			// The node was fenced for good; a real client moves on to
 			// another endpoint.
 			continue
@@ -480,6 +482,14 @@ const (
 	busyRun     = 3
 	busyShare   = 0.05
 )
+
+// goneWith reports whether err is how a call in flight ends when its
+// node's process does: lost, or canceled, as the simulator cancels the
+// process's calls and closes its connection when Run returns, in either
+// order (#965). The clients cancel none of their own.
+func goneWith(err error) bool {
+	return errors.Is(err, errConnLost) || status.Code(err) == codes.Canceled
+}
 
 func isRejection(err error) bool {
 	return errors.Is(err, rpctypes.ErrGRPCCompacted) || errors.Is(err, rpctypes.ErrGRPCFutureRev) ||
