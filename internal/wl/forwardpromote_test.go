@@ -158,9 +158,10 @@ func (tc *testCluster) certClient(t *testing.T, endpoint, cn, user, password str
 // etcd v3.7.2 has it (#938): with auth on, root promotes through a
 // follower. By its token it gets the leader's answer; the leader checked
 // the follower's own certificate name instead, and refused it. By its
-// certificate alone it is refused as etcd's leader refuses it: a
-// certificate is the follower's to check, and the leader takes no name
-// from a peer.
+// certificate alone it is refused by the leader's check, as etcd's
+// leader refuses it: a certificate is the follower's to check, and the
+// leader takes no name from a peer. etcd's follower then reports a
+// timeout; wl's answers with the leader's error.
 func TestAForwardedPromotionKeepsTheCallersIdentity(t *testing.T) {
 	tc := newTestCluster(t)
 	c := tc.client(t)
@@ -185,7 +186,8 @@ func TestAForwardedPromotionKeepsTheCallersIdentity(t *testing.T) {
 // TestAForwardSendsNoTokenOverUnverifiedTLS is #938's item 2: with peer
 // TLS that checks no certificate, as --peer-auto-tls's, a follower sent
 // the caller's token to whatever answered at the leader's peer URL. It
-// must answer that it does not lead instead.
+// must answer that it does not lead instead. A promotion without a
+// token, with auth off, is still forwarded.
 func TestAForwardSendsNoTokenOverUnverifiedTLS(t *testing.T) {
 	tc := newTestClusterWith(t, func(tc *testCluster) {
 		tc.config = func(c *Config) {
@@ -197,11 +199,13 @@ func TestAForwardSendsNoTokenOverUnverifiedTLS(t *testing.T) {
 	id, _, f := idleLearner(t, tc, c)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if _, err := tc.rawClient(t, tc.endpoints[f]).MemberPromote(ctx, id); !errors.Is(err, rpctypes.ErrMemberLearnerNotReady) {
+		t.Fatalf("a promotion without a token through a follower whose peer TLS checks nothing: %v; want the leader's %v", err, rpctypes.ErrMemberLearnerNotReady)
+	}
 	enableAuth(t, ctx, c)
 	root := tc.certClient(t, tc.endpoints[f], "nobody", "root", "rootpw")
-	const want = "etcdserver: not leader"
-	if _, err := root.MemberPromote(ctx, id); rpctypes.ErrorDesc(err) != want {
-		t.Fatalf("root's promotion by its token through a follower whose peer TLS checks nothing: %v; want %q", err, want)
+	if _, err := root.MemberPromote(ctx, id); !errors.Is(err, rpctypes.ErrNotLeader) {
+		t.Fatalf("root's promotion by its token through a follower whose peer TLS checks nothing: %v; want %v", err, rpctypes.ErrNotLeader)
 	}
 }
 
