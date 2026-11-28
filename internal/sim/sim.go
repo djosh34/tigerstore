@@ -179,6 +179,10 @@ type Config struct {
 	// Catchup is the applied entries a wl node keeps for followers that
 	// lag (wl.Config.CatchupEntries), wlCatchup if 0.
 	Catchup uint64
+	// WLSegment, if set, is the size of wl's log segments in this run
+	// (wl.SetSegmentSize), simSegment if 0. Scenarios draw it
+	// (scenarioSegment).
+	WLSegment int64
 	// damageKinds and netemKinds, if set, are the kinds of damage after a
 	// sync and of link faults that the run picks from, for the tests.
 	damageKinds []damageKind
@@ -1060,6 +1064,13 @@ func Run(cfg Config) (*Result, error) { return runInspect(cfg, nil) }
 // runInspect runs cfg, then calls inspect, if set, while the nodes still
 // hold still for the checks.
 func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
+	// The segment size is the process's, set before any node formats its
+	// ring: each gosim run is a process of its own, and under -race the
+	// runs go one at a time, each back to simSegment after it.
+	if err := wl.SetSegmentSize(cmp.Or(cfg.WLSegment, simSegment)); err != nil {
+		return nil, err
+	}
+	defer func() { _ = wl.SetSegmentSize(simSegment) }()
 	var f *Sim
 	if cfg.from != nil {
 		f = cfg.from.src

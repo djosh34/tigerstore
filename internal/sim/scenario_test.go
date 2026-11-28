@@ -184,6 +184,7 @@ func Scenario(seed uint64) Config {
 		fitDisk(&cfg, kubeQuota(cfg.Objects))
 	}
 	cfg.ckptChunkKeys = pick(rng, scenarioChunkKeys)
+	cfg.WLSegment = scenarioSegment(rng, segmentRing(cfg))
 	// An operator replaces a node fenced for good, but in the membership
 	// work's runs, which damage no disk, and in the few that lose their
 	// quorum for good.
@@ -198,6 +199,44 @@ func Scenario(seed uint64) Config {
 		cfg.CertRotateAt = cfg.CertExpiresAt + 3*Second + rng.Int64N(12*Second)
 	}
 	return cfg
+}
+
+// scenarioSegment draws the size of wl's log segments for a run whose ring
+// is ring bytes (#772): the simulator's default (simSegment) half the
+// time, the largest the ring allows, ringMinSegs of them filling it
+// (segmentChoices), a quarter, and one between, a quarter. A larger
+// segment gives fewer segments a ring: its cut frees room in bigger
+// steps, and the ring runs low sooner. A ring too small for a larger one
+// keeps the default.
+func scenarioSegment(rng *rand.Rand, ring int64) int64 {
+	c := segmentChoices(ring)
+	switch k := rng.IntN(4); {
+	case k < 2 || len(c) == 1:
+		return c[0]
+	case k == 2:
+		return c[1]
+	}
+	return c[2]
+}
+
+// segmentRing is the smallest ring a run of cfg formats: its nodes', and a
+// cold restart's, which takes no disk budget (wlRingFree). A segment too
+// large for it stopped the cold restart's nodes: "a log ring of 1048576
+// bytes holds fewer than 8 segments".
+func segmentRing(cfg Config) int64 { return min(ringOf(cfg), wlRingFree) }
+
+// segmentChoices are the segment sizes scenarioSegment draws for a ring:
+// simSegment, one between, and the largest that leaves ringMinSegs (8) of
+// them, each a multiple of the 4 KiB block wl takes. A ring with room for
+// none larger than simSegment has that one only.
+func segmentChoices(ring int64) []int64 {
+	const block, ringMinSegs = 4 << 10, 8
+	top := ring / ringMinSegs / block * block
+	if top <= simSegment {
+		return []int64{simSegment}
+	}
+	mid := (simSegment + top) / 2 / block * block
+	return []int64{simSegment, mid, top}
 }
 
 // scenarioRun is what a scenario's run tells the rules over a set: its
