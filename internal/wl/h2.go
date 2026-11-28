@@ -393,8 +393,12 @@ func (c *client) addBlock(p []byte, first bool) error {
 	return nil
 }
 
-// slotBytes are a client's stream slots, taken with its other buffers.
-const slotBytes = streamSlots * int(unsafe.Sizeof(stream{}))
+// streamBytes is one stream's size, and slotBytes a client's stream
+// slots, taken with its other buffers.
+const (
+	streamBytes = int(unsafe.Sizeof(stream{}))
+	slotBytes   = streamSlots * streamBytes
+)
 
 // bufNeed is what a client takes from the client buffers to read: its
 // read and opened buffers, and its stream slots unless it holds them.
