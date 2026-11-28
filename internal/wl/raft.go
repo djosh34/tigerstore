@@ -1023,6 +1023,13 @@ func (n *node) sendBatch(data []byte) {
 		if id == n.lead || p.dead {
 			continue
 		}
+		if int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
+			// A peer that takes less than it is sent gets no batch, as it
+			// gets no append (send): the leader's append carries it
+			// instead. Sent regardless, one slow peer's batches piled up
+			// past its backlog, which sizes.worst counts (#781).
+			continue
+		}
 		var h [4 + batchFrameHdr]byte
 		binary.LittleEndian.PutUint32(h[0:], uint32(batchFrameHdr+len(data)))
 		h[4] = frameBatch
