@@ -45,7 +45,7 @@ func (s *Sim) scheduleNetFaults() {
 		s.every(f.SwitchEvery, s.switchLinks)
 	}
 	if f.HoldMaskAt > 0 {
-		s.at(f.HoldMaskAt, func() {
+		s.atRun(f.HoldMaskAt, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if !s.healed {
