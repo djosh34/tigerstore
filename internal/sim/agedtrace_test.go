@@ -12,6 +12,11 @@ import (
 // trace hash was recorded on origin/main at 70fc176d, under gosim. The
 // history hash covers each call's ambiguity bit, so #900's definite
 // refused dials changed it (401a6326a622c0c2 before); the trace did not.
+// #866's kept entries changed both (trace aa1af1b84b486b60, history
+// 709b8736985eb23a before): the fork's leader keeps the entries after
+// the snapshot it sends the member that replaced a node (snapKeep). With
+// no follower noted in snapSent, the rest of that change gave the old
+// hashes.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -25,7 +30,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace aa1af1b84b486b60 history 709b8736985eb23a"
+			const want = "seed 1000: trace 49a560bcec2d2264 history 0926402d90a1f800"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
