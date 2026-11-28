@@ -277,28 +277,43 @@ func (s *Sim) survivorReads(live []*node) error {
 }
 
 // checkUnavailable checks a run that lost its quorum (Config.LoseQuorum):
-// no write that started after the loss succeeded, as none can commit.
-// An entry committed before the loss may still apply after it: a
-// survivor can learn its commit late.
+// no call that needs a quorum (needsQuorum) and started after the loss
+// succeeded: no write can commit, no ReadIndex round be answered, no
+// lease renewal's batch commit. An entry committed before the loss may
+// still apply after it: a survivor can learn its commit late.
 func (s *Sim) checkUnavailable(res *Result) error {
 	writes := 0
 	for _, r := range res.History {
-		if r.Call <= s.quorumLostAt || !isWrite(r.req) {
+		if r.Call <= s.quorumLostAt || !needsQuorum(r.req) {
 			continue
 		}
 		if r.Err == nil {
-			return fmt.Errorf("unavailable: client %d's write at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
+			return fmt.Errorf("unavailable: client %d's call at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
 				r.Client, r.Call/Millisecond, s.quorumLostAt/Millisecond, r.req)
 		}
 		writes++
 	}
 	s.mu.Lock()
-	s.tracef("unavailable: %d writes after the loss of the quorum at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
+	s.tracef("unavailable: %d calls that need a quorum after the loss of it at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
 	s.mu.Unlock()
 	return nil
 }
 
 // isWrite reports whether req changes the store, which needs a quorum.
+// needsQuorum reports whether a call can succeed only with a quorum: a
+// write, a Txn, whose reads are linearizable, a linearizable read, which
+// a ReadIndex round answers, or a lease renewal, which wl replicates in a
+// batch (#772).
+func needsQuorum(req proto.Message) bool {
+	switch r := req.(type) {
+	case *pb.TxnRequest, *pb.LeaseKeepAliveRequest:
+		return true
+	case *pb.RangeRequest:
+		return !r.Serializable
+	}
+	return isWrite(req)
+}
+
 func isWrite(req proto.Message) bool {
 	switch r := req.(type) {
 	case *pb.PutRequest, *pb.DeleteRangeRequest, *pb.LeaseGrantRequest, *pb.LeaseRevokeRequest, *pb.CompactionRequest:
