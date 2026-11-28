@@ -18,3 +18,5 @@ TestScenarios 27 https://github.com/djosh34/tigerstore/issues/770
 TestScenarios 39 https://github.com/djosh34/tigerstore/issues/770
 TestScenarios 99 https://github.com/djosh34/tigerstore/issues/851
 TestScenarios 459 https://github.com/djosh34/tigerstore/issues/785
+TestScenarios 404 https://github.com/djosh34/tigerstore/issues/851
+TestScenarios 493 https://github.com/djosh34/tigerstore/issues/770
