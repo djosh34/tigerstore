@@ -344,7 +344,7 @@ func TestAForwardStopsAtItsDeadline(t *testing.T) {
 			time.AfterFunc(c.cancel, cancel)
 		}
 		start := time.Now()
-		_, err := l.askPromote(ctx, ln.Addr().String(), []byte("req"))
+		_, err := l.askPromote(ctx, 2, ln.Addr().String(), []byte("req"))
 		cancel()
 		if took := time.Since(start); took > 3*time.Second || !errors.Is(err, errForwardTimeout) {
 			t.Errorf("a forward to a silent peer, ended by %s: %v after %v", c.what, err, took)
