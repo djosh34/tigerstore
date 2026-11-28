@@ -700,6 +700,12 @@ type Sim struct {
 	// can elect no leader at its end (lostQuorum), 0 while a quorum
 	// stays. lastFenceAt is when a node was last fenced for good.
 	quorumLostAt, lastFenceAt int64
+	// lossWrite is the run's own write after the quorum was lost
+	// (writeAfterLoss): whether it was tried, and how it ended.
+	lossWrite struct {
+		tried bool
+		err   error
+	}
 	// lagged is LagAtEnd's follower, whose links are down until the end.
 	lagged *node
 	// downFor is how long HoldDown keeps its follower down.

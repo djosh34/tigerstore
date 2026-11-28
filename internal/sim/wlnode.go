@@ -1016,6 +1016,7 @@ func (s *Sim) fence(n *node, why, detail string) {
 	if s.cfg.LoseQuorum && s.quorumLostAt == 0 && s.count(func(m *node) bool { return m.fenced }) > (s.cfg.voters()-1)/2 {
 		s.quorumLostAt, s.stats.QuorumLostAt = s.now(), s.now()
 		s.tracef("a majority of the voters is fenced for good: the cluster lost its quorum")
+		s.wg.Go(s.writeAfterLoss)
 	}
 	if s.cfg.Faults.Replace && !s.cfg.LoseQuorum {
 		s.wg.Go(func() { s.replace(n) })

@@ -277,28 +277,84 @@ func (s *Sim) survivorReads(live []*node) error {
 }
 
 // checkUnavailable checks a run that lost its quorum (Config.LoseQuorum):
-// no write that started after the loss succeeded, as none can commit.
-// An entry committed before the loss may still apply after it: a
-// survivor can learn its commit late.
+// no call that needs a quorum (needsQuorum) and started after the loss
+// succeeded: no write can commit, no ReadIndex round be answered, no
+// lease renewal's batch commit. An entry committed before the loss may
+// still apply after it: a survivor can learn its commit late.
 func (s *Sim) checkUnavailable(res *Result) error {
+	s.mu.Lock()
+	own := s.lossWrite
+	s.mu.Unlock()
+	if own.tried && own.err == nil {
+		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms succeeded", s.quorumLostAt/Millisecond)
+	}
+	for _, op := range res.Log {
+		if p, ok := op.(*pb.PutRequest); ok && string(p.Key) == lossKey {
+			return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms is in the committed log", s.quorumLostAt/Millisecond)
+		}
+	}
 	writes := 0
 	for _, r := range res.History {
-		if r.Call <= s.quorumLostAt || !isWrite(r.req) {
+		if r.Call <= s.quorumLostAt || !needsQuorum(r.req) {
 			continue
 		}
 		if r.Err == nil {
-			return fmt.Errorf("unavailable: client %d's write at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
+			return fmt.Errorf("unavailable: client %d's call at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
 				r.Client, r.Call/Millisecond, s.quorumLostAt/Millisecond, r.req)
 		}
 		writes++
 	}
 	s.mu.Lock()
-	s.tracef("unavailable: %d writes after the loss of the quorum at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
+	s.tracef("unavailable: %d calls that need a quorum after the loss of it at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
 	s.mu.Unlock()
 	return nil
 }
 
 // isWrite reports whether req changes the store, which needs a quorum.
+// lossKey is the key of the run's own write after a quorum loss.
+const lossKey = "/quorum-lost/write"
+
+// writeAfterLoss writes lossKey through a node still up, a second after
+// the cluster lost its quorum: it must fail and stay out of the log
+// (checkUnavailable), and a run whose clients tried no write after the
+// loss still checks one (#772). With no node left it tries none.
+func (s *Sim) writeAfterLoss() {
+	if !s.sleep(Second) {
+		return
+	}
+	s.mu.Lock()
+	var up *node
+	for _, n := range s.nodes {
+		if !n.out() && n.proc != nil {
+			up = n
+			break
+		}
+	}
+	s.mu.Unlock()
+	if up == nil {
+		return
+	}
+	_, err := s.call(up, &pb.PutRequest{Key: []byte(lossKey), Value: []byte("after the loss")}, s.cfg.ClientTimeout)
+	s.mu.Lock()
+	s.lossWrite.tried, s.lossWrite.err = true, err
+	s.tracef("unavailable: the run's own write after the loss, through node %d: %v", up.id, err)
+	s.mu.Unlock()
+}
+
+// needsQuorum reports whether a call can succeed only with a quorum: a
+// write, a Txn, whose reads are linearizable, a linearizable read, which
+// a ReadIndex round answers, or a lease renewal, which wl replicates in a
+// batch (#772).
+func needsQuorum(req proto.Message) bool {
+	switch r := req.(type) {
+	case *pb.TxnRequest, *pb.LeaseKeepAliveRequest:
+		return true
+	case *pb.RangeRequest:
+		return !r.Serializable
+	}
+	return isWrite(req)
+}
+
 func isWrite(req proto.Message) bool {
 	switch r := req.(type) {
 	case *pb.PutRequest, *pb.DeleteRangeRequest, *pb.LeaseGrantRequest, *pb.LeaseRevokeRequest, *pb.CompactionRequest:
