@@ -361,7 +361,7 @@ func (n *node) beginBigWatchMsg(b *bigWatch, x *watcher, c *client, s *stream) b
 	more := false
 	err := n.eachRevEvent(st, &b.x, j, b.next, func(off int, ev bigEv) bool {
 		add := sizeBytesField(11, ev.size)
-		if b.x.fragment && events > 0 && size+2+add >= maxRequestBytes {
+		if b.x.fragment && events > 0 && size+2+add >= n.requestLimit() {
 			more = true
 			return false
 		}

@@ -96,10 +96,10 @@ func TestATurnsBatchIsCappedAtTheRequestLimit(t *testing.T) {
 	if size(at) != maxRequestBytes {
 		t.Fatalf("no put of exactly %d bytes: %d", maxRequestBytes, size(at))
 	}
-	if err := checkRequest(kPut, at, 0, n.requestLimit()); err != nil {
+	if err := checkRequest(kPut, at, 0, n.requestLimit(), maxTxnOps); err != nil {
 		t.Fatalf("a put at the limit: %v", err)
 	}
-	if err := checkRequest(kPut, putReqOf("/cap", make([]byte, vl+1)), 0, n.requestLimit()); err == nil {
+	if err := checkRequest(kPut, putReqOf("/cap", make([]byte, vl+1)), 0, n.requestLimit(), maxTxnOps); err == nil {
 		t.Fatal("a put a byte past the limit was taken")
 	}
 	n.addOp(handle(5), kPut, putReqOf("/small", []byte("v")))

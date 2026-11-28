@@ -268,6 +268,9 @@ type node struct {
 	downgrade int64
 	// maxStreams is --max-concurrent-streams (Config.MaxStreams).
 	maxStreams uint32
+	// maxRequest is --max-request-bytes and maxTxnOps --max-txn-ops
+	// (Config.MaxRequestBytes, MaxTxnOps).
+	maxRequest, maxTxnOps int
 	// progressEvery is --experimental-watch-progress-notify-interval,
 	// and progressAt when the next notifications go.
 	progressEvery time.Duration
@@ -516,7 +519,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		n.queueRead(mkHandle(c, s.id), s.kind, msg)
 	case kTxn:
-		if err := checkRequest(kTxn, msg, c.identityOf(s), n.requestLimit()); err != nil {
+		if err := checkRequest(kTxn, msg, c.identityOf(s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
@@ -534,7 +537,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
 		}
-		if err := checkRequest(s.kind, msg, c.identityOf(s), n.requestLimit()); err != nil {
+		if err := checkRequest(s.kind, msg, c.identityOf(s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}

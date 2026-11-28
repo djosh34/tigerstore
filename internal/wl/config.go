@@ -88,6 +88,11 @@ type Config struct {
 	// connection may have open at once; 0, or above defaultMaxStreams, for
 	// defaultMaxStreams.
 	MaxStreams uint32
+	// MaxRequestBytes is etcd's --max-request-bytes, at most
+	// MaxRequestBytes; 0 for etcd's default, which is that. MaxTxnOps is
+	// --max-txn-ops; 0 for etcd's default, 128.
+	MaxRequestBytes int
+	MaxTxnOps       int
 	// ProgressNotify is etcd's --experimental-watch-progress-notify-interval.
 	ProgressNotify time.Duration
 	TokenTTL       time.Duration
@@ -169,6 +174,10 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: no client or peer listener", errConfig)
 	case c.Logger == nil:
 		return fmt.Errorf("%w: no logger", errConfig)
+	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > MaxRequestBytes:
+		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, MaxRequestBytes)
+	case c.MaxTxnOps < 0:
+		return fmt.Errorf("%w: a Txn limit of %d operations", errConfig, c.MaxTxnOps)
 	}
 	for _, m := range c.Members {
 		if err := CheckMemberID(m.ID); err != nil {

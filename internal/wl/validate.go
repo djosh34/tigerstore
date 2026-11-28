@@ -2,13 +2,18 @@ package wl
 
 import "bytes"
 
+// MaxRequestBytes is etcd's default --max-request-bytes, and the most wl
+// takes: its buffers, batches, peer frames and checkpoints are sized for
+// it.
+const MaxRequestBytes = 1536 << 10
+
 // Requests are checked as they come in, before they are proposed, as
 // etcd's server checks them: a request the apply would reject never
 // reaches the log, and no Txn stops halfway through its apply.
 
 const (
 	maxTxnOps       = 128
-	maxRequestBytes = 1536 << 10 // etcd's --max-request-bytes
+	maxRequestBytes = MaxRequestBytes
 
 	msgEmptyKey      = "etcdserver: key is not provided"
 	msgValueProvided = "etcdserver: value is provided"
@@ -40,8 +45,8 @@ func identityBytes(cn string) int {
 // checkRequest checks a write or a Txn of kind before it is proposed. As
 // etcd's server, it limits the size of the request as etcd would
 // replicate it, with identity, what the client's name adds, to limit
-// (node.requestLimit).
-func checkRequest(kind uint8, msg []byte, identity, limit int) error {
+// (node.requestLimit), and a Txn to maxOps operations (--max-txn-ops).
+func checkRequest(kind uint8, msg []byte, identity, limit, maxOps int) error {
 	if raftRequestBytes(len(msg))+len(msg)+identity > limit {
 		return invalid(msgTooLarge)
 	}
@@ -51,7 +56,7 @@ func checkRequest(kind uint8, msg []byte, identity, limit int) error {
 	case kDel:
 		return checkDel(msg)
 	case kTxn:
-		if err := checkTxn(msg, maxTxnOps); err != nil {
+		if err := checkTxn(msg, maxOps); err != nil {
 			return err
 		}
 		for branch := 2; branch <= 3; branch++ {

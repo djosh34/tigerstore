@@ -22,8 +22,8 @@ import (
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/testcert"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // parseArgs parses a command line as run does.
@@ -379,15 +379,14 @@ func TestJoinComesFromIdentity(t *testing.T) {
 	}
 }
 
-// TestMaxRequestBytesCeiling checks that a --max-request-bytes whose
-// requests would not fit in a peer frame and a log record with their
-// encoding is refused, on the command line and in a configuration file,
-// and that the ceiling itself is taken.
+// TestMaxRequestBytesCeiling checks that a --max-request-bytes above what
+// wl takes, etcd's default, is refused, on the command line and in a
+// configuration file, and that the default itself is taken (#947).
 func TestMaxRequestBytesCeiling(t *testing.T) {
-	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(core.MaxRequestBytesCeiling)); err != nil {
+	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(wl.MaxRequestBytes)); err != nil {
 		t.Fatalf("--max-request-bytes at the ceiling: %v", err)
 	}
-	for _, n := range []int{core.MaxRequestBytesCeiling + 1, 64 << 20} {
+	for _, n := range []int{wl.MaxRequestBytes + 1, 64 << 20} {
 		if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(n)); !errors.Is(err, errMaxRequestBytes) {
 			t.Errorf("--max-request-bytes %d: %v", n, err)
 		}

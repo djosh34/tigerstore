@@ -633,11 +633,20 @@ func (n *node) alarmRefusal(kind uint8, msg []byte) error {
 // before #814 its append waited for room for good (#797). A ring of real
 // segments, of at least 512 MiB, takes etcd's limit.
 func (n *node) requestLimit() int {
+	limit := cmp.Or(n.maxRequest, maxRequestBytes)
 	if w := n.wal; w != nil && w.ring != nil {
-		return int(min(maxRequestBytes, w.ring.segs*w.ring.segSize/2))
+		return int(min(int64(limit), w.ring.segs*w.ring.segSize/2))
 	}
-	return maxRequestBytes
+	return limit
 }
+
+// txnOps is the most operations a Txn may have: --max-txn-ops.
+func (n *node) txnOps() int { return cmp.Or(n.maxTxnOps, maxTxnOps) }
+
+// msgLimit is the largest gRPC message a client may send: the request
+// limit of --max-request-bytes and gRPC's overhead, as etcd's server
+// takes.
+func (n *node) msgLimit() int { return cmp.Or(n.maxRequest, maxRequestBytes) + grpcOverhead }
 
 // writeBytes is what a client's write of stream s adds to the batch: its
 // op, and its caller op while auth is on.

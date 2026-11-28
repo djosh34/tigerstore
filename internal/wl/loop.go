@@ -316,6 +316,7 @@ func run(ctx context.Context, cfg Config) error {
 	n.extensive = cfg.ExtensiveMetrics
 	n.quota = cmp.Or(cfg.QuotaBackendBytes, defaultQuota)
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
+	n.maxRequest, n.maxTxnOps = cmp.Or(cfg.MaxRequestBytes, maxRequestBytes), cmp.Or(cfg.MaxTxnOps, maxTxnOps)
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
 		n.maxStreams = cfg.MaxStreams

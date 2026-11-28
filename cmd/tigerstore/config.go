@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/djosh34/tigerstore/internal/core"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // The command line is etcd v3.7.2's (server/etcdmain/config.go): every
@@ -55,8 +56,8 @@ var errRetiredKey = errors.New("a configuration file sets a key tigerstore no lo
 var retiredKeys = []string{"unsafe-window-bytes", "unsafe-checkpoint-bytes"}
 
 // errMaxRequestBytes refuses a --max-request-bytes above
-// core.MaxRequestBytesCeiling: a request that large would not fit, with
-// its encoding, in one of tigerstore's peer frames and log records.
+// wl.MaxRequestBytes, etcd's default: wl's buffers, batches, peer frames
+// and checkpoints are sized for requests of that size at most (#947).
 var errMaxRequestBytes = errors.New("--max-request-bytes is too large")
 
 // config is a command line's configuration.
@@ -172,9 +173,8 @@ func (c *config) parse(args []string, stdout io.Writer) error {
 	} else {
 		err = c.fromCmdLine()
 	}
-	if err == nil && c.ec.MaxRequestBytes > core.MaxRequestBytesCeiling {
-		err = fmt.Errorf("%w: %d bytes; tigerstore carries a write in one peer frame and one log record of at most 64 MiB, "+
-			"which leaves room for requests of up to %d bytes", errMaxRequestBytes, c.ec.MaxRequestBytes, core.MaxRequestBytesCeiling)
+	if err == nil && c.ec.MaxRequestBytes > wl.MaxRequestBytes {
+		err = fmt.Errorf("%w: %d bytes; tigerstore takes requests of up to %d bytes, etcd's default", errMaxRequestBytes, c.ec.MaxRequestBytes, wl.MaxRequestBytes)
 	}
 	c.ec.V2Deprecation = cconfig.V2DeprDefault
 	if c.ec.WarningUnaryRequestDuration == 0 {
