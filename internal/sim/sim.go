@@ -1208,6 +1208,11 @@ func (k *keptPages) Get(off int64, p []byte) error {
 // errNodes is the error of a Config.Nodes that is not 1, 3 or 5.
 var errNodes = errors.New("sim: a cluster starts with 1, 3 or 5 voters")
 
+// errCertsAndBulk: a run's certificates expire at a time set when they are
+// made, before a bulk load, which the faults wait for (atRun), so their
+// expiry cannot move with it (#795).
+var errCertsAndBulk = errors.New("sim: a run with a bulk load has no expiring certificate")
+
 // newSim sets up an empty run.
 func newSim(cfg Config) (*Sim, error) { return newSimFrom(cfg, nil) }
 
@@ -1218,6 +1223,9 @@ func newSim(cfg Config) (*Sim, error) { return newSimFrom(cfg, nil) }
 func newSimFrom(cfg Config, from *Sim) (*Sim, error) {
 	if v := cfg.voters(); v != 1 && v != 3 && v != 5 {
 		return nil, fmt.Errorf("%w: %d", errNodes, v)
+	}
+	if cfg.BulkBytes > 0 && cfg.CertExpiresAt > 0 {
+		return nil, errCertsAndBulk
 	}
 	if cfg.voters() == 1 {
 		// LagAtEnd needs a follower when the clients end, which a single
@@ -1578,12 +1586,12 @@ func (s *Sim) schedule() {
 	if f.CrashEvery > 0 {
 		s.every(f.CrashEvery, s.crashRandom)
 		// One crash at a uniform time, so that no run goes without.
-		s.at(1+s.rng.Int64N(s.cfg.Duration), s.crashRandom)
+		s.atRun(1+s.rng.Int64N(s.cfg.Duration), s.crashRandom)
 	}
 	if f.LinkEvery > 0 {
 		s.wg.Go(s.changeLinks)
 		// One change at a uniform time, so that no run goes without.
-		s.at(1+s.rng.Int64N(s.cfg.Duration), func() {
+		s.atRun(1+s.rng.Int64N(s.cfg.Duration), func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.healed {
@@ -1603,7 +1611,7 @@ func (s *Sim) schedule() {
 	s.scheduleNetFaults()
 	s.scheduleGrayFaults()
 	if s.cfg.HalfOpenAt > 0 {
-		s.at(s.cfg.HalfOpenAt, func() {
+		s.atRun(s.cfg.HalfOpenAt, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.halfOpen(s.leaderIdx(), halfOpenTimeout)
@@ -1613,13 +1621,13 @@ func (s *Sim) schedule() {
 		s.at(s.stopAt+s.cfg.ClientTimeout+100*Millisecond, s.holdBack)
 	}
 	if s.cfg.FenceAt > 0 {
-		s.at(s.cfg.FenceAt, s.fenceFollower)
+		s.atRun(s.cfg.FenceAt, s.fenceFollower)
 	}
 	if s.cfg.StallLeaderAt > 0 {
-		s.at(s.cfg.StallLeaderAt, s.stallLeader)
+		s.atRun(s.cfg.StallLeaderAt, s.stallLeader)
 	}
 	if s.cfg.LoseQuorum {
-		s.at(s.firstWritten+s.cfg.Duration/4, s.loseQuorum)
+		s.atRun(s.cfg.Duration/4, s.loseQuorum)
 	}
 	if s.cfg.CertExpiresAt > 0 {
 		s.at(int64(s.net.expires.Sub(s.t0))+Second, s.expireCerts)
@@ -1948,6 +1956,12 @@ func (s *Sim) after(d int64, f func()) {
 // at runs f at time t of the run, unless the run ended.
 func (s *Sim) at(t int64, f func()) { s.after(t-s.now(), f) }
 
+// atRun runs f at time t of the faults: t after they start, past the run's
+// bulk load and first write (firstWritten), as the windows' ends move by
+// them. A fault set for second 10 fired at once after a load of 30 s
+// (#795).
+func (s *Sim) atRun(t int64, f func()) { s.at(s.firstWritten+t, f) }
+
 // every runs f at exponential intervals of the given mean, as the waves
 // scale it, until healing.
 func (s *Sim) every(mean int64, f func()) {
@@ -1979,7 +1993,7 @@ func (s *Sim) every(mean int64, f func()) {
 // once runs f at a uniform time in the first part of the faults, then
 // again every retry until it reports true, unless the run healed.
 func (s *Sim) once(within, retry int64, f func() bool) {
-	s.at(1+s.rng.Int64N(within), func() {
+	s.atRun(1+s.rng.Int64N(within), func() {
 		for !f() {
 			s.mu.Lock()
 			healed := s.healed
