@@ -251,13 +251,13 @@ func TestAFollowerTrimsDropsOrPassesAnAppend(t *testing.T) {
 	// before, go to Raft untouched, and count as taken nothing.
 	m := app(5, 60000, 4)
 	m.LogTerm = new(uint64(1))
-	if n.followerDrops(m) || len(m.Entries) != 4 || n.appendPledged != 0 || n.appendLast != 0 {
-		t.Fatalf("an append after an entry of another term: %d entries kept, pledged %d, last %d; want it untouched and nothing taken", len(m.Entries), n.appendPledged, n.appendLast)
+	if n.followerDrops(m) || len(m.Entries) != 4 || n.appendPledged != 0 || n.appendLast() != 0 {
+		t.Fatalf("an append after an entry of another term: %d entries kept, pledged %d, last %d; want it untouched and nothing taken", len(m.Entries), n.appendPledged, n.appendLast())
 	}
 	m = app(5, 60000, 4)
 	m.Term = new(uint64(1))
-	if n.followerDrops(m) || len(m.Entries) != 4 || n.appendPledged != 0 || n.appendLast != 0 {
-		t.Fatalf("an append of a leader before: %d entries kept, pledged %d, last %d; want it untouched and nothing taken", len(m.Entries), n.appendPledged, n.appendLast)
+	if n.followerDrops(m) || len(m.Entries) != 4 || n.appendPledged != 0 || n.appendLast() != 0 {
+		t.Fatalf("an append of a leader before: %d entries kept, pledged %d, last %d; want it untouched and nothing taken", len(m.Entries), n.appendPledged, n.appendLast())
 	}
 	one := int64(60000 + walEntHdr)
 
@@ -268,8 +268,8 @@ func TestAFollowerTrimsDropsOrPassesAnAppend(t *testing.T) {
 	if len(m.Entries) != 3 || m.Entries[2].GetIndex() != 8 {
 		t.Fatalf("the append kept %d entries, want the 3 that fit, 6 to 8", len(m.Entries))
 	}
-	if n.appendPledged != 3*one || n.appendLast != 8 || n.appendLastTerm != 2 || n.stats.appendsTrimmed != 1 || w.wanted != 4*one+appendMargin {
-		t.Fatalf("after the trim: pledged %d, last %d of term %d, trimmed %d, wanted %d; want %d, 8 of term 2, 1, %d", n.appendPledged, n.appendLast, n.appendLastTerm, n.stats.appendsTrimmed, w.wanted, 3*one, 4*one+appendMargin)
+	if n.appendPledged != 3*one || n.appendLast() != 8 || n.appendTerms[len(n.appendTerms)-1] != 2 || n.stats.appendsTrimmed != 1 || w.wanted != 4*one+appendMargin {
+		t.Fatalf("after the trim: pledged %d, last %d of term %d, trimmed %d, wanted %d; want %d, 8 of term 2, 1, %d", n.appendPledged, n.appendLast(), n.appendTerms[len(n.appendTerms)-1], n.stats.appendsTrimmed, w.wanted, 3*one, 4*one+appendMargin)
 	}
 
 	// The next append, after the three, has room for none.
@@ -286,7 +286,7 @@ func TestAFollowerTrimsDropsOrPassesAnAppend(t *testing.T) {
 
 	// Raft handed the log what it took: the room counts it from the log
 	// (storageAppend), and an append that fits whole is kept whole.
-	n.appendPledged, n.appendLast = 0, 0
+	n.appendPledged, n.appendFrom, n.appendTerms = 0, 0, nil
 	m = app(5, 100, 2)
 	if n.followerDrops(m) || len(m.Entries) != 2 || w.wanted != 0 {
 		t.Fatalf("an append that fits: %d entries kept, wanted %d; want both, 0", len(m.Entries), w.wanted)
@@ -315,12 +315,8 @@ func TestAFollowerCountsTheEntriesAConflictRewrites(t *testing.T) {
 		}
 		return ents
 	}
-	for _, waiting := range []bool{false, true} {
-		name := "held in storage"
-		if waiting {
-			name = "waiting for the stage"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, where := range []string{"held in storage", "waiting for the stage", "taken this turn"} {
+		t.Run(where, func(t *testing.T) {
 			w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 32*(16<<10), 0, 0, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -330,10 +326,17 @@ func TestAFollowerCountsTheEntriesAConflictRewrites(t *testing.T) {
 			n := &node{wal: w, storage: newLogStorage(nil)}
 			n.storage.snapIndex, n.storage.snapTerm = 5, 2
 			n.storage.hs = &pb.HardState{Term: new(uint64(3)), Commit: new(uint64(5))}
-			if waiting {
+			if where == "taken this turn" {
+				// It takes the old entries from their leader, of term 2.
+				n.storage.hs.Term = new(uint64(2))
+			}
+			switch where {
+			case "waiting for the stage":
 				w.waiting = []*pb.Message{{Type: pb.MsgStorageAppend.Enum(), Entries: entries(2, 100)}}
-			} else if err := n.storage.append(entries(2, 100), make([]int64, 4)); err != nil {
-				t.Fatal(err)
+			case "held in storage":
+				if err := n.storage.append(entries(2, 100), make([]int64, 4)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			rn, err := raft.NewRawNode(&raft.Config{ID: 2, ElectionTick: 10, HeartbeatTick: 1, Storage: n.storage, Applied: 5, MaxSizePerMsg: 1 << 20, MaxInflightMsgs: 256})
 			if err != nil {
@@ -341,6 +344,16 @@ func TestAFollowerCountsTheEntriesAConflictRewrites(t *testing.T) {
 			}
 			n.rn = rn
 			one := int64(60000 + walEntHdr)
+			if where == "taken this turn" {
+				// The old entries come in an append of this same turn,
+				// which the follower takes before its Ready (#953): Raft
+				// holds them in its unstable log alone.
+				old := &pb.Message{Type: pb.MsgApp.Enum(), From: new(uint64(1)), To: new(uint64(2)), Term: new(uint64(2)), Index: new(uint64(5)), LogTerm: new(uint64(2)), Entries: entries(2, 100)}
+				if n.followerDrops(old) || len(old.Entries) != 4 {
+					t.Fatal("the old entries' append was not taken whole")
+				}
+				n.appendPledged = 0 // only the rewrite's pledge is checked below
+			}
 			app := func(term uint64) *pb.Message {
 				return &pb.Message{Type: pb.MsgApp.Enum(), Term: new(uint64(3)), Index: new(uint64(5)), LogTerm: new(uint64(2)), Entries: entries(term, 60000)}
 			}
