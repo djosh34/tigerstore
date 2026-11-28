@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -167,5 +168,100 @@ func TestARingScanHoldsAChunkNotASegment(t *testing.T) {
 	t.Logf("the scan of %d records in a ring of 8 segments of 4 MiB allocated %d KiB", n, alloc>>10)
 	if n != 100 || alloc > uint64(4*segChunk) {
 		t.Fatalf("the scan of a ring of 8 segments of 4 MiB read %d records and allocated %d KiB, past %d KiB", n, alloc>>10, 4*segChunk>>10)
+	}
+}
+
+// A sync always carries its mark: the stage keeps room for it after the
+// records. A write that left less room in the stage than a mark's had
+// the sync after it skip its mark, and a ring's end could then lie past
+// the two stages ringDamaged reads (#915).
+func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
+	was := segSize
+	segSize = 64 << 10
+	t.Cleanup(func() { segSize = was })
+	const stage = 64 << 10
+	w, err := openWALRing(sysEnv{}, t.TempDir(), stage, 8*segSize, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.close()
+	// Entries of a block each until the stage takes no more, then one of
+	// as many bytes as the stage still takes.
+	for i := uint64(1); ; i++ {
+		if err := w.write([]*pb.Entry{testEntry(i, 1, strings.Repeat("v", block-walEntHdr))}, nil); err != nil {
+			for n := block - walEntHdr - 1; n >= 0; n-- {
+				if w.write([]*pb.Entry{testEntry(i, 1, strings.Repeat("v", n))}, nil) == nil {
+					break
+				}
+			}
+			break
+		}
+	}
+	before := w.off
+	w.kick()
+	if w.off != before+markLen || w.claimed != w.done.Load() {
+		t.Fatalf("the sync of a full stage wrote %d bytes after the records, claimed %d of %d durable; want its mark, %d bytes", w.off-before, w.claimed, w.done.Load(), markLen)
+	}
+	syncWAL(t, w)
+}
+
+// readBytes is what the process read from files: /proc/self/io's rchar.
+func readBytes(t *testing.T) int64 {
+	t.Helper()
+	b, err := os.ReadFile("/proc/self/io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "rchar: "); ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+	}
+	t.Fatal("no rchar in /proc/self/io")
+	return 0
+}
+
+// A start of an almost empty ring reads the segment its log ends in and
+// at most the next: past the log's end, it reads two stages at most for a
+// sync's mark (ringDamaged, #915). It read every segment past it, those
+// made ahead of the helper too, each whole. Counted at the seam, the bytes
+// the process read: a ring of 8 segments of 1 MiB, whose first three are
+// made, and a largest stage of 64 KiB.
+func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
+	wasSeg, wasStage := segSize, maxStage
+	segSize, maxStage = 1<<20, func() int64 { return 64 << 10 }
+	t.Cleanup(func() { segSize, maxStage = wasSeg, wasStage })
+	dir := t.TempDir()
+	w, err := openWALRing(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint64(1); i <= 10; i++ {
+		if err := w.write([]*pb.Entry{testEntry(i, 1, "v")}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncWAL(t, w)
+	w.close()
+	files, err := filepath.Glob(filepath.Join(dir, "*.seg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) < 3 {
+		t.Fatalf("the ring has %d segments made, want the one written and the two made ahead", len(files))
+	}
+	before := readBytes(t)
+	n := 0
+	if _, err := scanWAL(sysEnv{}, dir, 0, func(*walRecord) error { n++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	read := readBytes(t) - before
+	t.Logf("a start of a ring of 8 segments of 1 MiB, its log of %d records in the first, read %d KiB", n, read>>10)
+	if n != 10 || read > 2*segSize {
+		t.Fatalf("a start of a ring of 8 segments of 1 MiB read %d records and %d KiB, past two segments", n, read>>10)
 	}
 }

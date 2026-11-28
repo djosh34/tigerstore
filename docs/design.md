@@ -92,6 +92,7 @@ Versions, decided in [#119](https://github.com/djosh34/tigerstore/issues/119) fr
 - Truncation of a replaced Raft suffix is persisted before any later ack. The index never points at replaced bytes.
 - Recovery starts from consistent checkpoints plus ordered replay of the log. Fuzzy checkpoints are not proven correct for CAS replay and stay an experiment.
 - Segment cleaning runs only below the compaction revision. It copies live data, syncs it, installs and syncs a new recovery root, and only then deletes the old segment. It keeps everything that outstanding roots, replay and readers need.
+- wl's log is a ring of segments formatted once and reused (`internal/wl/logring.go`). A start reads the log a chunk of 1 MiB at a time and finds its end at the first record that does not check. That record is a crash's torn tail unless a sync's mark further on says the log is durable past it; then it is damage, and the node refuses to start. The helper writes one sync at a time, of a stage at most, each durable before the next starts, and every sync ends with a mark that claims the one before it: the stage keeps room for the mark. So the check reads past the failing record two of the largest stage at most, 32 MiB, the rest of the end segment and at most the next, not every segment made (#915).
 - The index is one arena B+tree with live subtree counts. A key-to-slot hash next to it is an experiment, judged by total bytes per key and core time.
 - Compression is an experiment, judged by the ratio on a real Kubernetes dump, the CPU cost and the read latency.
 

@@ -229,7 +229,7 @@ func ringSegs(size int64) int64 {
 // leaves it out, and the sync claims nothing; it reports whether it
 // appended it. Only the loop calls it.
 func (w *wal) appendSynced() bool {
-	var b [recHead + 8]byte
+	var b [markLen]byte
 	done := w.done.Load()
 	binary.LittleEndian.PutUint32(b[4:], 8)
 	b[8] = recSynced
@@ -296,6 +296,9 @@ func claimsPast(b []byte, at, off int64) bool {
 	return false
 }
 
+// markLen is the length of a sync's mark (appendSynced).
+const markLen = recHead + 8
+
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
 // at offset off on, whose first record does not check, read from segment k
 // up to at, where seg goes on (none past b when k is math.MaxInt64-1),
@@ -303,7 +306,12 @@ func claimsPast(b []byte, at, off int64) bool {
 // is nil unless a sync's mark further on says the log is durable past
 // off: then a crash cannot have torn it, and the log is damaged (the head
 // of this file). The rest of segment k and the segments after it are read
-// a chunk at a time (#915).
+// a chunk at a time (#915), up to two stages past off: the helper writes
+// one sync at a time, of a stage at most, each durable before the next
+// starts, and each ends in a mark that claims the one before it. So a
+// crash leaves nothing durable a stage past a record it tore, and a
+// record that completed is claimed by the next sync's mark, within two
+// stages (#915's write order, on the issue).
 func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
@@ -316,8 +324,11 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 	// review).
 	const carry = recHead + 8 - 1
 	tail, end := slices.Clone(b[max(0, len(b)-carry):]), off+int64(len(b))
-	found := false
+	found, limit := false, off+2*maxStage()+markLen
 	check := func(p []byte, pAt int64) bool {
+		if pAt >= limit {
+			return false
+		}
 		if end == pAt {
 			// The seam: a mark that starts in the tail before p.
 			seam := append(slices.Clip(tail), p[:min(len(p), carry)]...)
@@ -339,7 +350,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 		}
 		return err
 	}
-	for k++; ; k++ {
+	for k++; k*segSize < limit; k++ {
 		next, err := openSeg(sys, dir, k)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -357,6 +368,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later segment's sync says the log is durable past it", ErrCorruptLog, off)
 		}
 	}
+	return nil
 }
 
 // logRing is the size of the log's ring for cfg: LogRing if set, else

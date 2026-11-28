@@ -242,6 +242,11 @@ func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *wal
 // none: a log with no segment formats it. A log formatted before keeps
 // its ring, and one made without a ring keeps none.
 func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	if int64(stage) > maxStage() {
+		// A ring's end is found within two stages of the largest a node
+		// has past the record that ends it (ringDamaged).
+		return nil, fmt.Errorf("a log's stage of %d bytes, past the most of %d", stage, maxStage())
+	}
 	if err := mkdirSynced(sys, dir); err != nil {
 		return nil, err
 	}
@@ -493,8 +498,9 @@ func (w *wal) rewriteTail(from, end int64) error {
 }
 
 // maxStage is the largest stage a process has (sizeFor), whatever its
-// memory budget.
-func maxStage() int64 { return int64(sizeFor(1 << 62).stage) }
+// memory budget: a ring's end is found within two of it (ringDamaged).
+// A test of a ring of small segments sets it smaller.
+var maxStage = func() int64 { return int64(sizeFor(1 << 62).stage) }
 
 // zeroFrom writes zeros durably over the segment at path from offset off
 // on (logring.go).
@@ -1054,9 +1060,9 @@ func (w *wal) gap() time.Duration {
 }
 
 // fits reports whether the stage has room for the records of ents and a
-// hard state.
+// hard state, and their sync's mark.
 func (w *wal) fits(ents []*pb.Entry) bool {
-	need := int64(recHead + 64)
+	need := int64(recHead+64) + markLen
 	for _, e := range ents {
 		need += walEntHdr + int64(len(e.GetData()))
 	}
@@ -1098,7 +1104,9 @@ func (w *wal) write(ents []*pb.Entry, hs []byte) error {
 		w.iov = append(w.iov, b)
 		off += int64(len(b))
 	}
-	if off-w.done.Load() > w.stageLen-block {
+	// The stage keeps room for the sync's mark after them: a sync with
+	// none left a ring's end to be found past two stages (ringDamaged).
+	if off+markLen-w.done.Load() > w.stageLen-block {
 		return errStageFull
 	}
 	for _, v := range w.iov {
