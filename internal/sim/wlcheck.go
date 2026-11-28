@@ -72,7 +72,7 @@ func (s *Sim) checkWL(res *Result) error {
 		if err := s.survivorReads(live); err != nil {
 			return err
 		}
-	} else if err := s.finalReads(live, model.Rev(), want.Kvs); err != nil {
+	} else if _, err := s.finalReads(live, model.Rev(), want.Kvs, false); err != nil {
 		return err
 	}
 	for _, r := range res.History {
@@ -184,9 +184,10 @@ func (s *Sim) convergedWL() ([]*node, error) {
 
 // finalReads reads every key of each live node at revision rev, which
 // the replayed record ends at, and its hash there, and checks that they
-// are want and the same on every node. A frozen node answers no call:
-// the nodes run while they are read, and the reads name the revision.
-func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error {
+// are want and the same on every node, and, if exact, that each node is
+// at rev. It returns the hash. A frozen node answers no call: the nodes
+// run while they are read, and the reads name the revision.
+func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue, exact bool) (uint32, error) {
 	s.thaw()
 	defer func() { _ = s.freeze() }()
 	var hash uint32
@@ -195,7 +196,7 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		p := n.proc
 		s.mu.Unlock()
 		if p == nil {
-			return fmt.Errorf("node %d went down at the end", n.id)
+			return 0, fmt.Errorf("node %d went down at the end", n.id)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		// Every key in one answer, which in a long Kubernetes run is
@@ -208,17 +209,20 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		}
 		cancel()
 		if err != nil {
-			return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
+			return 0, fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
 		}
 		if !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
-			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+			return 0, fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+		}
+		if exact && got.Header.GetRevision() != rev {
+			return 0, fmt.Errorf("node %d is at revision %d, where its replay ends at %d", n.id, got.Header.GetRevision(), rev)
 		}
 		if i > 0 && h.Hash != hash {
-			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, live[0].id, rev)
+			return 0, fmt.Errorf("node %d and node %d hash revision %d differently", n.id, live[0].id, rev)
 		}
 		hash = h.Hash
 	}
-	return nil
+	return hash, nil
 }
 
 // aliveLeases are the leases the committed log leaves alive: granted, or
@@ -243,8 +247,14 @@ func aliveLeases(imaged map[int64]int64, log []proto.Message) []int64 {
 
 // survivorReads reads every key of each live node of a run that lost its
 // quorum at the revision it applied to, and checks them against the log
-// up to there.
+// up to there: the node is at that revision, as nothing commits after
+// the loss, and survivors at the same revision hash it alike (#772).
 func (s *Sim) survivorReads(live []*node) error {
+	type at struct {
+		id   uint64
+		hash uint32
+	}
+	byRev := map[int64]at{}
 	for _, n := range live {
 		s.mu.Lock()
 		applied := n.proc.wl.turn.Applied
@@ -269,9 +279,14 @@ func (s *Sim) survivorReads(live []*node) error {
 		if err != nil {
 			return err
 		}
-		if err := s.finalReads([]*node{n}, model.Rev(), want.Kvs); err != nil {
+		hash, err := s.finalReads([]*node{n}, model.Rev(), want.Kvs, true)
+		if err != nil {
 			return err
 		}
+		if o, ok := byRev[model.Rev()]; ok && o.hash != hash {
+			return fmt.Errorf("survivors %d and %d hash revision %d differently", o.id, n.id, model.Rev())
+		}
+		byRev[model.Rev()] = at{n.id, hash}
 	}
 	return nil
 }
