@@ -320,6 +320,9 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// recoveredCommit is the commit the start recovered: the replay of
+	// the log up to it is local (stopOnNotices).
+	recoveredCommit uint64
 	// notDurable are Raft's applies that wait for the durable commit, in
 	// order (waitsForDurable).
 	notDurable []heldApply

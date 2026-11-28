@@ -587,7 +587,7 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members[2].learner = true // voters 1 and 2, learner 3
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast = 8, 10
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, 10, 10
 	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
 	n.removalNotice(3)
 	if n.stopErr != nil {
@@ -602,5 +602,94 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	n.removalNotice(2)
 	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
 		t.Fatalf("the voter's notice did not release the replayed removal: %v", err)
+	}
+}
+
+// replayingNode is a voter of members, as a start finds them in its
+// checkpoint at index 8, that replays the log it recovered committed up to
+// last: it does not lead.
+func replayingNode(t *testing.T, members []member, last uint64) *node {
+	t.Helper()
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = members
+	n.rn = newTestRawNode(t)
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, last, last
+	n.wal.durableHS = &pb.HardState{Commit: new(last)}
+	return n
+}
+
+// memberChange is entry index, a change of member id of kind typ.
+func memberChange(t *testing.T, index uint64, typ pb.ConfChangeType, id uint64) *pb.Entry {
+	t.Helper()
+	data, err := proto.Marshal(&pb.ConfChange{Type: typ.Enum(), NodeId: new(id), Context: ccContext(0, 0, &member{id: id})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pb.Entry{Index: new(index), Term: new(uint64(2)), Type: pb.EntryConfChange.Enum(), Data: data}
+}
+
+// #935, first ordering: node 1's checkpoint has voter 1 and learner 3, and
+// the log it replays adds voter 2, then removes node 1. The learner's
+// notice comes before the replay reaches the add: node 1 must not count
+// itself one voter of one and stop, as voter 2 still needs its vote. It
+// fences its removal under the voters at the removal, 1 and 2.
+func TestAReplayCountsTheVotersAtItsRemoval(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 3, learner: true}}, 10)
+	n.removalNotice(3)
+	if n.stopErr != nil {
+		t.Fatalf("a learner's notice stopped node 1 before its replay reached voter 2's add: %v", n.stopErr)
+	}
+	m := &pb.Message{Entries: []*pb.Entry{memberChange(t, 9, pb.ConfChangeAddNode, 2), memberChange(t, 10, pb.ConfChangeRemoveNode, 1)}}
+	if err := n.storageApply(m); err != nil {
+		t.Fatal(err)
+	}
+	if n.selfRemoval.apply == nil || n.selfRemoval.ready || n.selfRemoval.quorum != 2 {
+		t.Fatalf("the removal was not fenced under voters 1 and 2 (fenced %v, ready %v, quorum %d)", n.selfRemoval.apply != nil, n.selfRemoval.ready, n.selfRemoval.quorum)
+	}
+	n.removalNotice(2)
+	if !n.selfRemoval.ready {
+		t.Fatal("voter 2's notice did not release the removal")
+	}
+}
+
+// #935, second ordering: a learner replays its own removal, and gets one
+// voter's notice of two. No one waits for its vote: it stops, and does
+// not fence the removal waiting for the other voter.
+func TestAReplayingLearnerStopsOnItsRemoval(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1, learner: true}, {id: 2}, {id: 3}}, 10)
+	n.removalNotice(2)
+	err := n.storageApply(removalApply(t, n.id))
+	if !errors.Is(err, ErrRemoved) || n.selfRemoval.apply != nil {
+		t.Fatalf("a learner replaying its removal: %v, fenced %v; want it stopped", err, n.selfRemoval.apply != nil)
+	}
+}
+
+// #935, third ordering: node 1, one of five voters, was down while the
+// cluster removed it, then 3, 4 and 5. It starts with its five voters and
+// replays no removal of its own; only member 2 is left to tell it. That
+// notice stops it: a quorum of its out-of-date voters never comes.
+func TestARemovedVoterStopsOnOneNoticeAfterItsReplay(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}}, 8)
+	n.removalNotice(2)
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("a voter removed while it was down did not stop on the notice")
+	}
+}
+
+// #935: a notice that comes during the replay is kept; a replay that ends
+// without reaching the node's own removal stops it then.
+func TestAReplayWithoutItsRemovalStopsOnTheNoticesKept(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}}, 9)
+	n.removalNotice(2)
+	if n.stopErr != nil {
+		t.Fatalf("a notice stopped node 1 during its replay: %v", n.stopErr)
+	}
+	if err := n.storageApply(&pb.Message{Entries: []*pb.Entry{{Index: new(uint64(9)), Term: new(uint64(2))}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("a replay that ended without its removal did not stop on the notice kept")
 	}
 }

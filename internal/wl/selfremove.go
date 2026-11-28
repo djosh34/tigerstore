@@ -34,10 +34,14 @@ var testSelfRemovalApply atomic.Pointer[func(n *node)]
 // m, as a leader applies it, or as a start replays it from the log: the
 // node may have led when it went down, the only one to know the commit,
 // and Raft still counts it among the voters until the apply. Stopped at
-// once, it left a survivor waiting for its vote (#924).
+// once, it left a survivor waiting for its vote (#924). A learner at the
+// removal has no vote to wait for, and stops (#935).
 func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bool {
 	replayed := m.Entries[offset].GetIndex() <= n.recoveredLast
-	if cc.GetType() != pb.ConfChangeRemoveNode || cc.GetNodeId() != n.id || !n.leading() && !replayed || n.voters() < 2 || n.memberAt(n.id) < 0 {
+	if cc.GetType() != pb.ConfChangeRemoveNode || cc.GetNodeId() != n.id || !n.leading() && !replayed || n.voters() < 2 {
+		return false
+	}
+	if i := n.memberAt(n.id); i < 0 || n.members[i].learner {
 		return false
 	}
 	if _, _, _, err := parseCCContext(cc.GetContext()); err != nil {
@@ -89,33 +93,25 @@ func (n *node) selfRemovalRead(seq, _ uint64) bool {
 
 // removalNotice never lets a transport notice stop a leader before its
 // own removal applies, and a fenced leader, even if it steps down, must
-// finish its quorum and reply drain. A node that does not lead stops once
-// the notices it kept make a quorum (noticesMakeQuorum).
+// finish its quorum and reply drain. Another node stops on it
+// (stopOnNotices).
 func (n *node) removalNotice(id uint64) {
 	n.selfRemovalNotice(id)
-	if !n.leading() && n.selfRemoval.apply == nil && n.selfRemoval.drainBy.IsZero() && n.noticesMakeQuorum() {
-		n.stopErr = ErrRemoved
-	}
+	n.stopOnNotices()
 }
 
-// noticesMakeQuorum reports whether the removal notices a node kept before
-// its own removal's apply let it stop: with its own, a quorum of its
-// voters, as a fenced leader waits for. A start may get a notice before
-// its replay reaches the removal: one from a learner, or from one voter of
-// several, leaves the voters that did not learn the commit waiting for its
-// vote (#933's review). A node that is no voter stops on any notice: no
-// one waits for its vote.
-func (n *node) noticesMakeQuorum() bool {
-	if i := n.memberAt(n.id); i < 0 || n.members[i].learner {
-		return true
+// stopOnNotices stops a node that does not lead on the removal notices it
+// kept, once its start replayed what the log held committed. A replay may
+// reach the node's own removal and fence it, with the notices kept from
+// the voters at the removal (deferSelfRemoval); one that ends without
+// stops here. Stopped during the replay on a notice from a learner, or
+// from one voter of several, it left the voters that did not learn the
+// commit waiting for its vote (#935).
+func (n *node) stopOnNotices() {
+	r := &n.selfRemoval
+	if len(r.notices) > 0 && !n.leading() && r.apply == nil && r.drainBy.IsZero() && n.applied >= n.recoveredCommit {
+		n.stopErr = ErrRemoved
 	}
-	acks := 1
-	for id := range n.selfRemoval.notices {
-		if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
-			acks++
-		}
-	}
-	return acks >= n.voters()/2+1
 }
 
 // selfRemovalNotice accepts explicit commit knowledge: a peer only
@@ -131,7 +127,7 @@ func (n *node) selfRemovalNotice(id uint64) {
 		// Membership can still change before local apply, so filter voters
 		// at the barrier, not here (a current learner could be promoted
 		// before removal).
-		if r.drainBy.IsZero() && n.memberAt(id) >= 0 {
+		if r.drainBy.IsZero() {
 			if r.notices == nil {
 				r.notices = make(map[uint64]bool)
 			}
