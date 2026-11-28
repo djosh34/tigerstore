@@ -310,69 +310,78 @@ func TestClientsWaitInTurnForTheClientBuffers(t *testing.T) {
 	}
 }
 
-// Requests sent in part stay within the connection's share: a client
-// that starts many large Puts and sends half of each gets the ones past
-// its share refused with etcd's "too many requests", and one that says
-// it is larger than the request limit is refused before it comes in.
-func TestHalfSentRequestsStayWithinTheShare(t *testing.T) {
+// Requests sent in part stay within the window the node gave: a client
+// that starts many large Puts and sends half of each without waiting for
+// window breaks its connection with FLOW_CONTROL_ERROR once past it, where
+// the window it was given is what the read half held room for
+// (partwait.go); and one that says it is larger than the request limit is
+// refused before it comes in.
+func TestHalfSentRequestsStayWithinTheWindow(t *testing.T) {
 	const budget = 256 << 20
-	loopOf := watchLoops(t)
 	tc := newTestClusterWith(t, func(tc *testCluster) { tc.budget = budget })
 	conn := rawConn(t, tc.endpoints[0], tc.clientTLS())
 	fr := h2Start(t, conn)
+	// The node's frames are read as the client writes, so that its
+	// GOAWAY is read before the connection's reset.
+	type seen struct {
+		tooLarge int
+		goAway   http2.ErrCode
+		gotAway  bool
+	}
+	got := make(chan seen, 1)
+	go func() {
+		var v seen
+		rd := http2.NewFramer(io.Discard, conn)
+		rd.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+		for {
+			f, err := rd.ReadFrame()
+			if err != nil {
+				got <- v
+				return
+			}
+			switch f := f.(type) {
+			case *http2.MetaHeadersFrame:
+				if strings.Contains(grpcMessage(f), "larger than max") {
+					v.tooLarge++
+				}
+			case *http2.GoAwayFrame:
+				v.goAway, v.gotAway = f.ErrCode, true
+			}
+		}
+	}()
 	const calls, half = 40, 512 << 10
 	part := make([]byte, half)
-	send := func(sid uint32, size int, p []byte) {
+	send := func(sid uint32, size int, p []byte) error {
 		h2Call(t, fr, sid, "/etcdserverpb.KV/Put")
 		hdr := make([]byte, 5)
 		binary.BigEndian.PutUint32(hdr[1:], uint32(size))
 		if err := fr.WriteData(sid, false, hdr); err != nil {
-			t.Fatal(err)
+			return err
 		}
 		for len(p) > 0 {
 			k := min(len(p), 16<<10)
 			if err := fr.WriteData(sid, false, p[:k]); err != nil {
-				t.Fatal(err)
+				return err
 			}
 			p = p[k:]
 		}
+		return nil
 	}
-	send(1, maxMsg+1, nil)
-	for i := range calls {
-		send(uint32(3+2*i), 1<<20, part)
-	}
-	time.Sleep(time.Second)
-	s := seeNode(loopOf(1))
-
-	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	if err := send(1, maxMsg+1, nil); err != nil {
 		t.Fatal(err)
 	}
-	rd := http2.NewFramer(io.Discard, conn)
-	rd.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
-	tooMany, tooLarge := 0, 0
-	for {
-		f, err := rd.ReadFrame()
-		if err != nil {
-			break
-		}
-		mh, ok := f.(*http2.MetaHeadersFrame)
-		if !ok {
-			continue
-		}
-		switch msg := grpcMessage(mh); {
-		case strings.Contains(msg, "too many requests"):
-			tooMany++
-		case strings.Contains(msg, "larger than max"):
-			tooLarge++
+	for i := range calls {
+		if send(uint32(3+2*i), 1<<20, part) != nil {
+			break // the node closed the connection
 		}
 	}
-	t.Logf("%d Puts half sent: %d refused as too many, %d as too large; %d KiB held in part, the share %d KiB",
-		calls, tooMany, tooLarge, s.m.clientPartial>>10, s.connIn>>10)
-	if s.m.clientPartial > s.connIn || s.m.clientPartial == 0 {
-		t.Fatalf("the node holds %d KiB of requests sent in part, its share is %d KiB", s.m.clientPartial>>10, s.connIn>>10)
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	if tooMany == 0 || tooLarge != 1 {
-		t.Fatalf("%d refused as too many requests, %d as larger than the limit; want some, and one", tooMany, tooLarge)
+	v := <-got
+	t.Logf("%d Puts half sent without waiting for window: %d refused as too large, GOAWAY %v (%v)", calls, v.tooLarge, v.gotAway, v.goAway)
+	if v.tooLarge != 1 || !v.gotAway || v.goAway != http2.ErrCodeFlowControl {
+		t.Fatalf("%d refused as larger than the limit, GOAWAY %v with %v; want one, and FLOW_CONTROL_ERROR", v.tooLarge, v.gotAway, v.goAway)
 	}
 }
 

@@ -162,15 +162,6 @@ func (z sizes) clientBufs() int64 { return z.clientPool / 2 }
 // clientInBufs is the half of clientBufs for what the clients read.
 func (z sizes) clientInBufs() int64 { return z.clientBufs() / 2 }
 
-// credit is the connection window one of active clients is topped up to
-// (partwait.go): its share of clientInBufs less its own buffers, so that
-// the windows and buffers of the clients that read fit clientInBufs
-// together, and at least HTTP/2's initial window. A request larger than
-// its credit comes all the same, its window topped up as its parts come.
-func (z sizes) credit(active int) int64 {
-	return max(z.clientInBufs()/int64(max(active, 1))-int64(clientInBuf+clientPtBuf+slotBytes), initialWindow)
-}
-
 // connIn is the most of requests sent in part one of active clients
 // holds before its next is refused: its share of clientInBufs less its
 // own buffers, at least one whole request. Above that floor, the shares

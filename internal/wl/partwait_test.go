@@ -78,7 +78,7 @@ func partNode(t *testing.T) (n *node, a, b *client, l *loop, feed func(*client, 
 	n.sizes, n.connOut, n.maxStreams = sizeFor(128<<20), 64<<10, defaultMaxStreams
 	a, b = partClient(t, n, 0), partClient(t, n, 1)
 	n.socks, n.gens = []any{a, b}, []uint16{1, 1}
-	n.connIn, n.credit = n.sizes.connIn(n.active), n.sizes.credit(n.active)
+	n.connIn = n.sizes.connIn(n.active)
 	n.cpool = n.sizes.clientInBufs() // other clients hold the rest
 	feed = func(c *client, p []byte) {
 		t.Helper()
@@ -113,15 +113,15 @@ func TestAClientWaitsInLineForWindow(t *testing.T) {
 	// The read half gets room: a's window is topped up.
 	n.cpool -= a.creditNeed
 	l.serveWaiting()
-	if a.creditNeed != 0 || len(n.waiting) != 0 || a.cwin != n.credit || n.inTurn != nil || n.cpool != half {
-		t.Fatalf("with room: waits for %d, %d wait, window %d of %d, turn %v, %d of %d held", a.creditNeed, len(n.waiting), a.cwin, n.credit, n.inTurn != nil, n.cpool, half)
+	if a.creditNeed != 0 || len(n.waiting) != 0 || a.cwin != initialWindow+a.rest || n.inTurn != nil || n.cpool != half {
+		t.Fatalf("with room: waits for %d, %d wait, window %d, want %d, turn %v, %d of %d held", a.creditNeed, len(n.waiting), a.cwin, initialWindow+a.rest, n.inTurn != nil, n.cpool, half)
 	}
 
 	// No room comes for b: the first in line takes the turn, and goes on
 	// past the read half.
 	feed(b, putPart(t, 3, true))
 	l.serveWaiting()
-	if n.inTurn != b || b.creditNeed != 0 || b.cwin <= n.credit/2 || n.cpool <= half || n.reserved != n.turnRoom {
+	if n.inTurn != b || b.creditNeed != 0 || b.cwin != initialWindow+b.rest || n.cpool <= half || n.reserved != n.turnRoom {
 		t.Fatalf("no room: turn %v, b waits for %d with a window of %d, %d of %d held, %d of the reserve's %d taken",
 			n.inTurn == b, b.creditNeed, b.cwin, n.cpool, half, n.turnRoom, n.reserved)
 	}
@@ -184,5 +184,26 @@ func TestDataPastTheWindowIsAFlowControlError(t *testing.T) {
 	}
 	if n.cpool != before {
 		t.Fatalf("the read half went from %d to %d", before, n.cpool)
+	}
+}
+
+// Window is given by demand: a client is topped up to HTTP/2's initial
+// window for requests it has not started, and to the rest of each request
+// it holds in part. Window can never be taken back, so a busy client
+// given a share it did not send kept the read half from others for good
+// (TestAWritesReplyWaitsForTheReserve on a window of a share).
+func TestWindowIsGivenByDemand(t *testing.T) {
+	n, a, _, _, feed, _ := partNode(t)
+	n.cpool = 0 // the read half has room
+	feed(a, putPart(t, 1, true))
+	if want := int64(initialWindow) + partSize + 5 - part; a.rest != partSize+5-part || a.cwin != want {
+		t.Fatalf("a Put of %d bytes with %d sent: rest %d, window %d, want %d and %d", partSize, part, a.rest, a.cwin, partSize+5-part, want)
+	}
+	feed(a, putPart(t, 1, false))
+	feed(a, putPart(t, 1, false))
+	feed(a, putPart(t, 1, false))
+	feed(a, putPart(t, 1, false)) // its last 5 bytes, and 16 KiB of nothing more
+	if a.get(1) != nil && a.partial != 0 || a.rest != 0 || a.cwin > initialWindow {
+		t.Fatalf("the Put whole: %d held in part, rest %d, window %d, want at most %d", a.partial, a.rest, a.cwin, initialWindow)
 	}
 }

@@ -198,7 +198,7 @@ func run(ctx context.Context, cfg Config) error {
 	n.sideReqs = map[handle][]byte{}
 	n.carryUntil = map[uint64]time.Time{}
 	n.sizes = sizeFor(cfg.MemoryBudget)
-	n.connOut, n.connIn, n.credit = n.sizes.connOut(1), n.sizes.connIn(1), n.sizes.credit(1)
+	n.connOut, n.connIn = n.sizes.connOut(1), n.sizes.connIn(1)
 	if n.ring, err = newRing(n.sizes.ring); err != nil {
 		return err
 	}
@@ -1344,7 +1344,7 @@ func (l *loop) clientTick() {
 		// Growth may let a reply fit; shrinkage may require pieces.
 		n.roomFreed = true
 	}
-	n.connOut, n.connIn, n.credit = out, n.sizes.connIn(n.active), n.sizes.credit(n.active)
+	n.connOut, n.connIn = out, n.sizes.connIn(n.active)
 }
 
 // sending is how many clients share what waits to be sent (connOut):

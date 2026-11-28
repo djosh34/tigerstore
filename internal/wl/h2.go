@@ -212,7 +212,10 @@ type client struct {
 	// read half holds room for while it reads; creditNeed, while not 0,
 	// the window it waits in line for (partwait.go). linePass and
 	// seenPass are serveWaiting's marks.
-	cwin, creditNeed   int64
+	cwin, creditNeed int64
+	// rest is what its streams have yet to send of the requests they hold
+	// in part, as their gRPC prefixes say (restOf).
+	rest               int64
 	linePass, seenPass uint64
 	// roomHeld is the room of the reserve it holds, and roomWaiters how
 	// many of its messages wait for room (reserve.go).
@@ -478,7 +481,7 @@ func (c *client) dropAll() {
 		c.grow(-slotBytes)
 	}
 	c.in, c.pt, c.out, c.slots, c.flow.held = nil, nil, nil, nil, nil
-	c.partial, c.flow.bytes = 0, 0
+	c.partial, c.flow.bytes, c.rest = 0, 0, 0
 	c.countSending()
 }
 
@@ -519,6 +522,9 @@ func (c *client) endStream(s *stream) {
 	}
 	c.partial -= s.counted
 	c.grow(-int(s.counted))
+	if s.counted > 0 {
+		c.rest -= restOf(s.buf)
+	}
 	c.streams--
 	s.counted = 0
 	s.fail = nil // the side ring may take its bytes again
@@ -1086,6 +1092,9 @@ func (n *node) putBuf(b []byte) {
 }
 
 func (c *client) data(n *node, s *stream, p []byte) error {
+	if s.counted > 0 {
+		c.rest -= restOf(s.buf)
+	}
 	c.partial -= s.counted
 	c.grow(-int(s.counted))
 	s.counted = 0
@@ -1156,6 +1165,7 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		s.buf = s.buf[:0]
 	}
 	if c.get(s.id) == s {
+		c.rest += restOf(s.buf)
 		s.counted = int64(len(s.buf))
 		c.partial += s.counted
 		c.grow(int(s.counted))

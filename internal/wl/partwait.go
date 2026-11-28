@@ -14,9 +14,15 @@ import "encoding/binary"
 // read half full stopped the reading of its whole connection, with the
 // client's WINDOW_UPDATEs, resets and pings behind it (#735, #739).
 //
-// A client's window is topped up to its credit, its share of the read
-// half (node.credit), once half of it is spent, in one WINDOW_UPDATE
-// (giveCredit). With plenty of room nothing waits. When the read half has
+// Window is given by demand, as a WINDOW_UPDATE once half of HTTP/2's
+// initial window is due (giveCredit): a client is topped up to that
+// initial window, 64 KiB, for requests it has not started, and to the
+// rest of each request it holds in part, as its gRPC prefix says
+// (client.rest), within the connection's share (node.connIn). Window can
+// never be taken back (RFC 9113 §6.9), so a client given a share's worth
+// that it did not send, a busy one that never goes idle, kept the read
+// half from others for good; given so, it keeps at most 64 KiB it may
+// not need. With plenty of room nothing waits. When the read half has
 // no room for a top-up, the client waits in line for it (node.waiting,
 // loop.serveWaiting) with the clients that wait for their buffers, while
 // it goes on sending within the window it holds and the node goes on
@@ -48,13 +54,28 @@ func (n *node) roomFor(c *client, k int64) bool {
 	return n.cpool+k <= n.sizes.clientInBufs() || n.inTurn == c && n.cpool+k <= n.turnLimit+n.looseGrown-n.turnLoose
 }
 
-// creditDue is the window client c lacks of its credit, or 0 while it
-// holds more than half of it.
+// creditDue is the window client c lacks of HTTP/2's initial window and
+// the rest of its requests in part, or 0 while it lacks less than half
+// the initial window.
 func (n *node) creditDue(c *client) int64 {
-	if c.cwin > n.credit/2 {
+	k := initialWindow + min(c.rest, n.connIn) - c.cwin
+	if k < initialWindow/2 {
 		return 0
 	}
-	return n.credit - c.cwin
+	return k
+}
+
+// restOf is what a stream that holds buf of a request in part has yet to
+// send of it: the rest of its message, or of its 5-byte gRPC prefix
+// while that is not whole.
+func restOf(buf []byte) int64 {
+	switch {
+	case len(buf) == 0:
+		return 0
+	case len(buf) < 5:
+		return int64(5 - len(buf))
+	}
+	return int64(5+binary.BigEndian.Uint32(buf[1:5])) - int64(len(buf))
 }
 
 // giveWindow gives c k more of its connection's window, with room the
@@ -120,7 +141,7 @@ func (n *node) takeTurn(c *client) {
 		return
 	}
 	over := max(n.cpool-in, 0)
-	room := min(max(n.credit, n.connIn-c.partial), n.sizes.reserve())
+	room := min(initialWindow+min(c.rest, n.connIn), n.sizes.reserve())
 	if n.reserved-n.turnRoom+over+room > n.sizes.reserve() {
 		return
 	}
