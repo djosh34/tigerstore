@@ -203,7 +203,7 @@ func (m *heldModel) write(ops []struct {
 			delete(next, op.key)
 			continue
 		}
-		v := fmt.Sprintf("%s@%d", op.key, rev)
+		v := heldValue(fmt.Sprintf("%s@%d", op.key, rev))
 		if _, err := st.put(id, []byte(v), 0, rev, m.l.add(v), false); err != nil {
 			m.fail("put %s at %d: %v", op.key, rev, err)
 			return
