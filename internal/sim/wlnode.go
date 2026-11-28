@@ -152,6 +152,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 // up from a checkpoint.
 const wlCatchup = 64
 
+// simSegment is the size of a log segment under the simulator, unless a
+// run sets another (Config.WLSegment): wl's sys_sim.go starts with it.
+const simSegment = 16 << 10
+
 // wlRing is the smallest log ring (wl's logring.go) of a run with a disk
 // budget: eight of the simulator's segments of 16 KiB, the fewest a sized
 // ring holds, which a run wraps many times, under crashes that
@@ -174,8 +178,11 @@ const wlRingFree = 64 * 16 << 10
 // writes filled it at once, the nodes answered NOSPACE, and seeds of
 // TestKubernetesLoad did too little to test anything (main's race-sim on
 // ae01b0a4).
-func (s *Sim) ringSize() int64 {
-	if b := s.cfg.Faults.DiskBudget; b > 0 {
+func (s *Sim) ringSize() int64 { return ringOf(s.cfg) }
+
+// ringOf is a node's log ring in a run of cfg (ringSize).
+func ringOf(cfg Config) int64 {
+	if b := cfg.Faults.DiskBudget; b > 0 {
 		return max(b/2, wlRing)
 	}
 	return wlRingFree
