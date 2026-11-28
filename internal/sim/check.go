@@ -866,11 +866,14 @@ func (s *Sim) removalDuring(from, to int64) bool {
 	return at > 0 && from <= at+s.cfg.LiveAfter && to >= at
 }
 
-// extendLiveness keeps clients running for at least 3 s under the rule.
-// Moving its start must not remove the calls that check recovery. The
-// lock is held.
+// extendLiveness keeps clients running under the rule for as long as a
+// run whose start of the rule did not move, Heal less LiveAfter, and at
+// least 3 s. Moving its start must not remove the calls that check
+// recovery: a node fenced at healing moved it 2 s, a gray fsync another
+// 0.75 s, and the 3.25 s left held 47 calls of the 50 the rule asks
+// (TestScenarios seed 993, #851). The lock is held.
 func (s *Sim) extendLiveness() {
-	if stop := s.liveFrom() + 3*Second; stop > s.stopAt {
+	if stop := s.liveFrom() + max(3*Second, s.cfg.Heal-s.cfg.LiveAfter); stop > s.stopAt {
 		s.endAt += stop - s.stopAt
 		s.stopAt = stop
 	}

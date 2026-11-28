@@ -2664,6 +2664,8 @@ func (s *Sim) heal() {
 	s.mu.Lock()
 	s.healed = true
 	s.tracef("healing")
+	// A node fenced by now moves the rule's start (recovered).
+	s.extendLiveness()
 	s.checkRequestedQuorumLoss(true)
 	if s.err != nil {
 		s.mu.Unlock()
