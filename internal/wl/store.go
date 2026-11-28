@@ -131,6 +131,7 @@ type store struct {
 	// bit of their offsets: the newest one, and the one being written.
 	ckpts   [2]ckptFile
 	scratch []byte // a value read from the log
+	parts   []byte // the value bytes of a large reply's part (bigpart.go)
 	// While noWait is set, as a read served on the loop sets it, a value
 	// the loop would wait on the disk for is not read: it goes to away,
 	// and the read fails with errAway, to be served again once the

@@ -474,3 +474,45 @@ func TestAnIdleReaderWithALargeReplyKeepsItsShare(t *testing.T) {
 		}
 	}
 }
+
+// countLog is a log whose values are all in the page cache: it counts the
+// reads that would wait for the disk.
+type countLog struct {
+	*memLog
+	blocking int
+}
+
+func (l *countLog) readNoWait(p []byte, off int64) error { return l.memLog.read(p, off) }
+
+func (l *countLog) read(p []byte, off int64) error {
+	l.blocking++
+	return l.memLog.read(p, off)
+}
+
+// A part of a record that lies on disk reads its value's bytes once, with
+// noWait, and sends those (#944). It read them again as it wrote them,
+// blocking: a page that left the cache between the two reads made the
+// loop, and every client on it, wait for the disk.
+func TestAPartReadsItsValueOnceWithoutWaiting(t *testing.T) {
+	n, cs, rev := bigReaders(t, 83<<20, 1, true, kRange)
+	c := cs[0]
+	l := &countLog{memLog: n.st.log.(*memLog)}
+	n.st.log = l
+	n.startBig(c, c.get(1), rangeAt(rev))
+	if len(n.bigs) != 1 || n.bigs[0].part == 0 {
+		t.Fatal("the first record is not under way in parts")
+	}
+	got := drain(t, n, c)
+	if l.blocking != 0 {
+		t.Fatalf("the reply's parts read the disk %d times blocking", l.blocking)
+	}
+	var reply pb.RangeResponse
+	if len(got) < 5 || proto.Unmarshal(got[5:], &reply) != nil || len(reply.Kvs) != 4 {
+		t.Fatalf("the client got %d bytes, not the whole reply", len(got))
+	}
+	for i, kv := range reply.Kvs {
+		if string(kv.Value) != string(bigValue(i)) {
+			t.Fatalf("record %d: a value of %d bytes not the one put", i, len(kv.Value))
+		}
+	}
+}
