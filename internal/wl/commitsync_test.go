@@ -124,7 +124,8 @@ func TestAProtectedCommitIsNeitherSkippedNorHeld(t *testing.T) {
 // follower's entries lie in the receive ring, and the sweep lets their
 // spans go once they are stable, applied or not. An apply held for the
 // durable commit (waitsForDurable), and one queued behind it, must still
-// apply the entries' own bytes after the ring wrote over those spans.
+// apply the entries' own bytes after the ring wrote over those spans:
+// they read them back from the log as they resume (reload, #936).
 func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 	n, l := testNode(t)
 	n.members = []member{{id: 1}, {id: 2}, {id: 3}}
@@ -152,6 +153,11 @@ func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 	if len(n.notDurable) != 2 || n.applied != 0 {
 		t.Fatalf("%d applies held, %d applied: want both held", len(n.notDurable), n.applied)
 	}
+	for i, h := range n.notDurable {
+		if !n.storage.holds(h.m.GetEntries()[h.from]) {
+			t.Fatalf("held apply %d keeps a copy of its entry, which the budget's worst case leaves out (#936)", i)
+		}
+	}
 	// The sweep lets the stable entries' spans go, and the ring wraps over
 	// them.
 	pushBehind(t, n.rx)
@@ -164,6 +170,9 @@ func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 		t.Fatal("the ring did not write over the entries' spans")
 	}
 	for i, h := range n.notDurable {
+		if err := n.reload(h); err != nil {
+			t.Fatal(err)
+		}
 		if got := string(h.m.GetEntries()[h.from].GetData()); got != want[i] {
 			t.Errorf("held apply %d holds %q, want %q", i, got, want[i])
 		}
