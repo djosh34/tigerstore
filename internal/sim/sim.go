@@ -2012,14 +2012,7 @@ func (s *Sim) once(within, retry int64, f func() bool) {
 // scales it. If the next wave starts first, it returns that wave's start
 // and true. The lock is held.
 func (s *Sim) waveExp(mean int64) (int64, bool) {
-	scale, next := 1.0, int64(math.MaxInt64)
-	for _, w := range s.cfg.Waves {
-		if w.At > s.now() {
-			next = w.At
-			break
-		}
-		scale = w.Scale
-	}
+	scale, next := s.wave()
 	if scale == 0 {
 		return next, true
 	}
@@ -2028,6 +2021,19 @@ func (s *Sim) waveExp(mean int64) (int64, bool) {
 		return next, true
 	}
 	return at, false
+}
+
+// wave is the scale of the wave on now, 1 before the first, and when the
+// next starts, math.MaxInt64 if none does. The lock is held.
+func (s *Sim) wave() (scale float64, next int64) {
+	scale, next = 1, math.MaxInt64
+	for _, w := range s.cfg.Waves {
+		if w.At > s.now() {
+			return scale, w.At
+		}
+		scale = w.Scale
+	}
+	return scale, next
 }
 
 // exp draws an exponential delay with the given mean, as a time. The lock
@@ -2123,9 +2129,9 @@ func (s *Sim) start(n *node) error {
 }
 
 // refusesDamage reports whether err is recovery refusing a log it read
-// damaged, or a wl node's checkpoint. A segment's header has no checksum of its own, so damage to its
-// format version reads as a version this build does not know; refusing
-// the log is still the safe stop (#388).
+// damaged, or a wl node's checkpoint. A segment's header has no checksum
+// of its own, so damage to its format version reads as a version this
+// build does not know; refusing the log is still the safe stop (#388).
 func refusesDamage(err error) bool {
 	return errors.Is(err, wal.ErrCorrupt) || errors.Is(err, wal.ErrFormat) ||
 		errors.Is(err, wl.ErrCorruptLog) || errors.Is(err, wl.ErrCorruptCheckpoint)
@@ -2584,7 +2590,7 @@ func (s *Sim) changeLinks() {
 	every := s.cfg.Faults.LinkEvery
 	s.mu.Lock()
 	next, wave := s.waveExp(every)
-	next = min(next, 3*every)
+	next = s.capLinkChange(next, every)
 	s.mu.Unlock()
 	for s.sleep(next - s.now()) {
 		s.mu.Lock()
@@ -2607,13 +2613,22 @@ func (s *Sim) changeLinks() {
 		s.setLinks(mask)
 		// The clients' links go down too, each direction on its own.
 		s.setClientLinks(clients)
-		// At most three times the mean, so that one random partition
-		// cannot hold through most of the faults; TestAllLinkMasks holds
-		// each mask.
 		next, wave = s.waveExp(every)
-		next = min(next, s.now()+3*every)
+		next = s.capLinkChange(next, every)
 		s.mu.Unlock()
 	}
+}
+
+// capLinkChange is next, the time of the next link change, at most three
+// times the mean the wave on now gives later, so that one random partition
+// cannot hold through most of the faults; TestAllLinkMasks holds each
+// mask. The cap ignored the wave's scale, and in a wave of no faults it
+// still set one (#772). The lock is held.
+func (s *Sim) capLinkChange(next, every int64) int64 {
+	if scale, _ := s.wave(); scale > 0 {
+		return min(next, s.now()+int64(3*scale*float64(every)))
+	}
+	return next
 }
 
 func (s *Sim) allLinks() uint64 { return 1<<uint(len(s.links)*(len(s.links)-1)) - 1 }
