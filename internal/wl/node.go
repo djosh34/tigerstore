@@ -77,6 +77,8 @@ type node struct {
 	confHold confHold
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
+	// heldApplies are the applies testHoldApply holds, in order.
+	heldApplies []*pb.Message
 	// rm removes files off the loop's thread.
 	rm *remover
 	// stopErr stops the loop at its next turn: the node was removed.
@@ -318,6 +320,9 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// notDurable are Raft's applies that wait for the durable commit, in
+	// order (waitsForDurable).
+	notDurable []heldApply
 	// ringPledged is the log bytes of the writes taken since Raft last
 	// handed the log an append, which the ring's room must hold too
 	// (ringTaken).

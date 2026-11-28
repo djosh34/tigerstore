@@ -174,7 +174,7 @@ func TestAPeerHelloSurvivesAnInterruptedBlockingRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &loop{n: &node{clusterID: 17}, ctx: context.Background(), hoFD: -1, logger: log.New(io.Discard, "", 0)}
+	l := &loop{n: &node{id: 1, clusterID: 17}, ctx: context.Background(), hoFD: -1, logger: log.New(io.Discard, "", 0)}
 	tid, done := make(chan int, 1), make(chan struct{})
 	go func() {
 		runtime.LockOSThread()
@@ -209,7 +209,7 @@ func TestAPeerHelloSurvivesAnInterruptedBlockingRead(t *testing.T) {
 		t.Fatal("an interrupt closed the incoming peer before its hello arrived")
 	case <-time.After(100 * time.Millisecond):
 	}
-	hello := peerHelloBytes(2, 17, "")
+	hello := peerHelloBytes(2, 1, 17, "")
 	if n, err := unix.Write(fds[1], hello); err != nil || n != len(hello) {
 		t.Fatalf("write the peer hello after an interrupt: %d bytes, %v", n, err)
 	}
