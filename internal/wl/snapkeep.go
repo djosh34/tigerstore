@@ -2,6 +2,7 @@ package wl
 
 import (
 	"math"
+	"sync/atomic"
 
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/tracker"
@@ -36,7 +37,7 @@ func (n *node) snapKeep() uint64 {
 	if len(n.snapSent) == 0 {
 		return keep
 	}
-	if !n.leading() || n.wal.ringLow() || n.storage.snap == nil {
+	if !n.leading() || n.wal.ringLow() || n.storage.snap == nil || snapKeepOff.Load() {
 		clear(n.snapSent)
 		return keep
 	}
@@ -83,3 +84,12 @@ func (n *node) releaseSnapKeep() {
 		n.cutLog()
 	}
 }
+
+// snapKeepOff turns snapKeep off, for tests only (SetSnapKeepOffForTest).
+var snapKeepOff atomic.Bool
+
+// SetSnapKeepOffForTest turns off, for every node of the process, keeping
+// the entries after a snapshot sent (snapKeep), as main did before #866:
+// for a test that runs the same load with and without it, only. It is set
+// before any node runs.
+func SetSnapKeepOffForTest(off bool) { snapKeepOff.Store(off) }

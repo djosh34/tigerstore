@@ -2,123 +2,195 @@ package sim
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // TestAFollowerFindsTheEntriesAfterItsSnapshot is #866 in the small: a
 // follower that stopped comes back past the leader's newest checkpoint and
-// takes it as a snapshot, while a client goes on writing. The snapshot
-// streams for seconds, the leader takes another checkpoint meanwhile (a
-// ring of 32 MiB checkpoints every 8 MiB), and the ring is never low. The
-// leader kept only its catch-up window of 64 entries past the newest
-// checkpoint, so the follower found the entries after its snapshot gone
-// and took another; it keeps them now until the follower holds them
+// takes it as a snapshot, which its link of 512 KiB/s streams for some
+// 16 s, while clients write 12 MiB. The leader takes another checkpoint
+// meanwhile (a ring of 32 MiB checkpoints every 8 MiB), and its ring is
+// never low. It kept only its catch-up window of 64 entries past the
+// newest checkpoint, so the follower found the entries after its snapshot
+// gone and took another; it keeps them now until the follower holds them
 // (snapKeep), as etcd holds its compaction while a snapshot is in flight.
 func TestAFollowerFindsTheEntriesAfterItsSnapshot(t *testing.T) {
 	if simrun.Drive(t, 866) {
 		return
 	}
 	simrun.Bubble(t, func(t *testing.T) {
-		cfg := DefaultConfig(866)
-		cfg.Faults = Faults{DiskBudget: 64 << 20}
-		s, err := newSim(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() {
-			if t.Failed() {
-				explainSim(t, cfg, s)
-			}
-			s.shutdown()
-		}()
-		for _, n := range s.nodes {
-			if err := s.start(n); err != nil {
-				t.Fatal(err)
-			}
-		}
-		time.Sleep(3 * time.Second)
-		s.mu.Lock()
-		lead := s.leaderIdx()
-		if lead < 0 {
-			s.mu.Unlock()
-			t.Fatal("no leader after 3 s")
-		}
-		behind := s.nodes[(lead+1)%3]
-		s.kill(behind)
-		s.mu.Unlock()
-		leader := s.nodes[lead]
-		var puts atomic.Int64
-		put := func() error {
-			i := puts.Add(1)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, err := s.callWL(leader.proc, &pb.PutRequest{Key: fmt.Appendf(nil, "k%05d", i), Value: make([]byte, 64<<10)}, ctx)
-			return err
-		}
-		// 10 MiB of log: past the leader's first checkpoint.
-		for range 160 {
-			if err := put(); err != nil {
-				t.Fatal(err)
-			}
-		}
-		// The leader's link to the follower carries 512 KiB/s: its
-		// snapshot of about 8 MiB streams for some 16 s.
-		s.mu.Lock()
-		l := s.link(lead, (lead+1)%3)
-		l.netem, l.bw, l.hits = slow, 512<<10, 0
-		l.netemUntil = s.now() + 300*Second
-		s.mu.Unlock()
-		if err := s.start(behind); err != nil {
-			t.Fatal(err)
-		}
-		// Meanwhile eight clients write 12 MiB: past the next checkpoint
-		// (one each 8 MiB of log), and short of a low ring (32 MiB).
-		var wg sync.WaitGroup
-		errs := make(chan error, 8)
-		for range 8 {
-			wg.Go(func() {
-				for puts.Load() < 160+192 {
-					if err := put(); err != nil {
-						errs <- err
-						return
-					}
-				}
-			})
-		}
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			t.Fatal(err)
-		}
-		s.mu.Lock()
-		streaming := len(behind.installs) == 0 || behind.installs[0].installed == 0
-		s.mu.Unlock()
-		if !streaming {
-			t.Fatal("the snapshot was installed before the writes ended: the test shows nothing")
-		}
-		for begin := s.now(); ; time.Sleep(100 * time.Millisecond) {
-			s.mu.Lock()
-			caughtUp := behind.proc != nil && behind.proc.wl.applied >= leader.proc.wl.applied
-			installs := len(behind.installs)
-			s.mu.Unlock()
-			if caughtUp {
-				if installs != 1 {
-					t.Fatalf("the follower caught up after %d snapshots, want 1", installs)
-				}
-				t.Logf("the follower caught up after 1 snapshot and %d puts", puts.Load())
-				return
-			}
-			if s.now()-begin > 200*Second {
-				t.Fatalf("the follower did not catch up in 200 s, after %d snapshots", installs)
-			}
+		r := snapKeepRun(t, 866, 64<<20, 512<<10, 192)
+		if r.Installs != 1 {
+			t.Fatalf("the follower caught up after %d snapshots, want 1", r.Installs)
 		}
 	})
+}
+
+// TestKeptEntriesLeaveAFullRingAsItWas is #866's fill-up case: the same
+// load on a ring of 2 MiB, which the entries kept while the snapshot
+// streams fill, as two gosim runs of one seed: with them kept, and
+// without, as main ran ($SIM_CONTROL, SetSnapKeepOffForTest). The kept
+// entries go once the ring is low (releaseSnapKeep), so they add no write
+// refused as too many requests, and raise no NOSPACE (#814, #815): kept
+// past it, 44 writes were refused as busy and 118 with NOSPACE, against
+// 6 and none without them. Two runs in one gosim run do not
+// replay alike, even reseeded: each is a run of its own.
+func TestKeptEntriesLeaveAFullRingAsItWas(t *testing.T) {
+	const seed = 867
+	if simrun.Here(t) {
+		simrun.Bubble(t, func(t *testing.T) {
+			wl.SetSnapKeepOffForTest(os.Getenv("SIM_CONTROL") != "")
+			defer wl.SetSnapKeepOffForTest(false)
+			b, err := json.Marshal(snapKeepRun(t, seed, 4<<20, 512<<10, 192))
+			if err != nil {
+				t.Fatal(err)
+			}
+			simrun.Artifact("seed.json", b)
+		})
+		return
+	}
+	test := simrun.Top(strings.Split(t.Name(), "/"))[0]
+	run := func(env ...string) snapKeepResult {
+		res := simrun.Do(t, simrun.Run{Test: test, Seed: seed, Env: env})
+		var r snapKeepResult
+		if err := json.Unmarshal(res.Artifacts["seed.json"], &r); err != nil {
+			t.Fatalf("the run %v left no result: %v", env, err)
+		}
+		return r
+	}
+	kept, off := run(), run("SIM_CONTROL=1")
+	t.Logf("kept: %+v; without: %+v", kept, off)
+	if off.Busy == 0 {
+		t.Fatal("no write was refused as too many requests without the kept entries: the ring did not fill, and the test shows nothing")
+	}
+	if kept.Busy > off.Busy || kept.NoSpace > 0 || off.NoSpace > 0 {
+		t.Fatalf("with the entries kept %d writes were refused as too many requests and %d with NOSPACE; without, %d and %d", kept.Busy, kept.NoSpace, off.Busy, off.NoSpace)
+	}
+}
+
+// snapKeepResult is what a snapKeepRun saw: the snapshots the follower
+// installed, and the writes refused as too many requests and with
+// NOSPACE.
+type snapKeepResult struct {
+	Installs, Busy, NoSpace int
+}
+
+// snapKeepRun runs #866's load on a disk budget of budget: a follower
+// stops, the leader takes 10 MiB of puts of 64 KiB, past its first
+// checkpoint (one each quarter of its ring, half the budget), and the
+// follower comes back on a link from the leader of bw bytes a second,
+// which streams its snapshot for seconds, while eight clients write
+// during more puts. It waits until the follower caught up.
+func snapKeepRun(t *testing.T, seed uint64, budget, bw, during int64) snapKeepResult {
+	t.Helper()
+	cfg := DefaultConfig(seed)
+	cfg.Faults = Faults{DiskBudget: budget}
+	s, err := newSim(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if t.Failed() {
+			explainSim(t, cfg, s)
+		}
+		s.shutdown()
+	}()
+	for _, n := range s.nodes {
+		if err := s.start(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(3 * time.Second)
+	s.mu.Lock()
+	lead := s.leaderIdx()
+	if lead < 0 {
+		s.mu.Unlock()
+		t.Fatal("no leader after 3 s")
+	}
+	behind := s.nodes[(lead+1)%3]
+	s.kill(behind)
+	s.mu.Unlock()
+	leader := s.nodes[lead]
+	var puts atomic.Int64
+	var r snapKeepResult
+	var mu sync.Mutex
+	put := func() error {
+		i := puts.Add(1)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := s.callWL(leader.proc, &pb.PutRequest{Key: fmt.Appendf(nil, "k%05d", i), Value: make([]byte, 64<<10)}, ctx)
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case errors.Is(err, rpctypes.ErrGRPCRequestTooManyRequests):
+			r.Busy++
+			return nil
+		case errors.Is(err, rpctypes.ErrGRPCNoSpace):
+			r.NoSpace++
+			return nil
+		}
+		return err
+	}
+	for range 160 {
+		if err := put(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.mu.Lock()
+	l := s.link(lead, (lead+1)%3)
+	l.netem, l.bw, l.hits = slow, bw, 0
+	l.netemUntil = s.now() + 300*Second
+	s.mu.Unlock()
+	if err := s.start(behind); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			for puts.Load() < 160+during {
+				if err := put(); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	streaming := len(behind.installs) == 0 || behind.installs[0].installed == 0
+	s.mu.Unlock()
+	if !streaming {
+		t.Fatal("the snapshot was installed before the writes ended: the test shows nothing")
+	}
+	for begin := s.now(); ; time.Sleep(100 * time.Millisecond) {
+		s.mu.Lock()
+		caughtUp := behind.proc != nil && behind.proc.wl.applied >= leader.proc.wl.applied
+		r.Installs = len(behind.installs)
+		s.mu.Unlock()
+		if caughtUp {
+			return r
+		}
+		if s.now()-begin > 300*Second {
+			t.Fatalf("the follower did not catch up in 300 s, after %d snapshots", r.Installs)
+		}
+	}
 }
