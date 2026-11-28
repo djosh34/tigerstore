@@ -184,7 +184,6 @@ func Scenario(seed uint64) Config {
 		fitDisk(&cfg, kubeQuota(cfg.Objects))
 	}
 	cfg.ckptChunkKeys = pick(rng, scenarioChunkKeys)
-	cfg.WLSegment = scenarioSegment(rng, segmentRing(cfg))
 	// An operator replaces a node fenced for good, but in the membership
 	// work's runs, which damage no disk, and in the few that lose their
 	// quorum for good.
@@ -198,6 +197,9 @@ func Scenario(seed uint64) Config {
 		cfg.CertExpiresAt = cfg.Duration/4 + rng.Int64N(cfg.Duration/4)
 		cfg.CertRotateAt = cfg.CertExpiresAt + 3*Second + rng.Int64N(12*Second)
 	}
+	// Drawn last, so the draws before it, which tests pick seeds by (a
+	// seed that loses its quorum), stay as they were.
+	cfg.WLSegment = scenarioSegment(rng, segmentRing(cfg))
 	return cfg
 }
 
