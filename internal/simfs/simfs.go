@@ -1108,6 +1108,19 @@ func (h *Handle) ReadAll() ([]byte, error) {
 	return b, nil
 }
 
+// Size returns the content's length, as ReadAll's would be, with ReadAll's
+// faults, but reads nothing: a misread due stays due for the next read
+// (lseek(SEEK_END), simos.OS.Seek).
+func (h *Handle) Size() (int64, error) {
+	if err := h.check(OpRead); err != nil {
+		return 0, err
+	}
+	if err := h.readable(0, h.f.size); err != nil {
+		return 0, err
+	}
+	return int64(h.f.size), nil
+}
+
 // ReadAt reads len(p) bytes at offset off.
 func (h *Handle) ReadAt(p []byte, off int64) (int, error) {
 	if err := h.check(OpRead); err != nil {
