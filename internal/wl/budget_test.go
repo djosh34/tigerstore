@@ -207,3 +207,34 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
 	}
 }
+
+// The least budget of a cluster keeps every budget above it, past 8
+// followers too: with 95, 3052 MiB kept and 3072 MiB, whose stage
+// doubles, did not (#786).
+func TestTheLeastBudgetKeepsEveryBudgetAboveIt(t *testing.T) {
+	for f := 9; f <= 128; f++ {
+		least := leastBudget(f)
+		if least > 1<<20 && keepsFrom(least-1<<20, f) {
+			t.Errorf("%d followers: %d MiB, below the least of %d MiB, keeps every budget above it too", f, (least-1<<20)>>20, least>>20)
+		}
+		for b := least; b <= steadyBudget+256<<20; b += 1 << 20 {
+			if !keeps(b, f) {
+				t.Fatalf("%d followers: %d MiB, past the least of %d MiB, does not keep its buffers", f, b>>20, least>>20)
+			}
+		}
+	}
+}
+
+// keepsFrom reports whether every budget from b keeps with followers:
+// those up to steadyBudget, past which a budget keeps whatever a smaller
+// one does.
+func keepsFrom(b int64, followers int) bool {
+	for ; ; b += 1 << 20 {
+		if !keeps(b, followers) {
+			return false
+		}
+		if b >= steadyBudget {
+			return true
+		}
+	}
+}
