@@ -13,9 +13,13 @@ import (
 // history hash covers each call's ambiguity bit, so #900's definite
 // refused dials changed it (401a6326a622c0c2 before); the trace did not.
 // #741 changed both (trace aa1af1b84b486b60, history 709b8736985eb23a
-// before): an idle client's open streams move to its map of streams, and
-// the read half holds less while they are idle, so the image already
-// differs.
+// before) by a random draw, not a decision: an idle client's open
+// streams move to its map of streams (client.unslot), and a gosim map
+// draws from the run's random stream for each entry past the fourth.
+// In the aging, no client waits for buffers or room, with #741 or
+// without; the first change is at 885.7 ms, where a client of node 2
+// goes idle with 8 watch streams open, and the next event comes 82 µs
+// earlier.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -29,7 +33,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 6570f6f9af40f1f6 history 4d763bd2d952374c"
+			const want = "seed 1000: trace 37c42f4f75568c91 history 69160395331db4fd"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
