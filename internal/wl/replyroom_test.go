@@ -262,13 +262,18 @@ func TestAStreamErrorReleasesItsReplyRoomRequestCharge(t *testing.T) {
 	}
 }
 
-// An install must wake room waiters even if no socket frees room: the
-// old-store held reply must release its charge and its replaced store.
-func TestAnInstallWakesAHeldReplyWaitingForRoom(t *testing.T) {
+// A held reply of an applied write outlives an install that replaces the
+// store it reads: the install gives it its records first, and it is
+// answered once there is room, as etcd answers a write at its apply. The
+// snapshot does not have the put's key, so the new store could not build
+// it again. Ended as a lost connection, the client learned nothing of a
+// write that was applied (#896). It holds nothing of the old store.
+func TestAHeldReplyOfAnAppliedWriteOutlivesAnInstall(t *testing.T) {
 	n, sn := installFixture(t)
 	defer func() { _ = n.st.close() }()
 	log := n.st.log.(*memLog)
-	putValue(t, n.st, log, "/follower", strings.Repeat("v", 128<<10))
+	value := strings.Repeat("v", 128<<10)
+	putValue(t, n.st, log, "/follower", value)
 	n.sizes = sizeFor(96 << 20)
 	n.connOut, n.reserved = 64<<10, n.sizes.reserve()
 	c := partClient(t, n, 0)
@@ -279,17 +284,37 @@ func TestAnInstallWakesAHeldReplyWaitingForRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rev := n.st.rev
 	n.holdPut(c, s, rec)
 	n.serveHeld()
 	if len(n.heldReplies) != 1 || n.heldReplies[0].fetching {
 		t.Fatal("the fixture did not hold a reply waiting only for room")
 	}
-	n.roomFreed = false
 	if err := n.installSnapshot(sn); err != nil {
 		t.Fatal(err)
 	}
+	if _, found := n.st.find([]byte("/follower")); found {
+		t.Fatal("the snapshot has the put's key: the test shows nothing")
+	}
 	n.serveRoomWait()
-	if len(n.heldReplies) != 0 || c.heldCounted != 0 || c.roomWaiters != 0 {
-		t.Fatal("the install left a room-waiting held reply and its old store alive")
+	if len(n.heldReplies) != 1 || n.heldReplies[0].st != nil {
+		t.Fatal("the install ended the held reply, or left it reading the replaced store")
+	}
+	// Room comes; the window is shut, so the reply waits in flow.held.
+	n.connOut = 1 << 20
+	c.flow.conn = 0
+	n.serveHeld()
+	if len(n.heldReplies) != 0 || len(c.flow.held) == 0 {
+		t.Fatal("the held reply was not answered once there was room")
+	}
+	var reply pb.PutResponse
+	if err := proto.Unmarshal(c.flow.held[0].data[5:], &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Header.GetRevision() != rev || string(reply.PrevKv.GetValue()) != value {
+		t.Fatalf("the reply names revision %d and a prev_kv of %d bytes; want %d and the %d bytes before", reply.Header.GetRevision(), len(reply.PrevKv.GetValue()), rev, len(value))
+	}
+	if c.heldCounted != 0 || c.roomWaiters != 0 {
+		t.Fatal("the answered reply left its charge")
 	}
 }

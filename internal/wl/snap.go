@@ -152,6 +152,8 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 		// held two stores' tables, past the budget on a large store
 		// (#719). A load that fails stops the node, which starts again
 		// from its data dir: CURRENT still names the checkpoint before.
+		// The held replies of applied writes take their records first.
+		n.ownHeld(old)
 		if err := old.close(); err != nil {
 			_ = f.Close()
 			return err
