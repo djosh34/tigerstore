@@ -337,18 +337,22 @@ func (s *Sim) sendBuffer() int {
 	return sendBuffer * int(max(s.cfg.LinkDelay/Millisecond, 1))
 }
 
-// clientWindow is a client connection's buffer each way, about what
-// Linux's autotuned TCP buffers hold (tcp_wmem's 4 MiB). A client's
-// replies can be large, and a client link of sendBuffer moved a reply of
-// 160 MB in about 5 s after healing, past the client's timeout of 3 s
-// (TestAgedBulk seed 1, #925). A real network does not move 2 KiB per
-// link delay. Peer links keep sendBuffer.
+// clientWindow is a connection's buffer each way on a healthy network,
+// about what Linux's autotuned TCP buffers hold (tcp_wmem's 4 MiB). A
+// real network does not move 2 KiB per link delay: a client link of
+// sendBuffer moved a reply of 160 MB in about 5 s after healing, past the
+// client's timeout of 3 s (TestAgedBulk seed 1, #925), and a peer link
+// streamed a snapshot of a few MB for seconds, so that a follower that
+// fell behind after healing installed snapshot after snapshot (#866).
 const clientWindow = 4 << 20
 
-// window is c's buffer each way: clientWindow on a client's link, else
-// sendBuffer.
+// window is c's buffer each way: clientWindow on a client's link, and on
+// a peer's once the run healed, else sendBuffer. Until healing the peer
+// links keep sendBuffer, which their faults are built on: a stalled link
+// blocks its writer, a slow one holds back its queue, a delayed one is
+// slow too. Those faults end by healing.
 func (c *conn) window() int {
-	if c.from == len(c.s.links) || c.to == len(c.s.links) {
+	if c.from == len(c.s.links) || c.to == len(c.s.links) || c.s.healed {
 		return max(clientWindow, c.s.sendBuffer())
 	}
 	return c.s.sendBuffer()

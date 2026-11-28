@@ -83,3 +83,20 @@ func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 		t.Logf("a read of %d MiB through node %d took %s", puts*size>>20, follower.id, seconds(s.now()-begin))
 	})
 }
+
+// A client's link holds clientWindow; a peer's holds sendBuffer until the
+// run healed, as its faults need, and clientWindow after it.
+func TestTheWindowOfALink(t *testing.T) {
+	s := &Sim{links: make([][]link, 3)}
+	peer, client := &conn{s: s, from: 0, to: 1}, &conn{s: s, from: 3, to: 1}
+	if got := peer.window(); got != sendBuffer {
+		t.Fatalf("a peer link before healing holds %d, want sendBuffer %d", got, sendBuffer)
+	}
+	if got := client.window(); got != clientWindow {
+		t.Fatalf("a client link holds %d, want %d", got, clientWindow)
+	}
+	s.healed = true
+	if got := peer.window(); got != clientWindow {
+		t.Fatalf("a peer link after healing holds %d, want %d", got, clientWindow)
+	}
+}
