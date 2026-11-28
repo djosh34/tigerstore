@@ -621,7 +621,9 @@ type coldDisks struct {
 	at     int64
 	erased int
 	disks  []*simfs.Disk
-	nodes  []*node
+	// bad marks the damaged disks, which the restart kept out.
+	bad   []bool
+	nodes []*node
 }
 
 // newCheckpoint copies every disk. The lock is held, so every disk is
@@ -652,7 +654,10 @@ func (s *Sim) takeCheckpoint() {
 
 // checkColdRestarts erases each node's disk in turn at every checkpoint
 // and at the end, and cold-starts the others alone; a cluster of one
-// voter cold-starts with no disk erased. Every entry applied
+// voter cold-starts with no disk erased. A damaged disk stays out
+// (mayBeDamaged), as does a member that never joined, and an erasure
+// whose healthy disks left are no quorum of the voters is not tried
+// (coldQuorum). Every entry applied
 // anywhere by the checkpoint is committed, so the others must apply at least
 // as far, and every entry and state they reach up to there must be the
 // one in the run's record. An acknowledged write was applied before it was
@@ -682,15 +687,7 @@ func (s *Sim) checkColdRestarts(res *Result) error {
 			continue
 		}
 		for _, erased := range erasures {
-			// A damaged disk cannot stand in for the erased one: the
-			// healthy disks left must hold a quorum of the voters.
-			healthy := 0
-			for i, bad := range c.bad {
-				if !bad && i != erased {
-					healthy++
-				}
-			}
-			if healthy < s.cfg.voters()/2+1 {
+			if !c.coldQuorum(erased, s.cfg.voters()) {
 				continue
 			}
 			if err := s.coldRestart(c, erased); err != nil {
@@ -700,6 +697,20 @@ func (s *Sim) checkColdRestarts(res *Result) error {
 		}
 	}
 	return nil
+}
+
+// coldQuorum reports whether the disks of c left once erased is erased
+// hold a quorum of voters that are healthy: a damaged disk cannot stand in
+// for the erased one, nor can a member that never joined (inactive, or
+// with no run on its disk), as the membership work's added one may be.
+func (c *checkpoint) coldQuorum(erased, voters int) bool {
+	healthy := 0
+	for i, bad := range c.bad {
+		if !bad && i != erased && c.started[i] && !c.inactive[i] {
+			healthy++
+		}
+	}
+	return healthy >= voters/2+1
 }
 
 // coldWaitMax is the most a run's cold restarts wait in all for a node
@@ -968,7 +979,7 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 				s.tracef("cold restart: %s", l)
 			}
 			if s.cold == nil {
-				s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, nodes: r.nodes}
+				s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, bad: c.bad, nodes: r.nodes}
 			}
 			s.mu.Unlock()
 		}

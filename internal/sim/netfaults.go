@@ -82,19 +82,28 @@ func (s *Sim) host(i int) string {
 
 // setClientLinks sets each direction of the links between the clients'
 // host and the nodes up with probability up, and resets the connections
-// over a link that went down. The lock is held.
-func (s *Sim) setClientLinks(up float64) {
+// over a link that went down. It reports whether one went down. The lock
+// is held.
+func (s *Sim) setClientLinks(up float64) (down bool) {
 	for i := range s.clientLinks {
 		for j := range 2 {
 			l := &s.clientLinks[i][j]
 			l.up = s.rng.Float64() < up
 			if !l.up {
-				s.stats.ClientLinksDown++
-				s.net.resetBetween(i, len(s.links))
-				s.tracef("client link %d (%d) down", i+1, j)
+				down = true
+				s.clientLinkDown(i, j)
 			}
 		}
 	}
+	return down
+}
+
+// clientLinkDown notes direction j of node i's client link down, which
+// its caller set, and resets the connections over it. The lock is held.
+func (s *Sim) clientLinkDown(i, j int) {
+	s.stats.ClientLinksDown++
+	s.net.resetBetween(i, len(s.links))
+	s.tracef("client link %d (%d) down", i+1, j)
 }
 
 // randomLink picks a random directed link. The lock is held.
