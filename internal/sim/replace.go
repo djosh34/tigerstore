@@ -19,7 +19,7 @@ import (
 // is no leader, so nothing is replaced.
 func (s *Sim) replace(n *node) {
 	s.mu.Lock()
-	wait, old, url, fencedAt := Second+s.rng.Int64N(19*Second), n.id, peerURL(n.idx), n.since
+	wait, old, url, fencedAt := replaceWait(Second+s.rng.Int64N(19*Second), s.now(), s.stopAt), n.id, peerURL(n.idx), n.since
 	s.mu.Unlock()
 	if !s.sleep(wait) {
 		return
@@ -53,7 +53,7 @@ func (s *Sim) replace(n *node) {
 	// then had the time to recover (wlHooks.Applied), the node is excused
 	// as a stalled one is; the liveness rule holds the other nodes as
 	// before. The end's checks still require it to catch up.
-	stalls := slices.Concat(n.stalls, [][2]int64{{fencedAt, math.MaxInt64}})
+	stalls := replaceStalls(n.stalls, fencedAt)
 	*n = node{
 		idx: n.idx, id: id, disk: disk, addrs: n.addrs, wake: n.wake, gen: n.gen, joins: true, since: s.now(),
 		stalls: stalls, reloads: n.reloads, fromLog: n.fromLog, installs: n.installs, catchUp: max(s.applied, 1), catchUpWin: len(stalls) - 1,
@@ -121,5 +121,39 @@ func (s *Sim) memberCall(req proto.Message, done func([]*pb.Member) bool) bool {
 		if !s.sleep(500 * Millisecond) {
 			return false
 		}
+	}
+}
+
+// replaceWait is the operator's wait drawn, cut so that the replacement
+// starts 2 s before the clients stop at the latest: a wait of up to 20 s
+// outlasted them, and the fenced node was never replaced though a quorum
+// survived (#772). It waits 1 s at least.
+func replaceWait(drawn, now, stopAt int64) int64 {
+	return max(min(drawn, stopAt-now-2*Second), Second)
+}
+
+// replaceStalls is the excuse windows of a node replaced at fencedAt: the
+// ones before, a window a member replacing it before left open, as it was
+// fenced again before it caught up, ending at the fence, and the new
+// member's from the fence until it catches up (caughtUpTo). The open one
+// excused calls to the node for the rest of the run (#772).
+func replaceStalls(stalls [][2]int64, fencedAt int64) [][2]int64 {
+	out := slices.Clone(stalls)
+	for i := range out {
+		if out[i][1] == math.MaxInt64 {
+			out[i][1] = fencedAt
+		}
+	}
+	return append(out, [2]int64{fencedAt, math.MaxInt64})
+}
+
+// caughtUpTo notes that n holds the entries to index, by an apply or a
+// snapshot's install: a replacing member that reached what the cluster
+// had applied when it joined (catchUp) is held by the liveness rule once
+// it had the time to recover (replace). The lock is held.
+func (s *Sim) caughtUpTo(n *node, index uint64) {
+	if n.catchUp > 0 && index >= n.catchUp {
+		n.stalls[n.catchUpWin][1] = s.now() + max(s.cfg.Faults.MaxDown, Second) + s.cfg.LiveAfter
+		n.catchUp = 0
 	}
 }
