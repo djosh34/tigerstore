@@ -668,7 +668,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	case c != nil && t.byValue:
 		n.refuseValueSort(c, s)
 	case c != nil && t.selFull:
-		n.refuseSelFull(c, s)
+		n.refuseSortFull(c, s)
 	case c != nil && t.big:
 		n.replyTooLarge(c, s, t.size)
 	case c != nil:

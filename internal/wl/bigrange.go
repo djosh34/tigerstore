@@ -311,6 +311,7 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	var matched, taken int64
 	read := r.readLimit()
 	recs := 0 // the size of the records' fields
+	room, full := n.selRoom(), false
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		ks, ok := st.stateAt(id, b.rev)
 		if !ok {
@@ -336,12 +337,21 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 			case sortByMod:
 				v = ks.mod
 			}
+			if room > 0 && int64(len(b.sorted)+1)*selKeySize > room {
+				full = true
+				return false
+			}
 			b.sorted = append(b.sorted, sortedKey{id: id, v: v})
 		case matched <= limit:
 			recs += sizeBytesField(2, b.recSize(id, &ks))
 		}
 		return true
 	})
+	if full {
+		b.sorted = nil
+		n.refuseSortFull(c, s)
+		return false
+	}
 	if b.sorts {
 		var x sort.Interface = sortedKeys{b.sorted, st, r.sortTarget}
 		if r.order() == sortDescend {

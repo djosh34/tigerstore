@@ -252,11 +252,11 @@ const selKeep = 4096
 // keeps for its reply: one sortedKey.
 const selKeySize = int64(unsafe.Sizeof(sortedKey{}))
 
-// selRoom is the most a Txn's range holds for its candidates at once: the
-// client pool and its reserve, a client's whole budget, as for a Range's
-// sort (#908). Past it a range sorted otherwise than by value is refused,
-// its writes applied (#967). A node of a test that sets no sizes holds
-// any, as 0 says.
+// selRoom is the most a range sorted otherwise than by value holds for
+// its candidates at once, a Txn's (#967) or a Range's sent in pieces
+// (#970): the client pool and its reserve, a client's whole budget, as for
+// a Range's sort (#908). Past it the range is refused, a Txn's writes
+// applied. A node of a test that sets no sizes holds any, as 0 says.
 func (n *node) selRoom() int64 {
 	if n.sizes.clientPool == 0 {
 		return 0
@@ -264,11 +264,11 @@ func (n *node) selRoom() int64 {
 	return n.sizes.clientPool + n.sizes.reserve()
 }
 
-// refuseSelFull refuses the reply of stream s, a Txn whose range sorted
+// refuseSortFull refuses the reply of stream s, whose range sorted
 // otherwise than by value has more candidates than selRoom holds.
-func (n *node) refuseSelFull(c *client, s *stream) {
+func (n *node) refuseSortFull(c *client, s *stream) {
 	room := n.selRoom()
-	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a Txn's sorted range is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
 }
 
 // delRecsSize is the size of the record fields a DeleteRange with
