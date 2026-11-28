@@ -217,6 +217,9 @@ type Config struct {
 	// wl checkpoint writes in one write (wl.Config.CheckpointChunkKeys).
 	ckptCrash     bool
 	ckptChunkKeys int
+	// heldEntries, if set, is the most of their data a wl node's Raft
+	// storage holds of its entries (wl.Config.HeldEntries).
+	heldEntries int64
 	// promoteThroughFollower sends the membership work's promotion to a
 	// voter that does not lead, which forwards it to the leader (#783).
 	promoteThroughFollower bool
@@ -936,8 +939,9 @@ type Stats struct {
 	// SlowWatchers counts the watch clients that turned slow.
 	SlowWatchers int
 	// Uncached counts the wl nodes' reads that found their bytes out of
-	// the page cache (Faults.Uncached).
-	Uncached int
+	// the page cache (Faults.Uncached), and UncachedEntries the entries
+	// a leader read off its loop so for a follower's append.
+	Uncached, UncachedEntries int
 	// Replaced counts the nodes fenced for good that an operator replaced,
 	// and QuorumLostAt is when a majority of the voters was fenced for
 	// good (Config.LoseQuorum), or the last fence for good of a run that

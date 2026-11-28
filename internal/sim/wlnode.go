@@ -114,10 +114,11 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// A checkpoint, which cuts the log behind it, every DiskBudget of
 		// log, as main's node cleans within it.
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
-		LogRing: s.ringSize(),
-		Logger:  log.New(&nodeLog{s: s, n: n}, "", 0),
-		Sys:     s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
-		Hooks:   &wlHooks{s: s, p: p},
+		HeldEntries: s.cfg.heldEntries,
+		LogRing:     s.ringSize(),
+		Logger:      log.New(&nodeLog{s: s, n: n}, "", 0),
+		Sys:         s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
+		Hooks:       &wlHooks{s: s, p: p},
 	}
 	conn, err := grpc.NewClient(
 		"passthrough:///"+s.hostName(n.idx)+":2379",
@@ -593,6 +594,7 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 			s.leaseLeaders = append(s.leaseLeaders, s.now())
 		}
 	}
+	s.stats.UncachedEntries += int(st.EntriesFetched - p.wl.turn.EntriesFetched)
 	p.wl.turn = st
 	if k := len(n.installs) - 1; k >= 0 {
 		if w := &n.installs[k]; w.installed != 0 && w.caughtUp == 0 && st.Applied >= w.target {

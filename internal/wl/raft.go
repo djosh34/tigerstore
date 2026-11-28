@@ -144,6 +144,13 @@ func (n *node) ready() error {
 			n.serveReads()
 		}
 	}
+	// The entries Raft found out of the page cache, stepping a follower's
+	// answer, are read off the loop (#704).
+	if len(n.storage.away) > 0 {
+		if err := n.fetchEntries(); err != nil {
+			return err
+		}
+	}
 	// A sync's end, or a transport removal acknowledgement, need not
 	// produce a Raft Ready.
 	if err := n.resumeApplies(); err != nil {

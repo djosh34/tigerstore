@@ -213,7 +213,7 @@ func run(ctx context.Context, cfg Config) error {
 	// takes what the log holds after it; Raft then hands out the committed
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
-	n.storage.heldMax = n.sizes.held
+	n.storage.heldMax = cmp.Or(cfg.HeldEntries, n.sizes.held)
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {
 		return err
@@ -1583,9 +1583,9 @@ func (l *loop) logStats() {
 		m.rss>>20, m.goTotal>>20, m.goLive>>20, m.goGoal>>20, m.keys>>20, m.hash>>20, m.hist>>20, m.arena>>20, m.slabTop>>20, m.slabUsed>>20, m.tree>>20, m.ch>>20,
 		m.sockOut>>20, m.sockIn>>20, m.held>>20, m.clientHeld>>20, l.n.clients, l.n.stats.clientsRefused, m.clientPartial>>20)
 	n := l.n
-	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d",
+	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d, read off the loop %d",
 		n.ring.stats.spans, n.rx.stats.spans, n.side.stats.spans, n.ring.stats.heap, n.rx.stats.heap, n.side.stats.heap,
-		n.storage.stats.letGo, n.storage.stats.reads)
+		n.storage.stats.letGo, n.storage.stats.reads, n.storage.stats.fetched)
 	l.logger.Printf("rings: sweeps %d; oldest held: %s / %s / %s", n.ring.stats.sweeps, n.ring.held(), n.rx.held(), n.side.held())
 	if w := n.wal; w != nil && w.ring != nil {
 		// What the log's ring takes and refuses (#814): a follower that

@@ -2,9 +2,14 @@ package wl
 
 import (
 	"bytes"
+	"cmp"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
+
+	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // Values read off the loop (#704). The history's values, and the records
@@ -232,4 +237,75 @@ func (st *store) setCkpt(gen int, f ckptFile) {
 // dropFetched lets go of the values fetched more than fetchedFor ago.
 func (n *node) dropFetched() {
 	n.st.trimFetched(n.now.Add(-fetchedFor), fetchedMax(n.st.budget))
+}
+
+// fetchEntries reads off the loop the records of the let-go entries Raft
+// asked for that the page cache lacks (logStorage.Entries, #704), but for
+// those a fetch under way reads already. The loop keeps those that still
+// name the same record when they come; Raft takes them at the follower's
+// next answer, a heartbeat's at most.
+func (n *node) fetchEntries() error {
+	s := n.storage
+	type want struct {
+		i    uint64
+		e    storedEnt
+		rec  []byte
+		read error
+	}
+	var ws []want
+	for _, i := range s.away {
+		if i > s.snapIndex && i <= s.lastIndex() && !s.fetching[i] {
+			if s.fetching == nil {
+				s.fetching = map[uint64]bool{}
+			}
+			s.fetching[i] = true
+			ws = append(ws, want{i: i, e: s.ents[i-s.snapIndex-1]})
+		}
+	}
+	s.away = s.away[:0]
+	if len(ws) == 0 {
+		return nil
+	}
+	slices.SortFunc(ws, func(a, b want) int { return cmp.Compare(a.i, b.i) })
+	w := n.wal
+	work := func() func() error {
+		for k := range ws {
+			ws[k].rec = make([]byte, walEntHdr+int(ws[k].e.n))
+			ws[k].read = w.readDurable(ws[k].rec, ws[k].e.off-walEntHdr)
+		}
+		return func() error {
+			var kept []*pb.Entry
+			for _, f := range ws {
+				delete(s.fetching, f.i)
+				if s != n.storage || f.i <= s.snapIndex || f.i > s.lastIndex() {
+					continue
+				}
+				if e := &s.ents[f.i-s.snapIndex-1]; e.ent != nil || e.off != f.e.off || e.term != f.e.term {
+					// Written again, or held again, since.
+					continue
+				}
+				if errors.Is(f.read, errLogCut) {
+					continue
+				}
+				// A record that will not read back, or does not check, stops
+				// the node, as read on the loop it did.
+				if f.read != nil {
+					return fmt.Errorf("read entry %d back from the log: %w", f.i, f.read)
+				}
+				if err := s.checkEntry(f.i, &f.e, f.rec); err != nil {
+					return err
+				}
+				kept = append(kept, &pb.Entry{Index: new(f.i), Term: new(f.e.term), Type: f.e.typ.Enum(), Data: f.rec[walEntHdr:]})
+			}
+			if s == n.storage {
+				s.keepFetched(kept)
+			}
+			return nil
+		}
+	}
+	if n.shell == nil {
+		return work()()
+	}
+	n.shell.offLoop(work)
+	return nil
 }

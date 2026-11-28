@@ -156,6 +156,9 @@ type TurnState struct {
 	// them as they are.
 	Members []TurnMember
 	Removed []uint64
+	// EntriesFetched counts the entries Raft asked for, out of the page
+	// cache, that the node read off its loop (#704).
+	EntriesFetched uint64
 }
 
 // LogValue is a value the store names in the log: its Len bytes at Off.
