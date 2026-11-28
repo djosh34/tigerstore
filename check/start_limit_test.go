@@ -192,3 +192,36 @@ func TestRevisionLimitEffect(t *testing.T) {
 	mustFail(t, "Watches", Watches(h), "")
 	mustFail(t, "Revisions", Revisions(h), "")
 }
+
+// TestVersionLimitConvicts: a start may hold a key at version MaxInt64, as
+// a synthetic image near the counters' limits can (#801). A put of it
+// would wrap the version to MinInt64; etcd's puts cannot reach it, and
+// the model refuses the put as it does a write past the revision limit.
+// A history whose put was answered, and whose read then saw the wrapped
+// version, is convicted.
+func TestVersionLimitConvicts(t *testing.T) {
+	const rev = 1000
+	start := &history.Start{Rev: rev, KVs: []history.KeyValue{
+		{Key: "v", Value: "v1", CreateRevision: 3, ModRevision: rev, Version: math.MaxInt64},
+	}}
+	b := newBuilderFrom(t, start)
+	b.now += 10
+	put := history.Request{Put: &history.PutRequest{Key: "v", Value: "v2"}}
+	b.h.Ops = append(b.h.Ops,
+		history.Op{
+			Client: 1, Call: b.now, Return: b.now + 5, Req: put,
+			Resp: &history.Response{Revision: rev + 1, Put: &history.PutResponse{}},
+		},
+		history.Op{
+			Client: 1, Call: b.now + 10, Return: b.now + 15, Req: history.Request{Range: &history.RangeRequest{Key: "v"}},
+			Resp: &history.Response{Revision: rev + 1, Range: &history.RangeResponse{Count: 1, KVs: []history.KeyValue{
+				{Key: "v", Value: "v2", CreateRevision: 3, ModRevision: rev + 1, Version: math.MinInt64},
+			}}},
+		})
+	b.h.Log = append(b.h.Log, put)
+	h := b.done()
+	mustFail(t, "Linearizable", Linearizable(h, time.Minute), "")
+	for _, mode := range []WitnessMode{FromLog, FromRevisions} {
+		mustFail(t, "Witnessed", Witnessed(h, mode, time.Minute), "")
+	}
+}
