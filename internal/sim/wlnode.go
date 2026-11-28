@@ -366,10 +366,28 @@ func (s *Sim) noteRevokes(e *raftpb.Entry) {
 		// The check of the committed log reports it (checkWL).
 		return
 	}
+	s.noteLeaseOps(ops)
+}
+
+// noteLeaseOps notes, of the ops of an entry first applied, when each
+// lease revoke went, and forgets the times a fork's image saw for a lease
+// ID a grant takes again: under -race every bubble starts at the same
+// instant, so a fork's leader can hand out an ID its aging run used, whose
+// image times (beforeFork) left its expiry and revoke unchecked (#796).
+// The lock is held.
+func (s *Sim) noteLeaseOps(ops []proto.Message) {
 	for _, op := range ops {
-		if r, ok := op.(*pb.LeaseRevokeRequest); ok {
+		switch r := op.(type) {
+		case *pb.LeaseRevokeRequest:
 			if _, seen := s.revokedAt[r.ID]; !seen {
 				s.revokedAt[r.ID] = s.now()
+			}
+		case *pb.LeaseGrantRequest:
+			if s.expiredAt[r.ID] == math.MinInt64 {
+				delete(s.expiredAt, r.ID)
+			}
+			if s.revokedAt[r.ID] == math.MinInt64 {
+				delete(s.revokedAt, r.ID)
 			}
 		}
 	}
