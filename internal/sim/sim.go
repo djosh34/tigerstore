@@ -1586,17 +1586,9 @@ func (s *Sim) schedule() {
 		s.at(1+s.rng.Int64N(s.cfg.Duration), func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.healed {
-				return
+			if !s.healed {
+				s.changeLinksOnce()
 			}
-			s.stats.LinkChanges++
-			if len(s.links) == 1 {
-				// A single node has only the clients' links.
-				s.setClientLinks(0.75)
-				return
-			}
-			// Any mask but all links up.
-			s.setLinks(s.rng.Uint64N(s.allLinks()))
 		})
 	}
 	s.scheduleDiskFaults()
@@ -1947,6 +1939,23 @@ func (s *Sim) after(d int64, f func()) {
 
 // at runs f at time t of the run, unless the run ended.
 func (s *Sim) at(t int64, f func()) { s.after(t-s.now(), f) }
+
+// changeLinksOnce is the one link change drawn in the faults, so that no
+// run goes without: any mask but all links up, and for a single node,
+// which has only the clients' links, one of them down at least (#762).
+// The lock is held.
+func (s *Sim) changeLinksOnce() {
+	s.stats.LinkChanges++
+	if len(s.links) == 1 {
+		if !s.setClientLinks(0.75) {
+			j := s.rng.IntN(2)
+			s.clientLinks[0][j].up = false
+			s.clientLinkDown(0, j)
+		}
+		return
+	}
+	s.setLinks(s.rng.Uint64N(s.allLinks()))
+}
 
 // every runs f at exponential intervals of the given mean, as the waves
 // scale it, until healing.

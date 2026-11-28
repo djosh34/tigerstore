@@ -490,8 +490,11 @@ func addDisks(files map[string]string, res *Result, room *saveRoom) {
 	if c := res.cold; c != nil {
 		for i, d := range c.disks {
 			name := fmt.Sprintf("node%d", i+1)
-			if i == c.erased {
+			switch {
+			case i == c.erased:
 				name += "-erased"
+			case c.bad[i]:
+				name += "-damaged" // kept out of the restart
 			}
 			dir := filepath.Join("cold", fmt.Sprintf("copy-at-%dms", c.at/Millisecond), name)
 			if room.take(dir, int64(d.Size())) {
