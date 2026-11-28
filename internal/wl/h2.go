@@ -422,11 +422,16 @@ func (c *client) takeBufs() {
 	}
 }
 
-// idle reports whether the client holds nothing it read, nothing to send
-// and no request in part, so that its buffers may go back.
+// idle reports whether the client holds nothing it read, nothing to send,
+// no request in part and no header block in part, so that its buffers
+// may go back. A client with a header block in part reads on: idle, it
+// kept the block in the read half, which then could leave a client that
+// waited no room to read, itself among them to finish the block (#955's
+// re-check). An idle client keeps only its open streams there, which
+// sizes.openStreams bounds.
 func (c *client) idle() bool {
 	return c.ir == c.iw && c.pr == c.pw && len(c.out) == c.ow && c.rec < 0 &&
-		len(c.flow.held) == 0 && c.partial == 0 && !c.paused && c.tokenWait == 0
+		len(c.flow.held) == 0 && c.partial == 0 && !c.inBlock && !c.paused && c.tokenWait == 0
 }
 
 // giveBufs gives the buffers of an idle client back, and its stream
@@ -504,6 +509,11 @@ func (c *client) get(id uint32) *stream {
 		return c.over[id]
 	}
 	return nil
+}
+
+// inSlot reports whether stream s is in one of c's slots, not in c.over.
+func (c *client) inSlot(s *stream) bool {
+	return c.slots != nil && &c.slots[s.id>>1&(streamSlots-1)] == s
 }
 
 // newStream opens stream id in its slot, or in c.over, counted at its
@@ -1168,14 +1178,18 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		n.reject(c, s, errTooManyRequests)
 		return nil
 	}
-	if len(p) > 0 {
-		if len(s.buf) > 0 {
-			s.buf = append(s.buf[:0], p...) // overlapping copy of the tail is fine
-		} else {
-			s.buf = append(n.takeBuf(), p...)
-		}
-	} else {
+	switch {
+	case len(p) > 0 && len(s.buf) > 0:
+		s.buf = append(s.buf[:0], p...) // overlapping copy of the tail is fine
+	case len(p) > 0:
+		s.buf = append(n.takeBuf(), p...)
+	case c.inSlot(s):
 		s.buf = s.buf[:0]
+	default:
+		// A stream in c.over gives an empty buffer back at once: no
+		// unslot does for it (#955's re-check).
+		n.putBuf(s.buf)
+		s.buf = nil
 	}
 	if c.get(s.id) == s {
 		s.counted = int64(len(s.buf))
