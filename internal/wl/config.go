@@ -89,8 +89,8 @@ type Config struct {
 	// defaultMaxStreams.
 	MaxStreams uint32
 	// MaxRequestBytes is etcd's --max-request-bytes, at most
-	// MaxRequestBytes; 0 for etcd's default, which is that. MaxTxnOps is
-	// --max-txn-ops; 0 for etcd's default, 128.
+	// wl.MaxRequestBytes, 1.5 MiB; 0 for etcd's default, which is that.
+	// MaxTxnOps is --max-txn-ops; 0 for etcd's default, 128.
 	MaxRequestBytes int
 	MaxTxnOps       int
 	// ProgressNotify is etcd's --experimental-watch-progress-notify-interval.

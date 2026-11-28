@@ -220,7 +220,7 @@ func TestPartTail(t *testing.T) {
 		{whole[:7], append(append([]byte{}, whole[7:]...), msg(20)[:2]...), 2},
 		{nil, binary.BigEndian.AppendUint32([]byte{0}, maxMsg+1), 0},
 	} {
-		if got := partTail(tc.a, tc.b); got != tc.want {
+		if got := partTail(tc.a, tc.b, maxMsg); got != tc.want {
 			t.Errorf("partTail(%d bytes, %d bytes) = %d, want %d", len(tc.a), len(tc.b), got, tc.want)
 		}
 	}

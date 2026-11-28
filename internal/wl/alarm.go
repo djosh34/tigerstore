@@ -214,7 +214,7 @@ func (n *node) quotaLeft(kind uint8, msg []byte) bool {
 	case kLeaseGrant:
 		return size+leaseCost < n.quota
 	case kTxn:
-		if size+int64(len(msg))+kvCost*(maxTxnOps+1) < n.quota {
+		if size+int64(len(msg))+kvCost*int64(n.txnOps()+1) < n.quota {
 			return true
 		}
 		cost := txnCost(msg)
