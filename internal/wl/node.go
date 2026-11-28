@@ -76,6 +76,8 @@ type node struct {
 	confHold confHold
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
+	// heldApplies are the applies testHoldApply holds, in order.
+	heldApplies []*pb.Message
 	// rm removes files off the loop's thread.
 	rm *remover
 	// stopErr stops the loop at its next turn: the node was removed.
