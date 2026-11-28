@@ -166,7 +166,6 @@ func TestAFollowerOnASlowLinkGetsEachAppendOnce(t *testing.T) {
 			s.mu.Unlock()
 			if got >= int64(want) {
 				t.Logf("node %d applied to %d in %s", behind.id, got, seconds(d))
-
 				return
 			}
 			if d > limit {

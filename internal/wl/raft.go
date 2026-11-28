@@ -735,9 +735,13 @@ func (n *node) sendPeer(m *pb.Message) {
 // them waited seconds (#770, #851). Raft takes m as lost, and sends it
 // again later if it must. A follower that drops an append for lack of
 // room answers nothing (followerDrops), so m waits only while the appends
-// before it are still in p's buffer, and for an election timeout after.
-// An append that carries the batches it would name (carry) goes, unless
-// those before it carried theirs too: the follower lacked one.
+// before it are still in p's buffer, and for an election timeout from the
+// first resend after they were all written. On a real socket "written" is
+// what the kernel took, which on a slow link can be MiBs ahead of the
+// wire (tcp_wmem goes to 4 MiB): copies then still go, about one an
+// election timeout rather than one a heartbeat answer. An append that
+// carries the batches it would name (carry) goes, unless those before it
+// carried theirs too: the follower lacked one.
 func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	ents := m.GetEntries()
 	q := &p.queued

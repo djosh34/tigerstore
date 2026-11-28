@@ -15,6 +15,10 @@ import (
 // The fork replaces a member: #823's apply of a change of members once its
 // commit is durable changed both (trace aa1af1b84b486b60, history
 // 709b8736985eb23a before), with the same draws.
+// #740's healing fix changed both again (trace 2a9566a0c4499f1e, history
+// 5926579e154aa000 before): a leader no longer sends an append again
+// while the copy before it is unanswered (peerOut.holds), and with that
+// check off the run gave the hashes before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -28,7 +32,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 2a9566a0c4499f1e history 5926579e154aa000"
+			const want = "seed 1000: trace 5c5ff4538eb1a6a1 history 0fa4e428d4ab1bc7"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
