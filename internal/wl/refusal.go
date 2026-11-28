@@ -62,6 +62,7 @@ func (n *node) leaderDrops(m *pb.Message, from uint64) bool {
 	if w == nil || w.ring == nil || m.GetType() != pb.MsgProp || n.rn.BasicStatus().RaftState != raft.StateLeader {
 		return false
 	}
+	n.releaseSnapKeep()
 	var need int64
 	puts := false
 	for _, e := range m.GetEntries() {
