@@ -32,6 +32,9 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #781's smaller buffers of the peers' heartbeat connections and of what
+// they send on the others changed the trace (TRACE_OLD before): their
+// reads and writes take other sizes. CAUSE_LINE
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)

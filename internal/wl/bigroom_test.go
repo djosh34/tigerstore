@@ -222,14 +222,30 @@ func readLarge(t *testing.T, n *node, cs []*client, r largeReplies) []byte {
 	return got[5:]
 }
 
-// readerCases are #919's three readers at 83 MiB and the most the node
-// admits at 83, 137 and 191 MiB (#919's correction), each with values
-// live and resident, and with values of past revisions only.
+// readersAdmitted is the most readers a node of budget bytes admits, each with a
+// large reply under way: each keeps its stream slots, and the next takes
+// its buffers too (#919's correction: 5, 9 and 13 at 83, 137 and 191 MiB).
+func readersAdmitted(budget int64) int {
+	in := sizeFor(budget).clientInBufs()
+	return int((in-int64(clientInBuf+clientPtBuf+slotBytes))/int64(slotBytes)) + 1
+}
+
+// readerCases are #919's three readers at 83 MiB, and the most the node
+// admits at the least budgets of one, three and five members (#919's
+// correction, at 83, 137 and 191 MiB before #781 counted the peers'
+// connections), each with values live and resident, and with values of
+// past revisions only.
 func readerCases(t *testing.T, f func(t *testing.T, budget int64, readers int, history bool)) {
-	for _, tc := range []struct {
+	type readerCase struct {
 		budget  int64
 		readers int
-	}{{83 << 20, 3}, {83 << 20, 5}, {137 << 20, 9}, {191 << 20, 13}} {
+	}
+	cases := []readerCase{{83 << 20, 3}}
+	for _, members := range []int{1, 3, 5} {
+		b := leastBudget(startFollowers(members, false))
+		cases = append(cases, readerCase{b, readersAdmitted(b)})
+	}
+	for _, tc := range cases {
 		for _, history := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%dMiB/%d/history=%v", tc.budget>>20, tc.readers, history), func(t *testing.T) {
 				f(t, tc.budget, tc.readers, history)

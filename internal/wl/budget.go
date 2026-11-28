@@ -75,9 +75,19 @@ func sizeFor(budget int64) sizes {
 func (z sizes) worst(budget int64, followers int) int64 {
 	// A send buffer grows to at most four times what waits in it, its
 	// backlog and one message on top (sock.openRec).
-	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8)
+	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8 + peerSockets())
 	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + z.reserve() + fetchedMax(budget)
 	return z.mapped() + heap + heap/4
+}
+
+// peerSockets is what a follower's connections take besides the send
+// buffer of its appends, which worst counts apart: that connection's read
+// buffers, the connection of heartbeats this node dials to it, and the two
+// it dials to this node (sockBufs). Left out, about 6 MiB a follower went
+// past the budget its least kept (#781).
+func peerSockets() int64 {
+	all := func(b sockBufs) int64 { return int64(b.in + b.pt + b.out) }
+	return int64(sockAppsOut.in+sockAppsOut.pt) + 2*all(sockBeats) + all(sockAppsIn)
 }
 
 // keeps reports whether a node with budget bytes keeps it with followers:
@@ -89,7 +99,7 @@ func keeps(budget int64, followers int) bool {
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 110 MiB for a cluster of three. For up to 8 followers
+// with followers: 116 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.

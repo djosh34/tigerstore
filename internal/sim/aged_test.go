@@ -329,7 +329,7 @@ func runForks(t *testing.T, seed uint64, base Config, img *image, forks, only in
 }
 
 // agedBulkConfig is TestAgedBulk's aging of seed: agingConfig's draws,
-// then 500 objects and 160 MB of bulk values under a 137 MiB budget, on
+// then 500 objects and 160 MB of bulk values under a 145 MiB budget, on
 // disks sized for the bulk. Its quota is wl's default (#926): the quota
 // agingConfig draws for its own object count, up from #846, can be below
 // the bulk and refuse its load with NOSPACE.
@@ -337,7 +337,7 @@ func agedBulkConfig(seed uint64) Config {
 	aging := agingConfig(seed)
 	aging.Quota = 0
 	aging.Nodes, aging.Objects, aging.Duration = 3, 500, 2*60*Second
-	aging.MemoryBytes, aging.BulkBytes = 137<<20, 160_000_000
+	aging.MemoryBytes, aging.BulkBytes = 145<<20, 160_000_000
 	aging.Faults.DiskBudget = 2 * aging.BulkBytes
 	aging.Faults.DiskCapacity = int(2 * aging.Faults.DiskBudget)
 	return aging
@@ -364,8 +364,8 @@ func TestAgedBulkConfig(t *testing.T) {
 }
 
 // TestAgedBulk measures an image bulk-loaded past its memory budget
-// (#775): 160 MB of values under a budget of 137 MiB, the least three wl
-// voters that bootstrap their cluster keep (#760), then one fork of it,
+// (#775): 160 MB of values under a budget of 145 MiB, the least three wl
+// voters that bootstrap their cluster keep (#760, #781), then one fork of it,
 // every checker on
 // each. It logs the gosim run's peak RSS and the runner's free memory, on
 // the driver's side. It skips unless $SIM_SEEDS is set: it runs on

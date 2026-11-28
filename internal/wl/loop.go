@@ -900,7 +900,11 @@ func (l *loop) takeHandoffs() {
 				l.free = append(l.free, idx)
 				continue
 			}
-			p := &peerOut{sock: *newSock(h, &n.stats), peer: h.peer, beat: h.beat}
+			bufs := sockAppsOut
+			if h.beat {
+				bufs = sockBeats
+			}
+			p := &peerOut{sock: *newSockOf(h, &n.stats, bufs), peer: h.peer, beat: h.beat}
 			p.sent = &n.metrics.peerSent
 			n.socks[idx] = p
 			s = &p.sock

@@ -509,6 +509,13 @@ func (l *loop) peerHello(h *handoff) {
 		return
 	}
 	h.pre, h.peer, h.beat, h.to = s, hello&^beatMark, hello&beatMark != 0, to
+	// Read past its hello, the connection carries appends or heartbeats:
+	// its buffers take what it carries (sockBeats, sockAppsIn).
+	if h.beat {
+		s.resize(sockBeats)
+	} else {
+		s.resize(sockAppsIn)
+	}
 	l.handOver(h)
 }
 

@@ -62,13 +62,45 @@ const (
 	clientOutBuf = 64 << 10
 )
 
-func newSock(h *handoff, stats *counters) *sock {
+// sockBufs are the sizes a socket's buffers start at: the ciphertext
+// read, the plaintext opened and the send buffer.
+type sockBufs struct{ in, pt, out int }
+
+// The buffers of a peer's connections, by what each carries, which
+// sizes.worst counts (peerSockets). Heartbeats, votes and the answers to
+// appends are small: a direction that carries only them takes a 64 KiB
+// buffer, which holds a whole TLS record, where every connection took
+// 1.75 MiB and worst counted none (#781).
+var (
+	sockDefault = sockBufs{inBuf, ptBuf, outBuf}
+	sockBeats   = sockBufs{64 << 10, 32 << 10, 64 << 10} // heartbeats and votes, either way
+	sockAppsOut = sockBufs{64 << 10, 32 << 10, outBuf}   // sends appends, reads their answers
+	sockAppsIn  = sockBufs{inBuf, ptBuf, 64 << 10}       // reads appends, sends their answers
+)
+
+func newSock(h *handoff, stats *counters) *sock { return newSockOf(h, stats, sockDefault) }
+
+// newSockOf makes the socket of h with buffers of sizes b.
+func newSockOf(h *handoff, stats *counters, b sockBufs) *sock {
 	s := &sock{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: stats,
-		in: make([]byte, max(inBuf, len(h.left))), pt: make([]byte, ptBuf), out: make([]byte, 0, outBuf), outBase: outBuf,
+		in: make([]byte, max(b.in, len(h.left))), pt: make([]byte, b.pt), out: make([]byte, 0, b.out), outBase: b.out,
 	}
 	s.iw = copy(s.in, h.left)
 	return s
+}
+
+// resize gives the socket buffers of sizes b, with what they hold read
+// and not yet taken, and a send buffer of b.out from its next flush.
+func (s *sock) resize(b sockBufs) {
+	in := make([]byte, max(b.in, s.iw-s.ir))
+	s.iw, s.ir, s.in = copy(in, s.in[s.ir:s.iw]), 0, in
+	pt := make([]byte, max(b.pt, s.pw-s.pr))
+	s.pw, s.pr, s.pt = copy(pt, s.pt[s.pr:s.pw]), 0, pt
+	s.outBase = b.out
+	if len(s.out) == s.ow && cap(s.out) > b.out {
+		s.out, s.ow = make([]byte, 0, b.out), 0
+	}
 }
 
 // grow counts n more bytes of what the socket reads in its pool, and
