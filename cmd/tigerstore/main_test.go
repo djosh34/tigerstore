@@ -452,3 +452,26 @@ func TestStdLogGoesToLog(t *testing.T) {
 		t.Fatal("the standard log's output is not restored")
 	}
 }
+
+// TestLeaseCheckpointIsRefused is #758: wl has no lease checkpoints, but
+// it took --feature-gates=LeaseCheckpoint=true, and AllAlpha=true, which
+// turns it on, and reported the gate on in etcd_server_feature_enabled.
+// Both are refused at start. AllAlpha=true with LeaseCheckpoint off (and
+// LeaseCheckpointPersist, which etcd allows only with it) starts, and the
+// gate is reported off.
+func TestLeaseCheckpointIsRefused(t *testing.T) {
+	for _, gates := range []string{"LeaseCheckpoint=true", "AllAlpha=true"} {
+		if _, err := parseArgs(t, "--feature-gates", gates); !errors.Is(err, errLeaseCheckpoint) {
+			t.Errorf("--feature-gates %s: %v; want %v", gates, err, errLeaseCheckpoint)
+		}
+	}
+	c, err := parseArgs(t, "--feature-gates", "AllAlpha=true,LeaseCheckpoint=false,LeaseCheckpointPersist=false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range featureMetrics(c.ec.ServerFeatureGate) {
+		if f.Name == "LeaseCheckpoint" && f.On {
+			t.Error("the LeaseCheckpoint gate is reported on")
+		}
+	}
+}
