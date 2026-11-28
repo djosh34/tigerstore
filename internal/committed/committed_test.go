@@ -35,10 +35,11 @@ func TestReadMainReadsADataDirOfThePreviousRelease(t *testing.T) {
 	}
 }
 
-// Prefix is the longest committed log, once every node's committed
-// entries agree with it; it refuses nodes that disagree, a longest log
-// that starts elsewhere, and no nodes at all. Validate refuses a node
-// whose commit index lies outside its entries.
+// Prefix is the committed log the nodes agree on, each entry from any
+// log that holds it: c installed a snapshot of the first entry, and d's
+// two runs of one node's log lack index 3, which another log holds. It
+// refuses logs that disagree, an index no log holds, and no logs at all.
+// Validate refuses a node whose commit index lies outside its entries.
 func TestPrefixIsTheLongestLogTheNodesAgreeOn(t *testing.T) {
 	ent := func(term uint64, data string) *raftpb.Entry {
 		return &raftpb.Entry{Term: new(term), Type: raftpb.EntryNormal.Enum(), Data: []byte(data)}
@@ -63,8 +64,20 @@ func TestPrefixIsTheLongestLogTheNodesAgreeOn(t *testing.T) {
 	if _, err := Prefix([]Node{a, other}, 1); err == nil || !strings.Contains(err.Error(), "conflicting committed entries at index 2") {
 		t.Errorf("nodes that disagree at index 2: %v", err)
 	}
-	if _, err := Prefix([]Node{a}, 2); err == nil {
-		t.Error("a longest log that starts at 1, asked from 2, was taken")
+	if log, err := Prefix([]Node{a}, 2); err != nil || len(log) != 2 || string(log[0].Data) != "y" {
+		t.Errorf("a's log from 2: %v %v; want entries 2 and 3", log, err)
+	}
+	// d installed a snapshot at 3: its log is two runs, 1 to 2 and 4 on.
+	d1 := Node{Dir: "d", First: 1, Commit: 2, Entries: []*raftpb.Entry{ent(1, "x"), ent(1, "y")}}
+	d2 := Node{Dir: "d", First: 4, Commit: 4, Entries: []*raftpb.Entry{ent(2, "w")}}
+	if err := d2.Validate(); err != nil {
+		t.Errorf("d's second run: %v", err)
+	}
+	if log, err := Prefix([]Node{d1, d2, c}, 1); err != nil || len(log) != 4 || string(log[2].Data) != "z" || string(log[3].Data) != "w" {
+		t.Errorf("d's runs joined with c: %v %v; want x, y, z and w", log, err)
+	}
+	if _, err := Prefix([]Node{d1, d2}, 1); err == nil || !strings.Contains(err.Error(), "no log holds committed index 3") {
+		t.Errorf("an index no log holds: %v", err)
 	}
 	if _, err := Prefix(nil, 1); err == nil {
 		t.Error("no nodes gave a log")

@@ -389,3 +389,151 @@ func TestRecordsReadOnPastTheFirstSegment(t *testing.T) {
 		}
 	}
 }
+
+// TestAnArchivedLogReadsFromItsFirstEntry is #948: a node whose ring of
+// eight segments of 16 KiB wraps under puts cuts its log behind each
+// checkpoint, while a copy keeps every segment it held, as chaos's
+// archive does. The node's own files, its checkpoints and the copies of
+// the segments below its oldest read from entry 1 (ReadArchivedLog), and
+// hold every put; ReadLog reads them from the checkpoint. Without the
+// first segment, ReadArchivedLog reads as ReadLog.
+func TestAnArchivedLogReadsFromItsFirstEntry(t *testing.T) {
+	smallCheckpoints(t)
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterWith(t, func(tc *testCluster) { tc.logRing = ringMinSegs * segSize })
+	arch := t.TempDir()
+	stop := make(chan struct{})
+	archived := make(chan error, 1)
+	go func() {
+		for {
+			names, err := os.ReadDir(tc.walDir(0))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				archived <- err
+				return
+			}
+			for _, e := range names {
+				if strings.HasSuffix(e.Name(), ".seg") {
+					// A file renamed to a spare meanwhile is gone: its
+					// copy from before stays.
+					if b, err := os.ReadFile(filepath.Join(tc.walDir(0), e.Name())); err == nil {
+						if err := os.WriteFile(filepath.Join(arch, e.Name()), b, 0o600); err != nil {
+							archived <- err
+							return
+						}
+					}
+				}
+			}
+			select {
+			case <-stop:
+				archived <- nil
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	}()
+	c := tc.clientOf(t, tc.endpoints[0])
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	puts := 0
+	put := func(key string) {
+		t.Helper()
+		if _, err := c.Put(ctx, key, strings.Repeat("v", 300)); err != nil {
+			t.Fatal(err)
+		}
+		puts++
+	}
+	put("/a/start")
+	// On until the ring wrapped: the log is past its eight segments.
+	for !slices.Contains(segNames(t, tc.walDir(0)), filepath.Base(segPath("", 2*ringMinSegs))) {
+		put(fmt.Sprintf("/a/%03d", puts%200))
+	}
+	close(stop)
+	if err := <-archived; err != nil {
+		t.Fatal(err)
+	}
+	tc.stop(t)
+
+	merged := t.TempDir()
+	if err := os.CopyFS(filepath.Join(merged, "ckpt"), os.DirFS(filepath.Join(tc.dataDir(0), "ckpt"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(merged, "wal"), os.DirFS(tc.walDir(0))); err != nil {
+		t.Fatal(err)
+	}
+	own := segNames(t, tc.walDir(0))
+	if slices.Contains(own, filepath.Base(segPath("", 0))) {
+		t.Fatalf("the node's log was never cut: it holds %v", own)
+	}
+	cut, err := ReadArchivedLog(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromCkpt, err := ReadLog(nil, merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fromCkpt.Base == 0 || len(cut) != 1 || cut[0].Base != fromCkpt.Base || cut[0].Commit != fromCkpt.Commit {
+		t.Fatalf("without the first segment: %d runs; want one as ReadLog reads it, base %d, commit %d", len(cut), fromCkpt.Base, fromCkpt.Commit)
+	}
+	for _, name := range segNames(t, arch) {
+		if name < own[0] {
+			b, err := os.ReadFile(filepath.Join(arch, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(merged, "wal", name), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	runs, err := ReadArchivedLog(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("the archived log reads as %d runs, want one: the node installed no snapshot", len(runs))
+	}
+	l := runs[0]
+	if l.Base != 0 || len(l.Entries) == 0 || l.Commit < fromCkpt.Commit || l.Commit > uint64(len(l.Entries)) {
+		t.Fatalf("the archived log: base %d, %d entries, commit %d; want entries from 1 to at least the commit %d", l.Base, len(l.Entries), l.Commit, fromCkpt.Commit)
+	}
+	keys := map[string]bool{}
+	for _, e := range l.Entries {
+		if e.GetType() != pb.EntryNormal || len(e.GetData()) == 0 {
+			continue
+		}
+		b, err := ParseBatch(e.GetData())
+		if err != nil {
+			t.Fatalf("entry %d: %v", e.GetIndex(), err)
+		}
+		for _, o := range b.Ops {
+			if m, err := o.Message(); err == nil {
+				if p, ok := m.(*etcdpb.PutRequest); ok {
+					keys[string(p.Key)] = true
+				}
+			}
+		}
+	}
+	if !keys["/a/start"] || len(keys) < min(puts, 201) {
+		t.Fatalf("the archived log holds %d keys of the %d puts, /a/start %v", len(keys), puts, keys["/a/start"])
+	}
+	t.Logf("%d puts; the node holds segments from %s, the checkpoint is at %d, and the archived log reads %d entries from 1, commit %d", puts, own[0], fromCkpt.Base, len(l.Entries), l.Commit)
+}
+
+// segNames are the names of the segments in dir, in order.
+func segNames(t *testing.T, dir string) []string {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		if strings.HasSuffix(e.Name(), ".seg") {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
