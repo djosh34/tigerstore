@@ -382,15 +382,15 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	}
 }
 
-// A watch catches up through values read off the loop when one turn's
-// catch-up needs more of them than the loop keeps (fetchedMax): here 600
-// values, 19 MiB, past the 3 MiB a budget of 96 MiB keeps. Trimmed before
-// the watch caught up, the values it needed went; the read off the loop
-// leaves them in the page cache, so here the watch read them there. On
-// the simulator's seam, whose page cache can hold nothing,
+// A watch catches up through values read off the loop: here 600 values,
+// 19 MiB, past the 3 MiB a budget of 96 MiB keeps of them (fetchedMax).
+// One turn of a lone watch's catch-up reads at most syncBytes, within
+// what the loop keeps, so no fetch here passes fetchedMax (#781): one
+// that does, of several readers' values, is
+// TestAFetchPastWhatTheLoopKeepsMovesAWatchOn. On the simulator's seam,
+// whose page cache can hold nothing,
 // TestAWatchCatchesUpWithAPageCacheThatHoldsNothing (internal/simos)
-// shows the watch fetching them for good without the fix (#689's area-3
-// review). The watch now catches up as the values come, before the trim.
+// catches up likewise (#689's area-3 review).
 func TestAWatchCatchesUpThroughMoreValuesThanTheLoopKeeps(t *testing.T) {
 	const budget = 96 << 20
 	loopOf := watchLoops(t)
@@ -441,4 +441,71 @@ func TestAWatchCatchesUpThroughMoreValuesThanTheLoopKeeps(t *testing.T) {
 		}
 	}
 	t.Fatalf("the watch from revision 1 caught up %d of %d events in 30 s", got, 2*keys)
+}
+
+// awayLog is a log none of whose values is in memory: a read on the loop,
+// with noWait, finds each away.
+type awayLog struct{ *memLog }
+
+func (awayLog) readNoWait([]byte, int64) error { return errAway }
+
+// heldFetchShell is a shell that takes the work given it off the loop and
+// never runs it: a test hands the loop what it fetched itself.
+type heldFetchShell struct{ shell }
+
+func (heldFetchShell) offLoop(func() func() error) {}
+
+// A fetch past what the loop keeps (fetchedMax) still moves a watch that
+// waits for its values on: the watch catches up from them before the trim
+// lets the oldest go (#689's area-3 review). Trimmed first, the values it
+// needed first went, and it fetched them again for good. One watch's turn
+// of catch-up reads at most syncBytes, which fetchedMax passes from a
+// budget of 64 MiB, so a fetch passes it only with the values of other
+// readers, fetched together: here one fetch of every value, 9.4 MiB past
+// the 3 MiB the loop keeps at 96 MiB (#781).
+func TestAFetchPastWhatTheLoopKeepsMovesAWatchOn(t *testing.T) {
+	c, s, st, log := replyRoomClient(t)
+	n := c.node
+	st.setBudget(96<<20, 0)
+	n.now, n.fetching = time.Now(), map[int64]bool{}
+	c.flow.conn, s.win = 1<<30, 1<<30
+	const keys, valueSize = 300, 32 << 10
+	for i := range keys {
+		putValue(t, st, log, fmt.Sprintf("/w/%04d", i), strings.Repeat(string(rune('a'+i%26)), valueSize))
+	}
+	dropRecords(st)
+	st.log = awayLog{log}
+	n.shell = heldFetchShell{}
+	s.kind, s.watch = kWatch, true
+	w := n.w.add(watcher{sock: c.idx, gen: c.gen, sid: s.id, id: 1, key: []byte("/w/"), end: []byte("/w0"), syncRev: 1})
+	s.wids = append(s.wids, w)
+	n.w.unsynced = append(n.w.unsynced, w)
+	if err := n.syncWatchers(); err != nil {
+		t.Fatal(err)
+	}
+	if n.stats.fetches == 0 || n.w.ws[w].syncRev != 1 {
+		t.Fatalf("the watch fetched %d times and is at revision %d: its values were in memory", n.stats.fetches, n.w.ws[w].syncRev)
+	}
+	vs := st.logValues(1<<62, nil)
+	got := make([]fetchedValue, len(vs))
+	size := int64(0)
+	for i, v := range vs {
+		got[i].val = make([]byte, v.len)
+		if err := log.read(got[i].val, v.off); err != nil {
+			t.Fatal(err)
+		}
+		size += int64(v.len)
+	}
+	if size <= fetchedMax(st.budget) {
+		t.Fatalf("a fetch of %d bytes, within the %d the loop keeps", size, fetchedMax(st.budget))
+	}
+	if err := n.takeFetched(st, st.ckpts, vs, got); err != nil {
+		t.Fatal(err)
+	}
+	if rev := n.w.ws[w].syncRev; rev == 1 {
+		t.Fatalf("a fetch of %d bytes, past the %d the loop keeps, moved the watch from revision 1 to %d", size, fetchedMax(st.budget), rev)
+	}
+	if st.fetchedBytes > fetchedMax(st.budget) {
+		t.Fatalf("the loop keeps %d bytes of values fetched, past its %d", st.fetchedBytes, fetchedMax(st.budget))
+	}
 }
