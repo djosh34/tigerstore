@@ -213,8 +213,8 @@ tigerstore answers as etcd v3.7.2 does except for these points, from [Research: 
 - Peers speak tigerstore's own protocol, not etcd's Raft over HTTP, so etcd and tigerstore nodes cannot be in one cluster.
 - Peer URLs must be https, with TLS 1.3 and certificates checked on both ends; `--tls-max-version TLS1.2` is refused.
 - A member with several peer URLs is dialed at the first.
-- A `MemberPromote` that a follower forwards and the leader refuses, for auth or any other reason, answers at once with the leader's error; etcd's follower retries it until the request times out.
-- With `--peer-auto-tls` and auth on, a `MemberPromote` with a token sent to a follower answers "etcdserver: not leader", so that no token goes over peer TLS that checks no certificate; etcd forwards it to the leader.
+- A `MemberPromote` that a follower forwards and the leader refuses for a reason other than an unready learner, a missing member or a member that is no learner (such as auth, or too few started members) answers at once with the leader's error; etcd's follower retries it until the request times out.
+- When `--peer-auto-tls` supplies the peer certificates and auth is on, a `MemberPromote` with a token sent to a follower answers "etcdserver: not leader", so that no token goes over peer TLS that checks no certificate; etcd forwards it to the leader.
 - Member IDs have 32 bits, from 1 to 2^32-1; etcd's are 64-bit. tigerstore gives the members of `--initial-cluster`, and those `snapshot restore` writes, their positions in the list as IDs, and an added member a 32-bit one; it keeps no ID from an etcd cluster, and refuses a member ID past 2^32-1.
 - A client address serves http or https, not both.
 - The feature gate `SetMemberLocalAddr` is accepted but does not bind the address of outgoing peer connections.

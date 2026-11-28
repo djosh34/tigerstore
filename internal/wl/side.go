@@ -301,11 +301,12 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 // store is newest, as etcd v3.7.2's leader checks the token its peer
 // forwards. As there, a caller known only by its certificate has no
 // identity on the leader, which takes no name from a peer, and is
-// refused while auth is on (#938). Unlike etcd's, whose follower retries
-// a refused forward until it times out, the follower answers at once
-// with the leader's error (README, Differences from etcd v3.7.2). The
-// follower gives up after forwardTimeout, the leader's call a second
-// before.
+// refused while auth is on (#938). etcd's follower answers at once only
+// for an unready learner, a missing member or a member that is no
+// learner, and retries any other refusal, such as auth's, until it times
+// out; this follower answers every refusal at once with the leader's
+// error (README, Differences from etcd v3.7.2). The follower gives up
+// after forwardTimeout, the leader's call a second before.
 
 // promoteAsk is the hello of a promotion forwarded to the leader.
 const promoteAsk = ^uint64(1)
