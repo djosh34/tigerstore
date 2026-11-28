@@ -150,11 +150,12 @@ class ClassificationTests(unittest.TestCase):
                     self.assertEqual(result["outcome"], "failed")
                     self.assertIsNotNone(result["failure"])
                     self.assertNotIn("limit", result)
+            changes = [dict(driver_exit=None), dict(driver_exit_seconds=None)]
             if mode == "proof":
-                for change in (dict(preload_bytes=16 << 20), dict(driver_exit=None),
-                               dict(driver_exit_seconds=None)):
-                    with self.subTest(mode=mode, change=change):
-                        self.assertEqual(run(change)["outcome"], "failed")
+                changes.append(dict(preload_bytes=16 << 20))
+            for change in changes:
+                with self.subTest(mode=mode, change=change):
+                    self.assertEqual(run(change)["outcome"], "failed")
 
     def test_proof_requires_recent_reclaim_on_every_member(self):
         for member in range(3):
@@ -190,8 +191,10 @@ class ClassificationTests(unittest.TestCase):
                                      failure="etcdserver: request timed out")]
                     past_ram.classify(result, progress, samples)
                     with self.subTest(member=member, case=case, mode=mode):
-                        # Max mode deliberately retains its old, weaker rule.
-                        self.assertEqual(result["outcome"], "failed" if mode == "proof" else "capacity-limit")
+                        # Max mode takes the same evidence as proof (#890):
+                        # an early hit and a stop at 160 MiB, or a disk that
+                        # stalls the WAL's fsync without reads, are failures.
+                        self.assertEqual(result["outcome"], "failed")
 
     def test_reference_limit_matches_max_for_confirmed_reclaim_and_oom(self):
         # Proof accepts no smaller measured size than max for the same data.

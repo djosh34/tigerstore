@@ -84,16 +84,16 @@ def classify(result, progress, samples=()):
     # etcd then reads its database pages back from disk until a write
     # times out (#419). Every member must have hit the limit, and the
     # driver must have stopped on that timeout, for etcd in max mode or
-    # the proof's reference-preload-limit case below. Proof additionally
-    # requires sustained pressure and disk reads near the timeout; max
-    # retains its historical cumulative-events rule. Tigerstore keeps
-    # to its memory budget, so for it this is a failure.
+    # the proof's reference-preload-limit case below, with sustained
+    # pressure and disk reads near the timeout in both modes: max events
+    # alone are cumulative and count page-cache reclaim, so an early hit
+    # and an unrelated stall later passed in max mode (#890). Tigerstore
+    # keeps to its memory budget, so for it this is a failure.
     reclaim = (result["kind"] == "etcd" and result["mode"] in ("max", "proof") and len(groups) == 3
                and all(g["events"].get("max", 0) > 0 for g in groups)
                and bool(progress) and progress[-1].get("failure") == "etcdserver: request timed out"
-               and (result["mode"] == "max"
-                    or (result.get("driver_exit") == 1
-                        and reclaim_near_timeout(samples, result["memory"], result.get("driver_exit_seconds")))))
+               and result.get("driver_exit") == 1
+               and reclaim_near_timeout(samples, result["memory"], result.get("driver_exit_seconds")))
     if (len(groups) != 3 or not (oom or reclaim)
             or ack.get("objects", 0) <= 0 or ack.get("live_bytes", 0) <= 0
             or ack.get("phase") != "preload" or result["kills"]
