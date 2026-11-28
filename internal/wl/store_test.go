@@ -431,7 +431,9 @@ func TestASlabShrinksToItsFreeSlotsBelowTheNewTop(t *testing.T) {
 			delete(live, off)
 		}
 	}
-	s.shrink(to)
+	if err := s.shrink(to); err != nil {
+		t.Fatal(err)
+	}
 	if s.top != to {
 		t.Fatalf("the top is %d, want %d", s.top, to)
 	}
