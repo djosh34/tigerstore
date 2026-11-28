@@ -336,7 +336,8 @@ func (w *watchClient) receive(r *pb.WatchResponse) bool {
 // checkWatches requires every logical watch to have delivered exactly the
 // model's history of its range from its start, in order, without
 // duplicates, with previous values where asked. The current one must reach
-// the final revision, unless the cluster lost its quorum; one that a
+// the final revision, unless the cluster lost its quorum, and be created,
+// unless it lost its quorum and no node is left (live); one that a
 // compaction ended must be complete up to its last event. A current one that a compaction restarted less than
 // watchRestart before the end may not be created yet: a client may need a
 // second try on another node (#259).
@@ -346,6 +347,12 @@ func (s *Sim) checkWatches(model *mvcc.Store, res *Result) error {
 		for i, seg := range segs {
 			current := i == len(segs)-1
 			if current && seg.start == 0 && s.endAt-w.restartedAt < watchRestart && len(w.ended) > 0 {
+				continue
+			}
+			if current && seg.start == 0 && s.quorumLostAt > 0 && len(s.live()) == 0 {
+				// The cluster lost its quorum and no node is left to create
+				// it, as a lone voter fenced for good leaves none
+				// (TestScenarios seed 48, #798).
 				continue
 			}
 			sg, err := s.decodeSegment(seg)
@@ -358,7 +365,11 @@ func (s *Sim) checkWatches(model *mvcc.Store, res *Result) error {
 			res.watchRefs = append(res.watchRefs, slices.Clone(seg.responses))
 			if sg.start == 0 {
 				if current {
-					return fmt.Errorf("watch %d was never created; its last stream was on node %d, and a compaction last restarted it at %s, %s before the end", w.id, w.lastNode(), seconds(w.restartedAt), seconds(s.endAt-w.restartedAt))
+					stream := "it never had a stream"
+					if n := w.lastNode(); n != 0 {
+						stream = fmt.Sprintf("its last stream was on node %d", n)
+					}
+					return fmt.Errorf("watch %d was never created; %s, and a compaction last restarted it at %s, %s before the end", w.id, stream, seconds(w.restartedAt), seconds(s.endAt-w.restartedAt))
 				}
 				return fmt.Errorf("watch %d was canceled before it was created", w.id)
 			}
