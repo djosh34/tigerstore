@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/server/v3/etcdserver/api/v3election/v3electionpb"
+	"go.etcd.io/etcd/server/v3/etcdserver/api/v3lock/v3lockpb"
+
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
@@ -260,14 +263,48 @@ func TestClientsWaitInTurnForTheClientBuffers(t *testing.T) {
 		})
 	}
 	time.Sleep(300 * time.Millisecond) // the hogs hold the buffers
+	// Each round, a client of its own takes a lock and runs for
+	// leadership on the side services, whose requests are kept whole
+	// until it ends its side (#737).
+	side := tc.rawClient(t, tc.endpoints[0])
+	lease, err := side.Grant(context.Background(), 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideCalls := func(round int) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		locks := v3lockpb.NewLockClient(side.ActiveConnection())
+		lk, err := locks.Lock(ctx, &v3lockpb.LockRequest{Name: fmt.Appendf(nil, "/wait/lock/%d", round), Lease: int64(lease.ID)})
+		if err != nil {
+			return fmt.Errorf("Lock: %w", err)
+		}
+		if _, err := locks.Unlock(ctx, &v3lockpb.UnlockRequest{Key: lk.Key}); err != nil {
+			return fmt.Errorf("Unlock: %w", err)
+		}
+		el := v3electionpb.NewElectionClient(side.ActiveConnection())
+		camp, err := el.Campaign(ctx, &v3electionpb.CampaignRequest{Name: fmt.Appendf(nil, "/wait/el/%d", round), Lease: int64(lease.ID), Value: []byte("a")})
+		if err != nil {
+			return fmt.Errorf("Campaign: %w", err)
+		}
+		if _, err := el.Resign(ctx, &v3electionpb.ResignRequest{Leader: camp.Leader}); err != nil {
+			return fmt.Errorf("Resign: %w", err)
+		}
+		return nil
+	}
 	// The clients' rounds go on until one waited for the buffers: whether
 	// a round finds them full depends on the run's timing (#724).
 	start := time.Now()
-	errs := make(chan error, 4*clients)
+	errs := make(chan error, 4*clients+20)
 	took := make([]time.Duration, clients)
 	rounds, before := 0, seeNode(loopOf(1)).waited
 	for ; rounds == 0 || rounds < 20 && seeNode(loopOf(1)).waited == before; rounds++ {
 		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := sideCalls(rounds); err != nil {
+				errs <- fmt.Errorf("round %d, side calls: %w", rounds, err)
+			}
+		})
 		for i, cli := range clis[hogs:] {
 			wg.Go(func() {
 				var inner sync.WaitGroup
