@@ -220,7 +220,8 @@ tigerstore answers as etcd v3.7.2 does except for these points, from [Research: 
 - The feature gate `SetMemberLocalAddr` is accepted but does not bind the address of outgoing peer connections.
 - With DNS SRV discovery over https and no peer CA file, a peer's certificate is checked for the host of its URL, not for the discovery domain.
 - `--snapshot-count`, `--snapshot-catchup-entries`, `--max-snapshots`, `--max-wals`, `--backend-*`, `--compaction-batch-limit` and `--compaction-sleep-interval` are accepted and ignored: tigerstore has no bbolt and cuts checkpoints by bytes.
-- The feature gates `FastLeaseKeepAlive`, `TxnModeWriteWithSharedBuffer` and `LeaseCheckpointPersist` are accepted and do nothing; lease checkpoints always persist.
+- The feature gates `FastLeaseKeepAlive`, `TxnModeWriteWithSharedBuffer` and `LeaseCheckpointPersist` are accepted and do nothing.
+- There are no lease checkpoints: a new leader gives every lease its full TTL again, as etcd does with the gate off, its default. `--feature-gates=LeaseCheckpoint=true` is refused at start, and so is `AllAlpha=true` unless it adds `LeaseCheckpoint=false,LeaseCheckpointPersist=false` (#961).
 - `Hash` and `HashKV` count the versions etcd counts, but their numbers are not etcd's for the same data; the members of one cluster still compare with each other.
 - A lease keepalive is a Raft write: it needs a quorum and takes a round trip more than etcd's, which renews on the leader alone.
 - `LeaseLeases` and `LeaseTimeToLive` are linearizable reads, and on a follower `LeaseTimeToLive` reports the granted TTL, not the time left.

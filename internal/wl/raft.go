@@ -421,7 +421,7 @@ const slowSync = time.Second
 var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
-	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
+	if f := testHoldApply.Load(); len(n.heldApplies) > 0 || (f != nil && (*f)(n)) {
 		n.heldApplies = append(n.heldApplies, m)
 		return nil
 	}

@@ -1060,21 +1060,26 @@ func (l *loop) input(idx int, hup bool) {
 		case *peerIn:
 			err = n.peerFrames(v)
 		case *peerOut:
-			// Nothing comes back on an outgoing peer connection but the
-			// notice that this node was removed, which names the member
-			// that sent it.
-			if s.pw-s.pr < 16 {
-				break
-			}
-			if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
-				n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
-			}
-			s.pr = s.pw
+			n.peerOutInput(v)
 		}
 	}
 	if err != nil {
 		l.closeClient(idx, err)
 	}
+}
+
+// peerOutInput takes what came back on outgoing peer connection p:
+// nothing but the notice that this node was removed, which names the
+// member that sent it, not the one p was dialed to (#957).
+func (n *node) peerOutInput(p *peerOut) {
+	s := &p.sock
+	if s.pw-s.pr < 16 {
+		return
+	}
+	if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
+		n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
+	}
+	s.pr = s.pw
 }
 
 // closeClient closes socket idx, which met err; a client that broke
