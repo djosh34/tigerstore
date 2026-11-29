@@ -384,21 +384,8 @@ func (w *wal) ringFree() int64 {
 // is due (ringDue), and its cut takes in what the store names before it,
 // so that the segments go back to the pool (cutPoint). Only the loop
 // calls it; a node with no log, as checkpoint tests make, has no ring.
-//
-// It is low while the free segments past the reserve are an eighth of the
-// ring or fewer, or can't take one more of the largest appends (a batch
-// of the request limit, requestLimit). On a small ring an append may be
-// half the ring, more than its eighth: the ring went from not low to
-// short in one append, its forced checkpoint started only then, and the
-// writes of that moment were refused as busy (#951). On a ring of real
-// segments an eighth is the larger.
 func (w *wal) ringLow() bool {
-	if w == nil || w.ring == nil {
-		return false
-	}
-	r := w.ring
-	largest := (min(maxRequestBytes, r.segs*r.segSize/2) + r.segSize - 1) / r.segSize
-	return w.ringFree() <= ringReserve(r.segs)+max(1, r.segs/8, largest) || w.wanted > w.ringRoom()
+	return w != nil && w.ring != nil && (w.ringFree() <= ringReserve(w.ring.segs)+max(1, w.ring.segs/8) || w.wanted > w.ringRoom())
 }
 
 // ringRoom is how many bytes the log can take before it waits for a
@@ -613,7 +600,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 // ops are added.
 func (n *node) batchApart(kind uint8, msg []byte, k int) {
 	err := n.alarmRefusal(kind, msg)
-	if n.batch != nil && ((err != nil) != (n.batchAlarm != nil) || len(n.batch)+k > n.requestLimit()) {
+	if n.batch != nil && ((err != nil) != (n.batchAlarm != nil) || len(n.batch)+k > n.batchLimit()) {
 		n.proposeBatch(n.now)
 	}
 	if n.batch == nil {
@@ -650,6 +637,23 @@ func (n *node) requestLimit() int {
 		return int(min(maxRequestBytes, w.ring.segs*w.ring.segSize/2))
 	}
 	return maxRequestBytes
+}
+
+// batchLimit is the most a batch of several writes grows to: the request
+// limit, or an eighth of the log's ring when that is less. A single write
+// past it is a batch of its own, up to the request limit. The ring counts
+// as low with an eighth of it free besides its reserve (ringLow), and its
+// forced checkpoint starts at the next apply: a batch of half a small ring
+// took it from not low to short in one append, so the checkpoint started
+// only once the ring was short, and the writes of that moment were refused
+// as busy (#951, TestScenarios seed 492). A ring of real segments, of at
+// least 512 MiB, has an eighth of 64 MiB or more, past the request limit
+// of 1.5 MiB: its batches are as before.
+func (n *node) batchLimit() int {
+	if w := n.wal; w != nil && w.ring != nil {
+		return int(min(int64(n.requestLimit()), w.ring.segs*w.ring.segSize/8))
+	}
+	return n.requestLimit()
 }
 
 // writeBytes is what a client's write of stream s adds to the batch: its

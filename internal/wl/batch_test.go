@@ -111,3 +111,51 @@ func TestATurnsBatchIsCappedAtTheRequestLimit(t *testing.T) {
 		t.Fatalf("a small put, then one at the limit: %+v; want each alone in its entry", got)
 	}
 }
+
+// On a small log ring a batch of several writes grows to an eighth of the
+// ring at most, while one write may still be up to half the ring (#951).
+// TestScenarios seed 492's ring, 68 segments of 16 KiB: puts of 35 KiB
+// went into a batch of 460 KB, which took the ring from not low to short
+// in one append; the forced checkpoint that frees it started only then,
+// and the writes of that moment were refused as busy.
+func TestASmallRingsBatchIsCappedAtAnEighthOfIt(t *testing.T) {
+	n, ms := leaderNode(t)
+	n.wal.ring = &ringInfo{segs: 68, segSize: 16 << 10}
+	eighth := 68 * (16 << 10) / 8
+	if n.requestLimit() != 4*eighth {
+		t.Fatalf("a ring of 68 segments of 16 KiB takes requests of %d, want half of it, %d", n.requestLimit(), 4*eighth)
+	}
+	value := make([]byte, 35<<10)
+	for i := range 13 {
+		n.addOp(handle(i+1), kPut, putReqOf(fmt.Sprintf("/k/%d", i), value))
+	}
+	n.proposeBatch(n.now)
+	got := proposed(t, n, ms)
+	puts := 0
+	for i, b := range got {
+		if b.size > eighth {
+			t.Fatalf("entry %d of %d puts of 35 KiB: %d bytes, past an eighth of the ring, %d", i, len(b.keys), b.size, eighth)
+		}
+		puts += len(b.keys)
+	}
+	if puts != 13 || len(got) < 4 {
+		t.Fatalf("13 puts of 35 KiB went into %d entries with %d puts; want at least 4 entries, every put", len(got), puts)
+	}
+
+	// A put near half the ring is taken, as a batch of its own.
+	size := func(m []byte) int { return raftRequestBytes(len(m)) + len(m) }
+	near := putReqOf("/near", make([]byte, 4*eighth-2048))
+	if size(near) > n.requestLimit() {
+		t.Fatalf("setup: a put of %d bytes, past the limit %d", size(near), n.requestLimit())
+	}
+	if err := checkRequest(kPut, near, 0, n.requestLimit()); err != nil {
+		t.Fatalf("a put of %d bytes, near half the ring: %v", size(near), err)
+	}
+	n.addOp(handle(20), kPut, putReqOf("/small", []byte("v")))
+	n.addOp(handle(21), kPut, near)
+	n.proposeBatch(n.now)
+	got = proposed(t, n, ms)
+	if len(got) != 2 || !slices.Equal(got[1].keys, []string{"/near"}) {
+		t.Fatalf("a small put and one near half the ring: %+v; want two entries, the large one alone", got)
+	}
+}
