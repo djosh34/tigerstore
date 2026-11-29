@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"go.etcd.io/raft/v3"
@@ -47,6 +48,15 @@ func raftConfig(id uint64, st raft.Storage, z sizes, members int) *raft.Config {
 // ready handles everything Raft has to do now.
 func (n *node) ready() error {
 	rt := &n.turnReady
+	if f := testHoldApply.Load(); len(n.heldApplies) > 0 && (f == nil || !(*f)(n)) {
+		held := n.heldApplies
+		n.heldApplies = nil
+		for _, m := range held {
+			if err := n.storageApply(m); err != nil {
+				return err
+			}
+		}
+	}
 	for i := 0; i < 64 && n.rn.HasReady(); i++ {
 		t := time.Now()
 		rd := n.rn.Ready()
@@ -405,7 +415,16 @@ func (n *node) fsyncDone() error {
 // log it.
 const slowSync = time.Second
 
+// testHoldApply, if set, holds node n's applies while it reports true;
+// they run in order once it reports false
+// (TestAForwardedTokenWaitsForTheLeadersApply).
+var testHoldApply atomic.Pointer[func(n *node) bool]
+
 func (n *node) storageApply(m *pb.Message) error {
+	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
+		n.heldApplies = append(n.heldApplies, m)
+		return nil
+	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
 		// No later apply can pass our committed removal, nor may it be
 		// acknowledged while the already-owned apply prefix is held.
