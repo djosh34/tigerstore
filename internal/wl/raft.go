@@ -178,7 +178,10 @@ func (n *node) storageAppend(m *pb.Message) error {
 		w.kick()
 		return nil
 	}
-	return n.appendNow(m)
+	if err := n.appendNow(m); err != nil {
+		return err
+	}
+	return n.ckptForRing()
 }
 
 // unwait writes the kept appends that fit now.
@@ -192,7 +195,32 @@ func (n *node) unwait() error {
 		w.waiting[k] = nil
 	}
 	w.waiting = append(w.waiting[:0], w.waiting[k:]...)
-	return nil
+	if k == 0 {
+		return nil
+	}
+	return n.ckptForRing()
+}
+
+// ckptForRing forces the checkpoint that frees the ring once an append
+// left it low: it starts the one due (maybeCkpt), or forces the one
+// running, if it has not placed its cut yet. A leader appends as it
+// proposes and applies only once a quorum has the entries, so appends
+// outrun applies: started only after an apply or on the tick, the forced
+// checkpoint came once the ring was already short, and the writes of that
+// moment were refused as busy (#951). A running checkpoint's cut is placed
+// once it has gone through every key (ckptStep), and only then does force
+// matter.
+func (n *node) ckptForRing() error {
+	if !n.wal.ringLow() {
+		return nil
+	}
+	if r := n.ckpt; r != nil {
+		if !r.force && r.next < r.end {
+			r.force = true
+		}
+		return nil
+	}
+	return n.maybeCkpt()
 }
 
 // appendNow writes an append into the stage, and hands its entries to
