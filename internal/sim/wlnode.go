@@ -130,6 +130,7 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// Seeds 12731, 12780, 12985, 13172, 13318 and 13699 spun for good
 		// in gRPC's transparent retries under gosim (#440).
 		grpc.WithStatsHandler(retryPause{}),
+		heapPool, heapCalls,
 	)
 	if err != nil {
 		return err
