@@ -106,15 +106,6 @@ func (c *client) nameOf(s *stream) string {
 	return c.cn
 }
 
-// identityOf is what the certificate name of the client of s adds to the
-// size of its writes.
-func (c *client) identityOf(s *stream) int {
-	if s.byCaller {
-		return identityBytes(s.caller)
-	}
-	return c.identity
-}
-
 // authRequest takes an Auth call.
 func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 	m := authMethods[s.kind]

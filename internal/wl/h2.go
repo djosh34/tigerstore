@@ -192,10 +192,8 @@ type client struct {
 	unacked  int
 	node     *node
 	flow     flow
-	// identity is what the name of the client's certificate adds to the
-	// size of its writes as etcd counts it; cn is that name.
-	identity int
-	cn       string
+	// cn is the name of the client's certificate.
+	cn string
 	// paused is set while its send buffer is over its share (backedUp):
 	// the node reads nothing more of it until a flush brings the buffer
 	// under half the share.
@@ -296,7 +294,7 @@ var errTooManyRequests = requestErr(codeResourceExhausted, "etcdserver: too many
 func newClient(h *handoff, n *node) *client {
 	c := &client{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: &n.stats, pool: &n.cpool, outPool: &n.cout, loose: &n.looseGrown, outBase: clientOutBuf,
-		hdrCache: map[string]hdrInfo{}, flow: newFlow(), identity: identityBytes(h.cn), cn: h.cn, node: n,
+		hdrCache: map[string]hdrInfo{}, flow: newFlow(), cn: h.cn, node: n,
 	}
 	if len(h.left) > 0 {
 		// What its handshake read past its end is taken with no check

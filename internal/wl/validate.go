@@ -44,21 +44,13 @@ func maxRequestID(id uint64) uint64 { return uint64(uint16(id))<<48 | (1<<48 - 1
 // found, a token's user too; with it off, a client certificate's name,
 // with --client-cert-auth (#952).
 func (n *node) headerBytes(c *client, s *stream) int {
-	who := c.identityOf(s)
-	if n.auth.enabled {
-		who = int(s.who)
+	who := int(s.who)
+	if name := c.nameOf(s); !n.auth.enabled && name != "" {
+		// etcd's AuthInfoFromTLS: the certificate's name and the auth
+		// store's revision, whatever it reached while auth was on.
+		who = sizeBytesField(2, len(name)) + sizeVarintField(3, n.auth.revision)
 	}
 	return sizeVarintField(1, maxRequestID(n.id)) + who
-}
-
-// identityBytes is what a client's name adds to etcd's InternalRaftRequest:
-// with --client-cert-auth, etcd puts the name of the client's certificate
-// in every write's header as its user, with auth revision 1 (#99).
-func identityBytes(cn string) int {
-	if cn == "" {
-		return 0
-	}
-	return sizeBytesField(2, len(cn)) + sizeVarintField(3, 1)
 }
 
 // checkRequest checks a write or a Txn of kind before it is proposed. As

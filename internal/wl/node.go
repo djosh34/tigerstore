@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -488,7 +489,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 	if n.auth.enabled && s.kind != kWatch && !n.authAllows(c, s, msg) {
 		return nil
 	}
-	if rawWrite(s.kind) && raftRequestBytes(len(msg), n.headerBytes(c, s))+len(msg) > n.requestLimit() {
+	if rawWrite(s.kind) && raftRequestBytes(len(msg), n.headerBytes(c, s))+len(msg) > n.rawLimit(s.kind) {
 		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}
@@ -605,6 +606,21 @@ func rawWrite(kind uint8) bool {
 		return true
 	}
 	return false
+}
+
+// rawLimit is the most a raw write of kind may be. etcd checks a member
+// change against no request limit, only gRPC's: here the log's ring alone
+// bounds one, at half of it, so that no change outgrows the ring (#946).
+// The rest are checked as etcd checks them, against --max-request-bytes.
+func (n *node) rawLimit(kind uint8) int {
+	switch kind {
+	case kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+		if w := n.wal; w != nil && w.ring != nil {
+			return int(w.ring.segs * w.ring.segSize / 2)
+		}
+		return math.MaxInt
+	}
+	return n.requestLimit()
 }
 
 // reject answers a request that its check rejected.

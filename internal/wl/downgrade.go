@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/coreos/go-semver/semver"
@@ -115,10 +116,14 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 		n.replyDowngrade(c, s, n.clusterVersion())
 		return nil
 	}
-	if r.action == downgradeCancel {
-		// As etcd's, a CANCEL drops the Version it may carry: the log
-		// takes that it cancels, and no limit applies to the rest (#952).
-		msg = appendVarintField(nil, 1, downgradeCancel)
+	// As etcd's, the log takes what the request decides, not the
+	// message: an ENABLE's target minor version ("3."+minor, without a
+	// prerelease of any length) or that a CANCEL cancels, dropping its
+	// Version, so no limit applies to the rest (#952).
+	msg = appendVarintField(nil, 1, r.action)
+	if r.action == downgradeEnable {
+		minor, _ := n.downgradeTarget(r.version)
+		msg = appendBytesField(msg, 2, []byte(fmt.Sprintf("3.%d", minor)))
 	}
 	n.addOp(mkHandle(c, s.id), kDowngrade, msg)
 	return nil
