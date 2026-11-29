@@ -243,6 +243,17 @@ func (m *readHalfModel) step(live bool) {
 		m.drain(mc)
 	}
 	m.lineAhead()
+	if os.Getenv("DBG739GAP") != "" && n.inTurn == nil && len(n.waiting) > 0 && m.steps%25 == 0 {
+		for _, c := range n.waiting {
+			if c == nil {
+				continue
+			}
+			fmt.Printf("GAP %v cpool %d half %d reserved %d turnRoom %d reserve %d | first idx %d reads %v frozen %v cold %v underWay %v partial %d awaits %d cwin %d inLine %v starved %v in %v paused %v token %d\n",
+				n.now.Sub(time.Unix(1_700_000_000, 0)), n.cpool, n.sizes.clientInBufs(), n.reserved, n.turnRoom, n.sizes.reserve(),
+				c.idx, c.reads(), c.frozen, c.cold, c.underWay(), c.partial, c.awaits, c.cwin, c.inLine, c.starved, c.in != nil, c.paused, c.tokenWait)
+			break
+		}
+	}
 	m.check()
 	if os.Getenv("DBG739") != "" && n.inTurn != m.lastTurn {
 		who := -1

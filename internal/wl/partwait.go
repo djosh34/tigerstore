@@ -206,20 +206,39 @@ func (l *loop) takeTurn() {
 	if c == nil {
 		return
 	}
-	var need int64
+	// need is what its streams under way have yet to send, a request whose
+	// size is not known yet counted at the largest; first, what the first
+	// of them needs to go on: the rest of its request, or of its gRPC
+	// prefix while that is not whole. A turn takes the room it finds,
+	// first at least, and gives its streams window as room allows
+	// (turnWindows). Asked for room of a whole largest request for a
+	// request of unknown size, a turn never started while an earlier
+	// turn's room was still lent: the reserve is one largest request at
+	// small budgets, and the clients that held the read half waited
+	// themselves (model seeds 123, 259, 942).
+	var need, first int64
 	c.eachStream(func(s *stream) {
+		var k, f int64
 		switch {
 		case len(s.buf) >= 5:
-			need += s.need()
+			k = s.need()
+			f = k
 		case s.counted > 0 || s.awaits:
-			need += maxMsg + 5 - s.counted
+			k = maxMsg + 5 - s.counted
+			f = int64(5 - len(s.buf))
+		default:
+			return
 		}
+		if need == 0 {
+			first = f
+		}
+		need += k
 	})
 	// The read half may be over its half already, by what an earlier
 	// turn's room still holds; the new turn's room comes on top.
 	over := max(n.cpool-n.sizes.clientInBufs(), 0)
 	room := min(need, n.sizes.reserve()-(n.reserved-n.turnRoom)-over)
-	if room < min(need, maxMsg+5) {
+	if room < first || room <= 0 {
 		return
 	}
 	// The turn's cap: it names its streams under way only while what they
