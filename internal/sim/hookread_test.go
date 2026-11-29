@@ -3,6 +3,7 @@ package sim
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -87,13 +88,15 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 		s.mu.Unlock()
 		// Puts of one key at once, which the leader batches into one
 		// entry: the entry's first state of the key is in its history
-		// before the entry ends, its value in the log.
+		// before the entry ends, its value in the log. Values of 2 KiB
+		// put it in a whole block of the log, which is read from the
+		// disk once synced, not from the stage (wal.durableEnd).
 		var wg sync.WaitGroup
 		for i := range 16 {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				put(fmt.Sprint("b", i))
+				put(fmt.Sprint(i, strings.Repeat("b", 2<<10)))
 			}()
 		}
 		wg.Wait()
