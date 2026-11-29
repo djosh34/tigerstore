@@ -27,12 +27,13 @@ type node struct {
 	// (sizes.connIn), and clients the client connections the node holds;
 	// cpool is what they hold of the client buffers (sizes.clientBufs) to
 	// read, and cout what waits to be sent to them; active is how many
-	// hold buffers to read, and idleLarges how many hold none but have a
-	// large reply under way (node.sending).
-	connIn          int64
-	clients, active int
-	idleLarges      int
-	cpool, cout     int64
+	// hold buffers to read, streams how many streams they hold open
+	// (sizes.openStreams), and idleLarges how many hold no buffers but
+	// have a large reply under way (node.sending).
+	connIn                   int64
+	clients, active, streams int
+	idleLarges               int
+	cpool, cout              int64
 	// turnCkpt is where the turn's checkpoint step spent its time, and
 	// turnReady where ready() spent it.
 	turnCkpt  ckptTurn
@@ -76,6 +77,8 @@ type node struct {
 	confHold confHold
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
+	// heldApplies are the applies testHoldApply holds, in order.
+	heldApplies []*pb.Message
 	// rm removes files off the loop's thread.
 	rm *remover
 	// stopErr stops the loop at its next turn: the node was removed.
@@ -317,6 +320,9 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// notDurable are Raft's applies that wait for the durable commit, in
+	// order (waitsForDurable).
+	notDurable []heldApply
 	// ringPledged is the log bytes of the writes taken since Raft last
 	// handed the log an append, which the ring's room must hold too
 	// (ringTaken).
