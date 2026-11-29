@@ -400,8 +400,7 @@ func refusedUnread(req proto.Message, err error) error {
 	if err == nil || proto.Size(req) <= grpcMessageLimit || status.Code(err) != codes.ResourceExhausted {
 		return err
 	}
-	var ee rpctypes.EtcdError
-	if errors.As(rpctypes.Error(err), &ee) {
+	if _, ok := errors.AsType[rpctypes.EtcdError](rpctypes.Error(err)); ok {
 		return err
 	}
 	return &messageTooLargeError{err}
@@ -410,8 +409,8 @@ func refusedUnread(req proto.Message, err error) error {
 // messageTooLarge reports whether err is a node's refusal of a request past
 // its gRPC limit, read or not (refusedUnread).
 func messageTooLarge(err error) bool {
-	var m *messageTooLargeError
-	return errors.As(err, &m)
+	_, ok := errors.AsType[*messageTooLargeError](err)
+	return ok
 }
 
 // learn keeps the revisions the client saw.
