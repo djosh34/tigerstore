@@ -60,10 +60,10 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 		dropRecords(l.n.st)
 	})
 	dropPageCache(t, tc.dir)
-	type state struct{ reads, turned, serves int }
+	type state struct{ reads, turned, serves, fetching int }
 	now := func() (s state) {
 		onLoop(func() {
-			s.reads, s.serves = len(l.n.awayReads), l.n.stats.awayServes
+			s.reads, s.serves, s.fetching = len(l.n.awayReads), l.n.stats.awayServes, len(l.n.fetching)
 			for _, r := range l.n.awayReads {
 				if r.turned {
 					s.turned++
@@ -111,14 +111,31 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 			replies <- reply{from, err}
 		}()
 	}
+	// Each fetch is the one the test names: nothing else fetches.
+	none := func(what string) {
+		select {
+		case <-gate.done:
+			t.Fatalf("a fetch came %s", what)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	get("a0", "a4", 4) // R1
 	until("R1 to wait", func(s state) bool { return s.reads == 1 })
 	f1 := fetch("R1")
+	none("besides R1's")
+	if s := now(); s.fetching != 4 {
+		t.Fatalf("R1's fetch reads %d values, want its 4", s.fetching)
+	}
 	get("a3", "a7", 4) // R3: a3 is F1's
 	until("R3 to wait", func(s state) bool { return s.reads == 2 })
 	f3 := fetch("R3")
+	none("besides R3's")
+	if s := now(); s.fetching != 7 {
+		t.Fatalf("R1's and R3's fetches read %d values, want 7", s.fetching)
+	}
 	get("b0", "b5", 5) // R2: turned away
 	before := until("R2 to be turned away", func(s state) bool { return s.reads == 3 && s.turned == 1 })
+	none("for R2, turned away")
 	onLoop(func() {
 		if err := f3(); err != nil {
 			t.Errorf("F3's end: %v", err)
