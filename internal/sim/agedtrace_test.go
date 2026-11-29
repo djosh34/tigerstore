@@ -32,6 +32,11 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #822 changed both again (trace acb60125d77f6460, history
+// f6f2cbf7aa5e1458 before): a caught-up watcher gets one response a
+// revision of an apply, not one for the whole apply, so the watches' part
+// of the history, which the history hash covers, holds more responses,
+// and the clients take them at other points of the schedule.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +50,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace b7a1c4f5def7d854 history abf8401452e300bd"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
