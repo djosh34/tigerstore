@@ -242,25 +242,16 @@ func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *wal
 	return openWALRing(sys, dir, stage, 0, keep, from, fn)
 }
 
-// openWALArchived is openWALRing with an archive (Config.LogArchive), ""
-// for none.
-func openWALArchived(sys sysEnv, dir, archive string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	if archive != "" {
-		if err := mkdirSynced(sys, archive); err != nil {
-			return nil, err
-		}
-	}
-	return openLog(sys, dir, archive, stage, ring, keep, from, fn)
-}
-
 // openWALRing is openWAL with a ring of ring bytes (logring.go), 0 for
 // none: a log with no segment formats it. A log formatted before keeps
 // its ring, and one made without a ring keeps none.
 func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openLog(sys, dir, "", stage, ring, keep, from, fn)
+	return openWALArchived(sys, dir, "", stage, ring, keep, from, fn)
 }
 
-func openLog(sys sysEnv, dir, archive string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+// openWALArchived is openWALRing with an archive (Config.LogArchive), ""
+// for none. A log with an archive must have a ring.
+func openWALArchived(sys sysEnv, dir, archive string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
 	if err := mkdirSynced(sys, dir); err != nil {
 		return nil, err
 	}
@@ -285,6 +276,16 @@ func openLog(sys sysEnv, dir, archive string, stage int, ring, keep, from int64,
 	}
 	if info != nil && info.segSize != segSize {
 		return nil, fmt.Errorf("the log's ring has segments of %d bytes, this build %d", info.segSize, segSize)
+	}
+	if archive != "" {
+		if info == nil {
+			// A log made without a ring keeps none, and removes its
+			// segments: the archive would stay empty, silently.
+			return nil, fmt.Errorf("%w: a log archive needs a log ring, and the log in %s was made without one", errConfig, dir)
+		}
+		if err := mkdirSynced(sys, archive); err != nil {
+			return nil, err
+		}
 	}
 	end, err := scanWAL(sys, dir, from, fn)
 	if err != nil {
@@ -743,7 +744,8 @@ func (w *wal) recycle() error {
 
 // archiveSeg copies the segment at path into the log's archive, if it has
 // one, before the ring reuses its space: to a file of its own, synced, and
-// renamed into place. An error stops the log, as any write of it does: an
+// renamed into place. It reads the segment whole, which a test's small
+// segments allow (chaos's are 256 KiB); the flag is for tests only. An error stops the log, as any write of it does: an
 // archive that lost a segment would read as a log with a gap (#948).
 func (w *wal) archiveSeg(path string) error {
 	if w.archive == "" {
@@ -760,7 +762,10 @@ func (w *wal) archiveSeg(path string) error {
 	if err := w.sys.rename(to+".tmp", to); err != nil {
 		return fmt.Errorf("archive the log's segment %s: %w", path, err)
 	}
-	return syncDir(w.sys, w.archive)
+	if err := syncDir(w.sys, w.archive); err != nil {
+		return fmt.Errorf("archive the log's segment %s: %w", path, err)
+	}
+	return nil
 }
 
 // fail stops the log with err, as the helper does.

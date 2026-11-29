@@ -13,10 +13,11 @@ import (
 
 // archivedRing opens a log with a ring of eight segments of 16 KiB and an
 // archive, and writes entries of about 3 KiB from index 1 on, cutting the
-// log up to each, until it reaches segment until or the log fails. It
-// returns the log, the next index, where the last entry's record starts,
-// and the failure.
-func archivedRing(t *testing.T, archive string, until int64) (*wal, uint64, int64, error) {
+// log up to each until it reaches segment uncut, as a checkpoint at the
+// last entry cuts, and on without cutting until it reaches segment until
+// or the log fails. It returns the log, the next index, where the last
+// entry's record starts, and the failure.
+func archivedRing(t *testing.T, archive string, uncut, until int64) (*wal, uint64, int64, error) {
 	t.Helper()
 	was := segSize
 	segSize = 16 << 10
@@ -35,7 +36,7 @@ func archivedRing(t *testing.T, archive string, until int64) (*wal, uint64, int6
 		if time.Now().After(deadline) {
 			t.Fatalf("the log reached %d of segment %d in 30 s", w.off, until)
 		}
-		if w.ringRoom() < 2*segSize {
+		if w.off/segSize < uncut && w.ringRoom() < 2*segSize {
 			// Wait for the maker to give the cut segments back.
 			time.Sleep(time.Millisecond)
 			continue
@@ -46,35 +47,45 @@ func archivedRing(t *testing.T, archive string, until int64) (*wal, uint64, int6
 		}
 		i++
 		syncWAL(t, w)
-		// As a checkpoint at the last entry cuts: never past where a
-		// start reads from.
-		w.cut(last)
+		if w.off/segSize < uncut {
+			w.cut(last)
+		}
 	}
 	return w, i, last, nil
 }
 
 // TestTheLogArchiveKeepsEverySegmentItLetsGo is #948's archive: a ring of
-// eight segments, written past two laps and cut as it goes, copies each
-// segment it lets go of into the archive before it reuses its space. The
-// archive's segments and those the log still holds read back every entry
-// from 1, in order, so no copy lacks the end of its segment. A start
-// copies the segments before the log's start that the cut freed and the
-// maker had not given back yet.
+// eight segments, written past two laps and cut as it goes (recycle),
+// copies each segment it lets go of into the archive before it reuses its
+// space. The last three segments are written without a cut, as when a
+// node crashes between a checkpoint and its cut; the start from the last
+// record lets go of the ones before it (letGo), and copies them first.
+// The archive's segments and those the log still holds read back every
+// entry from 1, in order, so no copy lacks a segment or its end.
 func TestTheLogArchiveKeepsEverySegmentItLetsGo(t *testing.T) {
 	archive := filepath.Join(t.TempDir(), "archive")
-	w, next, last, err := archivedRing(t, archive, 2*ringMinSegs+2)
+	const uncut = 2 * ringMinSegs
+	w, next, last, err := archivedRing(t, archive, uncut, uncut+3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir, rbase := w.dir, w.rbase
 	w.close()
-	// A start, from the last record, lets go of what the cut freed and the
-	// maker kept.
+	if rbase >= uncut {
+		t.Fatalf("the log was cut to segment %d, past %d, where the writes stopped cutting", rbase, uncut)
+	}
+	// A start from the last record lets go of the segments before it,
+	// which no cut freed: it must copy them first.
 	w, err = openWALArchived(sysEnv{}, dir, archive, 64<<10, ringMinSegs*segSize, last, last, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.close()
+	for k := rbase; k < last/segSize; k++ {
+		if _, err := os.Stat(filepath.Join(archive, filepath.Base(segPath("", k)))); err != nil {
+			t.Fatalf("segment %d, which the start let go of, is not in the archive: %v", k, err)
+		}
+	}
 	merged := t.TempDir()
 	for _, from := range []string{dir, archive} {
 		names, err := os.ReadDir(from)
@@ -127,15 +138,31 @@ func TestALogWhoseArchiveFailsStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(archive, 0o700) })
-	_, _, _, err := archivedRing(t, archive, 2*ringMinSegs)
+	_, _, _, err := archivedRing(t, archive, 2*ringMinSegs, 2*ringMinSegs)
 	if err == nil || !strings.Contains(err.Error(), "archive the log's segment") {
 		t.Fatalf("a ring past its first lap with an archive it cannot write: %v; want the log stopped on the archive", err)
 	}
 }
 
 // A log archive needs a ring: a log without one removes its segments
-// with the checkpoints, and would archive none of them silently.
+// with the checkpoints, and would archive none of them silently. The
+// config refuses one with no ring; and a log made without a ring, which
+// keeps none, is refused at start with an archive, though the config now
+// asks for a ring (#996's review).
 func TestALogArchiveNeedsARing(t *testing.T) {
+	dir := t.TempDir()
+	w, err := openWAL(sysEnv{}, dir, 64<<10, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.write([]*pb.Entry{testEntry(1, 1, "a")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syncWAL(t, w)
+	w.close()
+	if _, err := openWALArchived(sysEnv{}, dir, filepath.Join(t.TempDir(), "archive"), 64<<10, ringMinSegs*segSize, 0, 0, nil); !errors.Is(err, errConfig) {
+		t.Fatalf("a log made without a ring, opened with an archive: %v; want it refused", err)
+	}
 	for _, c := range []struct {
 		name string
 		cfg  Config
