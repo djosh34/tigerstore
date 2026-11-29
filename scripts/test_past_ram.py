@@ -104,10 +104,13 @@ class ClassificationTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "capacity-limit" if mode == "max" else "reference-preload-limit")
 
     def test_reclaim_limit(self):
-        # Run 40075627047 (#419): etcd's three members hit memory.max
-        # 7,115 to 11,992 times, none was killed, and a write timed out
-        # at 280,256 objects.
-        # Run 45844419227 (#888), artifact
+        # The max case's counts, objects and memory.max hits are run
+        # 40075627047's (#419: etcd's three members hit memory.max 7,115 to
+        # 11,992 times, none was killed, and a write timed out at 280,256
+        # objects). Its samples are not: that run's artifacts are gone, so
+        # it cannot be checked against reclaim_near_timeout (#890), and the
+        # case does not say that it passes it. Both modes take the samples
+        # of run 45844419227 (#888), artifact
         # past-ram-etcd-proof-9223372036854775807-normal: minimal fields
         # from result.json and progress.jsonl, with no OOM kills.
         for mode, count, live, hits, outcome in [

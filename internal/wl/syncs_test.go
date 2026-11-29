@@ -102,7 +102,10 @@ func TestSyncsPerWrite(t *testing.T) {
 				// skipped: more often the slower its syncs, as in a coverage
 				// build on a loaded runner, where 14 of 20 were skipped
 				// (#956). Before, each of its writes took a sync for the
-				// commit alone, and none was skipped.
+				// commit alone, and none was skipped. Half is a margin, not
+				// a law: no count of skipped commits holds at every load, as
+				// on a slow enough disk every commit can come while the
+				// entries' sync runs and be held.
 				if d.stateOnly*2 > w {
 					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want half at most", name, d.stateOnly, w)
 				}
@@ -112,10 +115,17 @@ func TestSyncsPerWrite(t *testing.T) {
 				continue
 			}
 			// A follower's sync for a hard state alone carries a commit,
-			// which applies an entry in the window at least: one a write,
-			// and one for an entry of the node's own, or for a commit that
-			// waited as the window began. Counted by writes alone, both
-			// followers took 11 for 10 once, on a loaded host (#956).
+			// which applies an entry in the window at least. Counted by
+			// writes alone, both followers took 11 for 10 once, on a loaded
+			// host (#956), not reproduced and with the entries applied not
+			// logged: likely an entry no write made, as the empty entry a
+			// ring's nudge proposes, which both followers apply. So the
+			// bound is one an entry applied, and the entries applied are
+			// bounded as the entries' syncs are, so that it cannot grow
+			// with them (#985's review).
+			if d.applied > w+w/10 {
+				t.Errorf("%s, node %d: %d entries applied for %d writes, want about one a write", name, i+1, d.applied, w)
+			}
 			if d.stateOnly > max(w, d.applied) {
 				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes and %d entries applied, want one an entry at most", name, i+1, d.stateOnly, w, d.applied)
 			}
