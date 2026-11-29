@@ -162,7 +162,11 @@ type node struct {
 	// the ranges whose replies wait for room in it, served again once
 	// roomFreed (reserve.go).
 	reserved int64
-	roomWait []roomRead
+	// heldOwned is what the held replies' own records take (ownHeld):
+	// bytes read out of a store an install closed, at most a reserve's
+	// worth in all.
+	heldOwned int64
+	roomWait  []roomRead
 	// roomClients are local wakes: their own output changed without
 	// returning any shared reserve room. roomFreed still wakes all.
 	roomClients []*client

@@ -318,3 +318,48 @@ func TestAHeldReplyOfAnAppliedWriteOutlivesAnInstall(t *testing.T) {
 		t.Fatal("the answered reply left its charge")
 	}
 }
+
+// The records an install gives held replies stay within a reserve's worth
+// in all: replies whose prev_kvs together pass it get as many as fit, and
+// the rest end as main ended them all. Unbounded, the install read every
+// one into memory at once (#1003's review).
+func TestAnInstallGivesHeldRepliesNoMoreThanAReserve(t *testing.T) {
+	n, sn := installFixture(t)
+	defer func() { _ = n.st.close() }()
+	log := n.st.log.(*memLog)
+	n.sizes = sizeFor(96 << 20)
+	n.connOut, n.reserved = 64<<10, n.sizes.reserve()
+	c := partClient(t, n, 0)
+	n.socks, n.gens = []any{c}, []uint16{1}
+	value := int(n.sizes.reserve() * 2 / 5)
+	for i := range 4 {
+		key := fmt.Sprintf("/held/%d", i)
+		putValue(t, n.st, log, key, strings.Repeat("v", value))
+		id, _ := n.st.find([]byte(key))
+		rec, err := n.st.live(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.holdPut(c, c.newStream(uint32(1+2*i), kPut), rec)
+	}
+	n.serveHeld()
+	if len(n.heldReplies) != 4 {
+		t.Fatalf("the fixture held %d replies, want 4", len(n.heldReplies))
+	}
+	// Each value is two fifths of a reserve: two replies' records fit.
+	if err := n.installSnapshot(sn); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(n.heldReplies); got != 2 {
+		t.Fatalf("the install kept %d held replies of 4, want the 2 whose records fit a reserve", got)
+	}
+	if n.heldOwned > n.sizes.reserve() {
+		t.Fatalf("the held replies own %d bytes, past a reserve of %d", n.heldOwned, n.sizes.reserve())
+	}
+	for _, hr := range n.heldReplies {
+		n.endHeld(hr)
+	}
+	if n.heldOwned != 0 {
+		t.Fatalf("the ended replies left %d bytes owned", n.heldOwned)
+	}
+}

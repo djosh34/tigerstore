@@ -259,8 +259,9 @@ type heldReply struct {
 	r0, r1   int
 	ok       bool
 	refs     []recRef
-	fetching bool // it waits for values read off the loop
-	counted  int  // what it holds, in its client's pool
+	fetching bool  // it waits for values read off the loop
+	counted  int   // what it holds, in its client's pool
+	owned    int64 // its own records' bytes, of heldOwned
 }
 
 // recRef names a record of a held reply: the put of key id at revision
@@ -488,12 +489,19 @@ func (n *node) stepHeld(hr *heldReply) bool {
 // about to close, its records in bytes of its own, and lets go of what it
 // held in st: the write was applied, and its reply is answered as etcd
 // answers it at its apply, not ended with its outcome unknown (#896). The
-// values are read on the loop, which the install holds anyway. A reply
-// whose record can't be read ends as a lost connection would end it.
+// values are read on the loop, which the install holds anyway. The bytes
+// count in their client's pool, and all the held replies' together stay
+// within a reserve's worth (heldOwned, sizes.reserve), at least one whole
+// message: a reply whose records don't fit, or can't be read, ends as a
+// lost connection would end it, as main ended every such reply (#1003's
+// review: clients that read nothing could hold prev_kvs of 1.5 MiB each).
+// Neither the reply reserve, spent whenever a reply is held, nor a
+// client's share, as small as 64 KiB, can bound them without ending
+// nearly every reply.
 func (n *node) ownHeld(st *store) {
 	k := 0
 	for _, hr := range n.heldReplies {
-		if hr.st == st && !ownRecords(hr) {
+		if hr.st == st && !n.ownRecords(hr) {
 			if c, s := n.clientOf(hr.h); c != nil {
 				n.abortBig(c, s)
 			}
@@ -507,12 +515,29 @@ func (n *node) ownHeld(st *store) {
 	n.heldReplies = n.heldReplies[:k]
 }
 
+// recFields bounds a record's bytes besides its key and value: its
+// revisions, version and lease, each a varint field.
+const recFields = 64
+
 // ownRecords reads each record held reply hr names in its store into
-// bytes of its own, counted in its client's pool, and lets go of what hr
-// held there. It reports false if one can't be read; endHeld then lets go
-// of the rest.
-func ownRecords(hr *heldReply) bool {
+// bytes of its own, counted in its client's pool and in heldOwned, and
+// lets go of what hr held there. It reports false if they don't fit what
+// heldOwned has left or one can't be read; endHeld then lets go of the
+// rest.
+func (n *node) ownRecords(hr *heldReply) bool {
 	st := hr.st
+	var need int64
+	for _, r := range hr.refs {
+		if r.rec == nil {
+			ks, _ := st.putStateAt(r.id, r.mod)
+			need += int64(len(st.key(r.id))) + int64(ks.vlen) + recFields
+		}
+	}
+	if n.heldOwned+need > n.sizes.reserve() {
+		return false
+	}
+	n.heldOwned += need
+	hr.owned = need
 	grew := 0
 	for i := range hr.refs {
 		r := &hr.refs[i]
@@ -556,6 +581,8 @@ func (n *node) endHeld(hr *heldReply) {
 		}
 	}
 	hr.hold = -1
+	n.heldOwned -= hr.owned
+	hr.owned = 0
 	hr.c.growOut(-hr.counted)
 	hr.c.heldCounted -= int64(hr.counted)
 	hr.counted = 0
