@@ -155,6 +155,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 // up from a checkpoint.
 const wlCatchup = 64
 
+// simSegment is the size of a log segment under the simulator, unless a
+// run sets another (Config.WLSegment): wl's sys_sim.go starts with it.
+const simSegment = 16 << 10
+
 // wlRing is the smallest log ring (wl's logring.go) of a run with a disk
 // budget: eight of the simulator's segments of 16 KiB, the fewest a sized
 // ring holds, which a run wraps many times, under crashes that
@@ -177,8 +181,11 @@ const wlRingFree = 64 * 16 << 10
 // writes filled it at once, the nodes answered NOSPACE, and seeds of
 // TestKubernetesLoad did too little to test anything (main's race-sim on
 // ae01b0a4).
-func (s *Sim) ringSize() int64 {
-	if b := s.cfg.Faults.DiskBudget; b > 0 {
+func (s *Sim) ringSize() int64 { return ringOf(s.cfg) }
+
+// ringOf is a node's log ring in a run of cfg (ringSize).
+func ringOf(cfg Config) int64 {
+	if b := cfg.Faults.DiskBudget; b > 0 {
 		return max(b/2, wlRing)
 	}
 	return wlRingFree
@@ -308,12 +315,7 @@ func (h *wlHooks) Applied(e *raftpb.Entry, hash uint64, state func() uint64) {
 	if e.GetIndex() > n.hs.commit && keptByReplay(e) {
 		s.fail("node %d applied entry %d, %s, past its durable commit %d: a crash now restarts it without the entry, which it may have answered for (#823)", n.id, e.GetIndex(), keptWhat(e), n.hs.commit)
 	}
-	if n.catchUp > 0 && e.GetIndex() >= n.catchUp {
-		// A replacing member caught up: the liveness rule holds it once
-		// it had the time to recover (replace).
-		n.stalls[n.catchUpWin][1] = s.now() + max(s.cfg.Faults.MaxDown, Second) + s.cfg.LiveAfter
-		n.catchUp = 0
-	}
+	s.caughtUpTo(n, e.GetIndex())
 	s.record(n, core.Applied{Index: e.GetIndex(), Term: e.GetTerm(), Type: e.GetType(), Data: e.GetData(), Hash: hash})
 	s.noteRevokes(e)
 	s.applied = max(s.applied, e.GetIndex())
@@ -478,6 +480,9 @@ func (h *wlHooks) Installed(index uint64) {
 		// The span ends once the node applied what the leader had
 		// committed now (Turn): a fixed target.
 		w.target = index
+		// A replacing member can catch up by the install alone: no entry
+		// may follow it for a while (#772).
+		s.caughtUpTo(p.n, index)
 		if lead := s.leaderIdx(); lead >= 0 && s.nodes[lead].proc != nil {
 			w.target = max(index, s.nodes[lead].proc.wl.turn.Commit)
 		}
@@ -1021,6 +1026,7 @@ func (s *Sim) fence(n *node, why, detail string) {
 	if s.cfg.LoseQuorum && s.quorumLostAt == 0 && s.count(func(m *node) bool { return m.fenced }) > (s.cfg.voters()-1)/2 {
 		s.quorumLostAt, s.stats.QuorumLostAt = s.now(), s.now()
 		s.tracef("a majority of the voters is fenced for good: the cluster lost its quorum")
+		s.wg.Go(s.writeAfterLoss)
 	}
 	if s.cfg.Faults.Replace && !s.cfg.LoseQuorum {
 		s.wg.Go(func() { s.replace(n) })
