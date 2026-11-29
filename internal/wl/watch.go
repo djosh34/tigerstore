@@ -77,6 +77,10 @@ type watches struct {
 	// watch from a revision the store has not reached; the tick asks
 	// again.
 	progressWait []handle
+	// prevHeld is what the apply's events hold of records before their
+	// changes, for the watches that ask for them: past replyRoom the apply
+	// builds no more, and those watches catch up instead (#808).
+	prevHeld int
 }
 
 func prefixEnd(p []byte) []byte {
@@ -167,6 +171,9 @@ func (w *watches) record(st *store, id uint32, del bool, rev int64, kv, prev []b
 	if len(w.ws) == 0 {
 		return
 	}
+	if prev != nil {
+		w.prevHeld += len(prev)
+	}
 	e := w.cover(&st.tree, st.keys[id].dir)
 	klen := int(st.keys[id].klen)
 	for _, i := range e.wfull {
@@ -195,8 +202,9 @@ func (w *watches) record(st *store, id uint32, del bool, rev int64, kv, prev []b
 // value (prevKV): the change reads it only then.
 func (w *watches) wantsPrev(st *store, id uint32, rev int64, del bool) bool {
 	// A key that is not live has no value before to want, and one that
-	// compaction took out of the tree names no directory to look in.
-	if len(w.ws) == 0 || !st.exists(id) {
+	// compaction took out of the tree names no directory to look in. Past
+	// what an apply holds of them, none is read: those watches catch up.
+	if len(w.ws) == 0 || !st.exists(id) || w.prevHeld > replyRoom {
 		return false
 	}
 	wants := func(i int32) bool {
@@ -234,8 +242,10 @@ func (w *watches) push(i int32, id uint32, del bool, rev int64, kv, prev []byte,
 	}
 	// Past one message's room, the apply's events go out in pieces from
 	// the change index: the watcher catches up to them, and the apply
-	// reads it no more values before (wantsPrev; #728).
-	if x.liveBytes += len(kv) + len(prev) + klen + 32; x.liveBytes > replyRoom {
+	// reads it no more values before (wantsPrev; #728). So does a watch
+	// that asks for values before once the apply holds one message's room
+	// of them for all the watches together (#808).
+	if x.liveBytes += len(kv) + len(prev) + klen + 32; x.liveBytes > replyRoom || x.prevKV && w.prevHeld > replyRoom {
 		x.syncRev = rev
 		if x.first >= 0 {
 			x.syncRev = w.events[x.first].rev
@@ -565,6 +575,7 @@ func (n *node) flushEvents() {
 	clear(w.events)
 	w.events = w.events[:0]
 	w.touched = w.touched[:0]
+	w.prevHeld = 0
 }
 
 // dropLastOfWrite is planted bug B06a: the list of events from first
