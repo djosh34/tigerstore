@@ -23,6 +23,11 @@ import "unsafe"
 // of this node, applies, or the batch fails, as the ring's pledges are.
 // Admitted against the tables alone, every new key of a turn passed: the
 // uncommitted proposals, 10 MiB at 171 MiB, hold some 200,000 new keys.
+// The holds bound only this node's own admissions: it sees nothing other
+// members admitted and it has not applied, so floods through several
+// members at once, or through a follower that lags in applying, can pass
+// the cap by what the others admit within the writes in flight (#1036's
+// ruling, documented; #1037 is the leader-held cap that closes it).
 
 // keyCapFloor is the slab's least room the cap leaves the store: the
 // tables get the quarter of the budget the store keeps (keeps) less it.
