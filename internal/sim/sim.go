@@ -941,6 +941,9 @@ type Stats struct {
 	// Uncached counts the wl nodes' reads that found their bytes out of
 	// the page cache (Faults.Uncached).
 	Uncached int
+	// ArenaMoves counts the times a node's store moved its key arena down
+	// (wl's arena.go, #998).
+	ArenaMoves uint64
 	// Replaced counts the nodes fenced for good that an operator replaced,
 	// and QuorumLostAt is when a majority of the voters was fenced for
 	// good (Config.LoseQuorum), or the last fence for good of a run that

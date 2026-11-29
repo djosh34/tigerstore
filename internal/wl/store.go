@@ -89,12 +89,16 @@ type store struct {
 	mask    uint64
 	seed    maphash.Seed
 
-	kmem     *slab // key bytes
-	slab     *slab
-	hist     []histEnt
-	nhist    uint32
-	histFree uint32 // a list of free history slots, through prev
-	nfree    uint32 // the slots in histFree
+	kmem *slab // key bytes and directory paths (arena.go)
+	// arenaSlots and arenaTmp are compactArena's room, kept for the next.
+	arenaSlots, arenaTmp []uint64
+	// arenaCompactions counts the times compactArena moved the arena.
+	arenaCompactions uint64
+	slab             *slab
+	hist             []histEnt
+	nhist            uint32
+	histFree         uint32 // a list of free history slots, through prev
+	nfree            uint32 // the slots in histFree
 	// trimKey is the next key whose history compaction trims, while
 	// trimming.
 	trimKey  uint32
@@ -846,7 +850,8 @@ func (st *store) del(id uint32, rev int64, wantPrev bool) ([]byte, bool, error) 
 }
 
 // endApply frees the records an apply replaced, keeps the rest within
-// the budget, and goes on with a compaction's trim.
+// the budget, goes on with a compaction's trim, and moves the key arena
+// down once enough of it is free (compactArena).
 func (st *store) endApply() {
 	for i := 0; i < len(st.freeLater); i += 2 {
 		st.slab.free(st.freeLater[i], int(st.freeLater[i+1]))
@@ -854,6 +859,10 @@ func (st *store) endApply() {
 	st.freeLater = st.freeLater[:0]
 	st.keepWithin()
 	st.trimSteps(trimStep)
+	// The trim frees the slots of the keys and directories it drops: past a
+	// quarter of the arena's used extent free, the arena is moved down and
+	// its room given back to names of any length (#998).
+	st.compactArena()
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the
