@@ -32,6 +32,12 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #913's PR 1 changed both again (trace acb60125d77f6460, history
+// f6f2cbf7aa5e1458 before). A range that waits pins the values it waits
+// for, so fewer are fetched again, and both its store's count of pins and
+// awaitValues' set of a range's own values are maps, which draw. With
+// awaitValues as main had it the trace is main's; with the pins and the
+// coalescing switched off but its map kept, the trace moves (7b3d5dcb).
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +51,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace 1fe2a10b062bff70 history a327679a13b00f82"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
