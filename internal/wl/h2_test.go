@@ -84,7 +84,7 @@ func TestTrailersThatChangeTheTableEmptyTheHeaderCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.node.st = st
-	c.node.maxStreams = 100
+	c.node.sizes, c.node.maxStreams = sizeFor(128<<20), 100
 	path := "/etcdserverpb.KV/Range"
 	ct := append([]byte{0x0f, 0x10, 16}, "application/grpc"...) // content-type, not indexed
 	block := func(sid uint32, end bool, b ...byte) {

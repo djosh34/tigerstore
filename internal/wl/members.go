@@ -174,7 +174,7 @@ var (
 var ErrRemoved = errors.New("the member was removed from the cluster")
 
 // removedNotice is what a member says on a connection from a member the
-// cluster removed, before it closes it.
+// cluster removed, then its own ID, before it closes it.
 const removedNotice = 0x6465766f6d6572 // "removed"
 
 func (n *node) memberAt(id uint64) int {
@@ -528,7 +528,7 @@ func askMembers(ctx context.Context, sys sysEnv, cfg *tls.Config, addr string) (
 	}
 	c := cfg.Clone()
 	c.ServerName, _, _ = net.SplitHostPort(addr)
-	h, err := handshake(sys, nc, c, kindPeerOut)
+	h, err := handshake(ctx, sys, nc, c, kindPeerOut)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -537,7 +537,7 @@ func askMembers(ctx context.Context, sys sysEnv, cfg *tls.Config, addr string) (
 		return nil, 0, err
 	}
 	s := newSock(h, &counters{})
-	s.put(peerHelloBytes(membersAsk, 0, ""))
+	s.put(peerHelloBytes(membersAsk, 0, 0, ""))
 	if err := flushAll(s); err != nil {
 		return nil, 0, err
 	}

@@ -274,7 +274,7 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 		}
 	}
 	impl := m.impl(l.side)
-	go func() {
+	l.goes.Go(func() {
 		var reply []byte
 		var err error
 		if m.unary != nil {
@@ -289,19 +289,24 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 			}})
 		}
 		l.post(func() error { l.n.sideEnd(h, m.unary != nil, reply, err); return nil })
-	}()
+	})
 	return cancel
 }
 
 // A follower hands a MemberPromote to the leader as etcd's does over its
 // peer API (#783): on a peer connection of its own, whose hello is
-// promoteAsk, with the peer TLS, it sends the caller's token and
-// certificate name and the request. The leader runs it through its own
-// client for that caller, as a side call's, so it checks the caller's
-// auth again where the auth store is newest, as etcd's leader checks
-// the token its peer forwards. Unlike etcd's, a caller known only by its
-// certificate name keeps it. The follower gives up after
-// forwardTimeout, the leader's call a second before.
+// promoteAsk, with the peer TLS, it sends the caller's token and the
+// request. The leader runs it through its own client with that token, as
+// a side call's, so it checks the caller's auth again where the auth
+// store is newest, as etcd v3.7.2's leader checks the token its peer
+// forwards. As there, a caller known only by its certificate has no
+// identity on the leader, which takes no name from a peer, and is
+// refused while auth is on (#938). etcd's follower answers at once only
+// for an unready learner, a missing member or a member that is no
+// learner, and retries any other refusal, such as auth's, until it times
+// out; this follower answers every refusal at once with the leader's
+// error (README, Differences from etcd v3.7.2). The follower gives up
+// after forwardTimeout, the leader's call a second before.
 
 // promoteAsk is the hello of a promotion forwarded to the leader.
 const promoteAsk = ^uint64(1)
@@ -317,23 +322,23 @@ var errForwardTimeout = status.Error(codes.Unavailable, msgTimeout)
 // MemberPromote req for the client of h, in a goroutine of its own, and
 // answers that client with the leader's answer. It returns what ends the
 // forward.
-func (l *loop) forwardPromote(h handle, addr string, req []byte) context.CancelFunc {
-	var token, name string
+func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc {
+	var token string
 	if c, s := l.n.clientOf(h); c != nil {
-		token, name = s.token, c.nameOf(s)
+		token = s.token
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, forwardTimeout)
-	go func() {
-		reply, err := l.askPromote(ctx, addr, []byte(token), []byte(name), req)
+	l.goes.Go(func() {
+		reply, err := l.askPromote(ctx, lead, addr, []byte(token), req)
 		l.post(func() error { l.n.sideEnd(h, true, reply, err); return nil })
-	}()
+	})
 	return cancel
 }
 
 // askPromote sends the leader at addr the frames of a promotion, and
 // returns its answer: the reply, or the error it answered with.
-func (l *loop) askPromote(ctx context.Context, addr string, frames ...[]byte) ([]byte, error) {
-	b, err := l.exchangePromote(ctx, addr, frames)
+func (l *loop) askPromote(ctx context.Context, lead uint64, addr string, frames ...[]byte) ([]byte, error) {
+	b, err := l.exchangePromote(ctx, lead, addr, frames)
 	code, k := binary.Uvarint(b)
 	if err == nil && k <= 0 {
 		err = errRecord
@@ -351,7 +356,7 @@ func (l *loop) askPromote(ctx context.Context, addr string, frames ...[]byte) ([
 // exchangePromote sends frames on a peer connection to addr and reads
 // the answer, on Go's TLS: ctx's deadline bounds the dial, the handshake
 // and every read and write, and ctx's end ends them.
-func (l *loop) exchangePromote(ctx context.Context, addr string, frames [][]byte) ([]byte, error) {
+func (l *loop) exchangePromote(ctx context.Context, lead uint64, addr string, frames [][]byte) ([]byte, error) {
 	nc, err := l.n.sys.dial(ctx, addr, 0)
 	if err != nil {
 		return nil, err
@@ -366,7 +371,7 @@ func (l *loop) exchangePromote(ctx context.Context, addr string, frames [][]byte
 	cfg.ServerName, _, _ = net.SplitHostPort(addr)
 	cfg.MinVersion = tls.VersionTLS13
 	tc := tls.Client(nc, cfg)
-	b := peerHelloBytes(promoteAsk, l.n.clusterID, "")
+	b := peerHelloBytes(promoteAsk, lead, l.n.clusterID, "")
 	for _, f := range frames {
 		b = binary.LittleEndian.AppendUint32(b, uint32(len(f)))
 		b = append(b, f...)
@@ -389,11 +394,40 @@ func (l *loop) exchangePromote(ctx context.Context, addr string, frames [][]byte
 	return answer, nil
 }
 
+// waitApplied waits, off the loop, until the node applied the entry that
+// made the simple token, while it has that entry in its log, or until ctx
+// ends.
+func (l *loop) waitApplied(ctx context.Context, token string) error {
+	index := tokenIndex(token)
+	for index > 0 {
+		wait := make(chan bool, 1)
+		l.post(func() error {
+			n := l.n
+			wait <- n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
+			return nil
+		})
+		select {
+		case w := <-wait:
+			if !w {
+				return nil
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
 // answerPromote runs the promotion a peer forwards, in the accept
-// goroutine, for the caller it names, and answers with a code, 0 or the
+// goroutine, with the caller's token, and answers with a code, 0 or the
 // gRPC error's, then the reply or the error's message.
 func (l *loop) answerPromote(s *sock) error {
-	var frames [3]string // the caller's token and certificate name, and the request
+	var frames [2]string // the caller's token and the request
 	for i := range frames {
 		b, err := readFrame(s)
 		if err != nil {
@@ -402,12 +436,21 @@ func (l *loop) answerPromote(s *sock) error {
 		frames[i] = string(b)
 	}
 	r := &etcdpb.MemberPromoteRequest{}
-	if err := proto.Unmarshal([]byte(frames[2]), r); err != nil {
+	if err := proto.Unmarshal([]byte(frames[1]), r); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, requestTimeout)
 	defer cancel()
-	md := []string{sideCallerHeader, l.n.sideSecret + ":" + frames[1]}
+	// A simple token names the entry that made it. A leader elected since
+	// may not have applied it yet; its own client retries a refused token
+	// for about 2.5 s only, so it waits for the entry, as waitForToken does
+	// for a call of a client's own (#939).
+	if err := l.waitApplied(ctx, frames[0]); err != nil {
+		return err
+	}
+	// The call is for a caller of no certificate name, not for the
+	// node's own.
+	md := []string{sideCallerHeader, l.n.sideSecret + ":"}
 	if frames[0] != "" {
 		md = append(md, "token", frames[0])
 	}
