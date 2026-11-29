@@ -844,7 +844,7 @@ func (r *rollingRun) peerConn(from, to int) *tls.Conn {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if _, err := conn.Write(wl.PeerHello(r.c.ids[from], st.Header.ClusterId)); err != nil {
+	if _, err := conn.Write(wl.PeerHello(r.c.ids[from], r.c.ids[to], st.Header.ClusterId)); err != nil {
 		r.t.Fatal(errors.Join(err, conn.Close()))
 	}
 	return conn

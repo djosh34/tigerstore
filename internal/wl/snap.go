@@ -48,9 +48,10 @@ type shell interface {
 	// sideCall starts the side call of h with its request, and returns
 	// what ends it.
 	sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc
-	// forwardPromote has the leader at peer address addr run the
-	// MemberPromote req for the client of h, and returns what ends it.
-	forwardPromote(h handle, addr string, req []byte) context.CancelFunc
+	// forwardPromote has the leader, member lead at peer address addr,
+	// run the MemberPromote req for the client of h, and returns what
+	// ends it.
+	forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc
 }
 
 // logf logs through the shell, if the node has one.
@@ -334,7 +335,7 @@ func (l *loop) streamSnapshot(mem member, m *pb.Message, f file, size int64) err
 	// its answer (#940).
 	defer interruptOn(l.ctx, h.fd)()
 	s := newSock(h, &counters{})
-	s.put(peerHelloBytes(l.n.id|snapMark, l.n.clusterID, ""))
+	s.put(peerHelloBytes(l.n.id|snapMark, m.GetTo(), l.n.clusterID, ""))
 	putFrame(s, hdr)
 	buf := make([]byte, snapFrame)
 	for first := true; ; {
@@ -471,15 +472,15 @@ func (l *loop) peerHello(h *handoff) {
 // peer's for the loop, then with what it read in h.
 func (l *loop) readPeerHello(h *handoff) bool {
 	s := newSock(h, &counters{})
-	// The hello's ID, cluster and length of the peer's address, then the
-	// address.
+	// The hello's ID, the member it is for, cluster and length of the
+	// peer's address, then the address.
 	need := helloHdr
 	for s.pw-s.pr < need {
 		if err := s.open(); err != nil {
 			return false
 		}
 		if s.pw-s.pr >= helloHdr {
-			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+16:]))
+			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+24:]))
 		}
 		if s.pw-s.pr >= need {
 			break
@@ -488,7 +489,7 @@ func (l *loop) readPeerHello(h *handoff) bool {
 			return false
 		}
 	}
-	hello, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:])
+	hello, to, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:]), binary.LittleEndian.Uint64(s.pt[s.pr+16:])
 	h.addr = string(s.pt[s.pr+helloHdr : s.pr+need])
 	s.pr += need
 	if hello == membersAsk {
@@ -499,6 +500,12 @@ func (l *loop) readPeerHello(h *handoff) bool {
 	}
 	if cluster != l.n.clusterID {
 		l.logger.Printf("refused a peer of cluster %x as %d: this is cluster %x", cluster, hello&^snapMark, l.n.clusterID)
+		return false
+	}
+	if (hello == promoteAsk || hello&snapMark != 0) && to != l.n.id {
+		// A Raft connection's target is checked on the loop, after it
+		// tells a removed sender so (takeHandoffs).
+		l.logger.Printf("refused a peer connection from %x meant for member %x", hello&^snapMark, to)
 		return false
 	}
 	if hello == promoteAsk {
@@ -513,7 +520,7 @@ func (l *loop) readPeerHello(h *handoff) bool {
 		}
 		return false
 	}
-	h.pre, h.peer, h.beat = s, hello&^beatMark, hello&beatMark != 0
+	h.pre, h.peer, h.beat, h.to = s, hello&^beatMark, hello&beatMark != 0, to
 	return true
 }
 
