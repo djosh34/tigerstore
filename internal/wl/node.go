@@ -538,7 +538,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		h, hist, refuse := n.capRefuses(kTxn, msg)
+		h, hist, refuse := n.keyCapRefuses(kTxn, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil
@@ -567,7 +567,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		h, hist, refuse := n.capRefuses(s.kind, msg)
+		h, hist, refuse := n.keyCapRefuses(s.kind, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil

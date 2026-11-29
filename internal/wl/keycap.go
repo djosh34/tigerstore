@@ -263,17 +263,11 @@ type capHold struct {
 // keyCapRefuses reports whether a put or a Txn of kind would grow the
 // store's tables past the key cap, with the growth held for the writes
 // admitted before it. If not, it returns the request's growth and new
-// keys, which holdCap holds once the write is in the batch.
-func (n *node) keyCapRefuses(kind uint8, msg []byte) (capHold, bool) {
-	h, _, refuse := n.capRefuses(kind, msg)
-	return h, refuse
-}
-
-// capRefuses is keyCapRefuses's, with hist, the history the request's
-// updates of live keys push, which the key cap does not refuse:
-// tablesFull holds it to the tables' line, and holdCap holds it with the
-// request's growth (#1034).
-func (n *node) capRefuses(kind uint8, msg []byte) (h capHold, hist int64, refuse bool) {
+// keys, which holdCap holds once the write is in the batch. hist is the
+// history the request's updates of live keys push, which the key cap
+// does not refuse: tablesFull holds it to the tables' line, and holdCap
+// holds it with the request's growth (#1034).
+func (n *node) keyCapRefuses(kind uint8, msg []byte) (h capHold, hist int64, refuse bool) {
 	limit := n.keyCap()
 	if limit == 0 || (kind != kPut && kind != kTxn) {
 		return capHold{}, 0, false

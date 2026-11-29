@@ -360,7 +360,7 @@ func TestDeletingEveryKeyAtTheCapStaysWithinIt(t *testing.T) {
 	var keys []string
 	for i := 0; ; i++ {
 		key := fmt.Sprintf("/fill/%03d/key-%07d", i%100, i)
-		if _, refused := n.keyCapRefuses(kPut, putOf(key, "v")); refused {
+		if _, _, refused := n.keyCapRefuses(kPut, putOf(key, "v")); refused {
 			break
 		}
 		putValue(t, st, l, key, "v")
@@ -401,7 +401,7 @@ func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
 	newKey := putOf("/a-new-directory/a-new-key", "v")
 	updates := 0
 	for {
-		if _, refused := n.keyCapRefuses(kPut, newKey); refused {
+		if _, _, refused := n.keyCapRefuses(kPut, newKey); refused {
 			break
 		}
 		updates++
@@ -417,7 +417,7 @@ func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
 	if st.nhist != high {
 		t.Fatalf("the history table's high-water mark moved from %d to %d", high, st.nhist)
 	}
-	if _, refused := n.keyCapRefuses(kPut, newKey); refused {
+	if _, _, refused := n.keyCapRefuses(kPut, newKey); refused {
 		t.Fatalf("after %d updates, a compaction and its trim, a new key is still refused: %d history slots, %d free", updates, st.nhist, st.nfree)
 	}
 	t.Logf("%d updates reached the cap; compacted and trimmed, %d of %d history slots free, and a new key is taken", updates, st.nfree, st.nhist)
@@ -447,12 +447,12 @@ func TestTheKeyCapCountsTheDoublingOfKeysInFlight(t *testing.T) {
 	}
 	st.endApply()
 	index := int64(len(st.hash)) * 8
-	first, refused := n.keyCapRefuses(kPut, putOf("/k/first", ""))
+	first, _, refused := n.keyCapRefuses(kPut, putOf("/k/first", ""))
 	if refused {
 		t.Fatal("the first key was refused")
 	}
 	n.holdCap(first)
-	second, refused := n.keyCapRefuses(kPut, putOf("/k/second", ""))
+	second, _, refused := n.keyCapRefuses(kPut, putOf("/k/second", ""))
 	if refused {
 		t.Fatal("the second key was refused")
 	}

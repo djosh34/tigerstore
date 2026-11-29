@@ -108,7 +108,7 @@ func TestUpdatesStopAtTheTablesLine(t *testing.T) {
 	var seen atomic.Pointer[node]
 	var leastLimit atomic.Int64
 	leastLimit.Store(1 << 62)
-	hook := func(n *node, kind uint8, msg []byte) {
+	hook := func(n *node, _ uint8, _ []byte) {
 		seen.Store(n)
 		if l := n.st.limit; l < leastLimit.Load() {
 			leastLimit.Store(l)
@@ -299,7 +299,9 @@ func TestAStartPastTheLineRaisesNoSpaceAfterItsReplay(t *testing.T) {
 	if taken, refused := updateUntilNoSpace(ctx, t, []*clientv3.Client{cli}, updates); refused != 0 || taken < updates {
 		t.Fatalf("with no budget, %d updates taken and %d clients refused, want %d and none", taken, refused, updates)
 	}
-	cli.Close()
+	if err := cli.Close(); err != nil {
+		t.Fatal(err)
+	}
 	tc.stopNode(t, 0)
 	tc.budget = budget
 	tc.startNode(t, 0)
