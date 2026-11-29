@@ -3,7 +3,6 @@ package wl
 import (
 	"bytes"
 	"cmp"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -277,14 +276,8 @@ func (n *node) fetchEntries() error {
 			var kept []*pb.Entry
 			for _, f := range ws {
 				delete(s.fetching, f.i)
-				if s != n.storage || f.i <= s.snapIndex || f.i > s.lastIndex() {
-					continue
-				}
-				if e := &s.ents[f.i-s.snapIndex-1]; e.ent != nil || e.off != f.e.off || e.term != f.e.term {
-					// Written again, or held again, since.
-					continue
-				}
-				if errors.Is(f.read, errLogCut) {
+				if f.i <= s.snapIndex || f.i > s.lastIndex() {
+					// Let go of with the log cut, or a snapshot installed.
 					continue
 				}
 				// A record that will not read back, or does not check, stops
@@ -297,9 +290,7 @@ func (n *node) fetchEntries() error {
 				}
 				kept = append(kept, &pb.Entry{Index: new(f.i), Term: new(f.e.term), Type: f.e.typ.Enum(), Data: f.rec[walEntHdr:]})
 			}
-			if s == n.storage {
-				s.keepFetched(kept)
-			}
+			s.keepFetched(kept)
 			return nil
 		}
 	}

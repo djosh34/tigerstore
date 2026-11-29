@@ -222,6 +222,7 @@ func run(ctx context.Context, cfg Config) error {
 	// takes what the log holds after it; Raft then hands out the committed
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
+	n.storage.raftApplied = n.raftApplied
 	n.storage.heldMax = cmp.Or(cfg.HeldEntries, n.sizes.held)
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {

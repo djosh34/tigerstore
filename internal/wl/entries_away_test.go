@@ -58,7 +58,7 @@ func TestALaggingFollowersEntriesOutOfThePageCacheAreReadOffTheLoop(t *testing.T
 	for _, e := range ents[:30] {
 		s.letGo(e)
 	}
-	s.applied = 40
+	s.raftApplied = func() uint64 { return 40 }
 	dropPageCache(t, dir)
 
 	got, err := s.Entries(5, 41, 1<<20)
@@ -94,7 +94,7 @@ func TestALaggingFollowersEntriesOutOfThePageCacheAreReadOffTheLoop(t *testing.T
 
 // Entries stops at the first let-go entry out of the page cache, and
 // notes it and those after it, within the bytes Raft asked for and a
-// quarter of heldMax, once each. The loop keeps what it fetched within
+// quarter of heldMax, but for those a fetch reads already. The loop keeps what it fetched within
 // that quarter, those Raft needs first, and trim counts it with what the
 // storage holds; it forgets it as the log is cut or replaced.
 func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
@@ -109,7 +109,7 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	for _, e := range ents[:6] {
 		s.letGo(e)
 	}
-	s.applied = 10
+	s.raftApplied = func() uint64 { return 10 }
 	l.away = s.ents[3].off - walEntHdr // entries 4 on
 	got, err := s.Entries(2, 11, 1000)
 	if err != nil {
@@ -123,12 +123,13 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	if fmt.Sprint(s.away) != "[4]" {
 		t.Fatalf("Entries noted %v, want [4]", s.away)
 	}
+	s.away = s.away[:0]
 	if _, err := s.Entries(4, 11, 1<<20); err != nil {
 		t.Fatal(err)
 	}
 	// 4 and 5 take 932 bytes, past the 900 fetched may keep.
 	if fmt.Sprint(s.away) != "[4]" {
-		t.Fatalf("Entries noted %v, want [4], once", s.away)
+		t.Fatalf("Entries noted %v, want [4]", s.away)
 	}
 	s.heldMax = 8000 // fetched within 2000
 	s.away = s.away[:0]
@@ -177,9 +178,9 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	}
 }
 
-// Entries answers in full for the entries past the applied index, those
-// a start let go before it applied them too, out of the page cache or
-// not: Raft's scan of them for a membership change panics on a short
+// Entries answers in full for the entries past Raft's applied index,
+// those a start let go before it applied them too, out of the page cache
+// or not: Raft's scan of them for a membership change panics on a short
 // answer ("got 0 entries"), as gosim's TestLeaseFreeForkTrace did. Up to
 // it, the answer stops at the first out of the page cache.
 func TestUnappliedEntriesAreAnsweredInFull(t *testing.T) {
@@ -193,7 +194,7 @@ func TestUnappliedEntriesAreAnsweredInFull(t *testing.T) {
 	for _, e := range ents {
 		s.letGo(e)
 	}
-	s.trim(2, 1<<62)
+	s.raftApplied = func() uint64 { return 2 }
 	got, err := s.Entries(3, 7, 1<<20)
 	if err != nil || len(got) != 4 || len(s.away) != 0 || s.failed != nil {
 		t.Fatalf("Entries of unapplied let-go entries out of the page cache: %d entries, away %v, %v %v; want 4, none away", len(got), s.away, err, s.failed)
@@ -211,9 +212,9 @@ type offLoopShell struct {
 
 func (s *offLoopShell) offLoop(work func() func() error) { s.works = append(s.works, work) }
 
-// A fetch whose entry was written again while it read, or let go of with
-// the log cut, keeps nothing; one whose record does not check stops the
-// node, as read on the loop it did.
+// A fetch whose entry the log's cut let go of while it read keeps
+// nothing; one whose record does not check stops the node, as read on the
+// loop it did.
 func TestAFetchedEntryIsCheckedWhenItComes(t *testing.T) {
 	was := segSize
 	segSize = 1 << 20
@@ -245,10 +246,7 @@ func TestAFetchedEntryIsCheckedWhenItComes(t *testing.T) {
 		t.Fatalf("fetching %v, away %v", s.fetching, s.away)
 	}
 	done := sh.works[0]()
-	// Meanwhile entry 3 was written again elsewhere in the log, and the
-	// log cut past 4.
-	s.ents[2].off = s.ents[5].off
-	s.ents[2].term = 2
+	// Meanwhile the log was cut past 4.
 	s.drop(4)
 	if err := done(); err != nil {
 		t.Fatal(err)
@@ -265,6 +263,48 @@ func TestAFetchedEntryIsCheckedWhenItComes(t *testing.T) {
 	}
 	if err := sh.works[0]()(); !errors.Is(err, ErrBadEntry) || s.fetched[6] != nil {
 		t.Fatalf("a fetched record that does not check: %v, want %v", err, ErrBadEntry)
+	}
+}
+
+// A node's applied index runs ahead of Raft's while an apply waits for
+// its commit's sync or a removal of the node's own: Raft learns of the
+// entries applied before it only as the apply's responses are stepped
+// (storageApplyReady). The storage answers short only up to Raft's own:
+// past it, Raft's scan for a membership change, as a follower campaigns
+// on its election timeout or a leader's MsgTimeoutNow, panicked on a
+// short answer ("got 0 entries", #976's review). Here Raft applied to 5,
+// the node to 9, and every record is out of the page cache.
+func TestACampaignWhileAnApplyWaitsReadsTheUnappliedEntriesInFull(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	s.snapIndex, s.snapTerm = 1, 1
+	s.hs = &pb.HardState{Term: new(uint64(1)), Commit: new(uint64(10))}
+	s.cs = &pb.ConfState{Voters: []uint64{1}}
+	var ents []*pb.Entry
+	for i := uint64(2); i <= 10; i++ {
+		ents = append(ents, testEntry(i, 1, strings.Repeat("a", 100)))
+	}
+	storeEntries(t, s, l.memLog, ents...)
+	rn, err := raft.NewRawNode(&raft.Config{
+		ID: 1, ElectionTick: 10, HeartbeatTick: 1, Storage: s, Applied: 5,
+		AsyncStorageWrites: true, MaxSizePerMsg: 1 << 20, MaxInflightMsgs: 256,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{rn: rn, storage: s, applied: 9}
+	s.raftApplied = n.raftApplied
+	s.heldMax = 0
+	s.trim(n.applied, 1<<62)
+	if s.ents[7].ent != nil {
+		t.Fatal("trim kept entry 9")
+	}
+	// On a short answer Raft panics here, and the test fails with it.
+	if err := rn.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	if s.failed != nil || len(s.away) != 0 {
+		t.Fatalf("the campaign's scan: %v, away %v", s.failed, s.away)
 	}
 }
 

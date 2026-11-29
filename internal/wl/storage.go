@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"slices"
 
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -52,14 +51,20 @@ type logStorage struct {
 	// in fetching under way. fetched are the entries read, kept for
 	// Raft's next ask: fetchedBytes of their data, within fetchedMax, and
 	// counted in what trim keeps within heldMax (#704).
-	// applied is the node's applied index at the last trim, between
-	// turns, where Raft's is the same; Raft's never goes below it. Only
-	// entries up to it are read with noWait: Raft reads those but for a
-	// follower's append, which takes a short answer. Its scan of the
-	// unapplied entries for a membership change panics on one, and after
-	// a start the entries the log held are let go before they are applied
-	// (gosim's TestLeaseFreeForkTrace).
-	applied      uint64
+	// raftApplied is Raft's own applied index (node.raftApplied), nil for
+	// none. Only entries up to it are read with noWait: Raft reads those
+	// but for a follower's append, which takes a short answer. Its scan of
+	// the unapplied entries for a membership change panics on one, and
+	// both a start, which lets go of the log's entries before it applies
+	// them (gosim's TestLeaseFreeForkTrace), and an apply that waits for
+	// its commit's sync or a removal of the node's own, which applied the
+	// entries before it without telling Raft (#976's review), let go of
+	// entries past it. noWaitTo is it, asked once an Entries call.
+	raftApplied func() uint64
+	noWaitTo    struct {
+		index uint64
+		known bool
+	}
 	away         []uint64
 	fetching     map[uint64]bool
 	fetched      map[uint64]*pb.Entry
@@ -126,6 +131,7 @@ func (s *logStorage) Entries(lo, hi, maxSize uint64) ([]*pb.Entry, error) {
 	}
 	var out []*pb.Entry
 	var size uint64
+	s.noWaitTo.known = false
 	for i := lo; i < hi; i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		size += uint64(e.n) + 16
@@ -156,16 +162,28 @@ func (s *logStorage) Entries(lo, hi, maxSize uint64) ([]*pb.Entry, error) {
 // applied, which alone Entries answers short for.
 func (s *logStorage) noteAway(lo, hi, maxSize uint64) {
 	var size uint64
-	for i := lo; i < min(hi, s.applied+1); i++ {
+	for i := lo; i < min(hi, s.noWaitIndex()+1); i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		size += uint64(e.n) + 16
 		if i > lo && size > maxSize {
 			return
 		}
-		if e.ent == nil && e.n > 0 && s.fetched[i] == nil && !s.fetching[i] && !slices.Contains(s.away, i) {
+		if e.ent == nil && e.n > 0 && s.fetched[i] == nil && !s.fetching[i] {
 			s.away = append(s.away, i)
 		}
 	}
+}
+
+// noWaitIndex is the last entry read with noWait: Raft's applied index,
+// asked once an Entries call (raftApplied).
+func (s *logStorage) noWaitIndex() uint64 {
+	if !s.noWaitTo.known {
+		s.noWaitTo.index, s.noWaitTo.known = 0, true
+		if s.raftApplied != nil {
+			s.noWaitTo.index = s.raftApplied()
+		}
+	}
+	return s.noWaitTo.index
 }
 
 // fetchedMax is the most of the entries' data that fetched keeps: a
@@ -248,7 +266,7 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		// read off it (node.fetchEntries). Read here, the leader's loop
 		// stood 1.5 s in a pread behind checkpoints' writes (#704).
 		read := s.log.read
-		if r, ok := s.log.(noWaitReader); ok && i <= s.applied {
+		if r, ok := s.log.(noWaitReader); ok && i <= s.noWaitIndex() {
 			read = r.readNoWait
 		}
 		if err := read(rec, e.off-walEntHdr); errors.Is(err, errAway) {
@@ -333,7 +351,6 @@ func (s *logStorage) append(ents []*pb.Entry, offs []int64) error {
 	}
 	s.ents = s.ents[:k]
 	s.trimmed = min(s.trimmed, first)
-	s.forgetFetchedFrom(first, false)
 	for i, e := range ents {
 		s.ents = append(s.ents, storedEnt{ent: e, term: e.GetTerm(), typ: e.GetType(), off: offs[i], n: uint32(len(e.GetData()))})
 		s.held += int64(len(e.GetData()))
@@ -398,10 +415,8 @@ func (s *logStorage) letGo(ent *pb.Entry) {
 // trim lets go of the oldest entries while the storage holds more than
 // heldMax of their data, those fetched too, as long as they are applied
 // and their appends' responses are stepped: up to applied, and with their
-// data before stable in the log. It runs between turns, where Raft's
-// applied index is the node's, and notes it (applied).
+// data before stable in the log.
 func (s *logStorage) trim(applied uint64, stable int64) {
-	s.applied = max(s.applied, applied)
 	for i := max(s.trimmed, s.snapIndex+1); i <= s.lastIndex() && s.held+s.fetchedBytes > s.heldMax; i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		if i > applied || e.off+int64(e.n) > stable {

@@ -1152,3 +1152,14 @@ func (n *node) rxCopy(p []byte, s span) []byte {
 // dropBatches, from WL_DROP_BATCHES, loses some follower batches on the way
 // to the other peers, to test that the leader then carries them.
 var dropBatches = os.Getenv("WL_DROP_BATCHES") != ""
+
+// raftApplied is Raft's own applied index. The node's runs ahead of it
+// while an apply waits for its commit's sync or a removal of the node's
+// own: Raft learns of the entries applied before it only as the apply's
+// responses are stepped (storageApplyReady).
+func (n *node) raftApplied() uint64 {
+	if n.rn == nil {
+		return 0
+	}
+	return n.rn.BasicStatus().Applied
+}
