@@ -35,6 +35,21 @@ func wlStalledLeaderConfig(seed uint64) Config {
 	return cfg
 }
 
+// wlDeposedLeaderConfig runs wl nodes with no faults but the leader at
+// 5 s paused for 2 s, which deposes it, and then, a follower, paused from
+// 12 s until healing at 25 s, far past the clients' leases' TTL (at most
+// maxTTL): a node that expires leases on its own clock as a follower
+// (B10), which only a deposed leader does, revokes them as it resumes,
+// and applies the log to another state than the others.
+func wlDeposedLeaderConfig(seed uint64) Config {
+	cfg := DefaultConfig(seed)
+	cfg.FormUnderFaults = true
+	cfg.Faults = Faults{}
+	cfg.DeposeLeaderAt = 5 * Second
+	cfg.Duration = 25 * Second
+	return cfg
+}
+
 // wlCheckpointCrashConfig runs wl nodes with no faults but crashes partway
 // through a checkpoint (Config.ckptCrash), each checkpoint written a key a
 // write, one every DefaultConfig's disk budget of log.

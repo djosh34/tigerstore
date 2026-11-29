@@ -96,6 +96,12 @@ type Config struct {
 	// StallLeaderAt, if set, stalls the disk of whichever node leads at
 	// that time until healing.
 	StallLeaderAt int64
+	// DeposeLeaderAt, if set, pauses whichever node leads at that time
+	// for 2 s, past an election, so that it comes back a follower of
+	// another, and 5 s later pauses it again until healing: behind the
+	// log past every lease's TTL, it then handles all at once (B10's
+	// case: only a deposed leader keeps lease deadlines on a follower).
+	DeposeLeaderAt int64
 	// LagAtEnd crashes a follower once the clients' last calls have ended,
 	// commits a write of the run's own while it is down, and starts it
 	// again with its links to the other nodes down until the end: the end
@@ -1637,6 +1643,9 @@ func (s *Sim) schedule() {
 	}
 	if s.cfg.StallLeaderAt > 0 {
 		s.at(s.cfg.StallLeaderAt, s.stallLeader)
+	}
+	if s.cfg.DeposeLeaderAt > 0 {
+		s.at(s.cfg.DeposeLeaderAt, s.deposeLeader)
 	}
 	if s.cfg.LoseQuorum {
 		s.at(s.firstWritten+s.cfg.Duration/4, s.loseQuorum)

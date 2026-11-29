@@ -334,6 +334,22 @@ func TestWLStalledLeaderIsReplaced(t *testing.T) {
 	}, nil)
 }
 
+// TestWLDeposedLeaderKeepsTheLog deposes the leader with a pause, and
+// then pauses it, a follower, until healing, past every lease's TTL
+// (wlDeposedLeaderConfig, B10's case): once it resumes it applies the log
+// to the same state as the others, as it takes no lease's expiry but from
+// the log, and every check passes.
+func TestWLDeposedLeaderKeepsTheLog(t *testing.T) {
+	simrun.Each(t, []uint64{1, 2, 3}, func(t *testing.T, seed uint64) Stats {
+		res := run(t, wlDeposedLeaderConfig(seed))
+		if res.Stats.Pauses < 2 {
+			t.Fatalf("seed %d: the leader was paused %d times, want twice", seed, res.Stats.Pauses)
+		}
+		checkers(t, res)
+		return res.Stats
+	}, nil)
+}
+
 // TestWLCrashKeepsALaterCheckpointWrite crashes nodes partway through a
 // checkpoint until a crash keeps a later write of it and loses an earlier
 // one (wlCheckpointCrashConfig). wl's log has one write in flight, synced

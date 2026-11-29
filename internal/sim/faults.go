@@ -283,6 +283,31 @@ func (s *Sim) stallLeader() {
 	}
 }
 
+// deposeLeader pauses the node that leads now for 2 s, and 5 s later
+// again until healing (Config.DeposeLeaderAt).
+func (s *Sim) deposeLeader() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.leaderIdx()
+	if i < 0 || s.healed {
+		return
+	}
+	n := s.nodes[i]
+	pause := func(until int64) {
+		n.pausedUntil = max(n.pausedUntil, min(until, s.healAt))
+		s.stats.Pauses++
+		s.tracef("node %d: paused until %d ms", n.id, n.pausedUntil/Millisecond)
+	}
+	pause(s.now() + 2*Second)
+	s.after(7*Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.healed {
+			pause(s.healAt)
+		}
+	})
+}
+
 // downFollower crashes a follower and restarts it downFor later. It
 // reports false if there was no follower yet.
 func (s *Sim) downFollower() bool {
