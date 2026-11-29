@@ -210,6 +210,25 @@ func (n *node) noticesMakeQuorum() bool {
 	return acks >= len(n.replayVoters)/2+1
 }
 
+// removalConsent takes the IDs a notice names as removed (noticeBytes) as
+// those members' notices: each was removed by a change its sender applied.
+// An old voter at our removal that a committed change removed since was
+// removed after us, by a change a leader that applied our removal
+// proposed (confBlocked), and needs our vote no more. The cluster may have
+// removed the others since, and no quorum of the old voters' own notices
+// would ever come (#994). The sender's removed set is applied state, which
+// since #823 is durable: it may name too few, never one not removed. An ID
+// that was no voter at our removal, or our own, counts for nothing
+// (selfRemovalNotice).
+func (n *node) removalConsent(ids []uint64) {
+	for _, id := range ids {
+		if id != n.id {
+			n.selfRemovalNotice(id)
+		}
+	}
+	n.stopOnNotices()
+}
+
 // selfRemovalNotice accepts explicit commit knowledge: a peer only
 // emits removedNotice after applying our committed removal. Survivors close
 // the removed leader's connections at apply, so their notice on redial can

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -174,8 +175,75 @@ var (
 var ErrRemoved = errors.New("the member was removed from the cluster")
 
 // removedNotice is what a member says on a connection from a member the
-// cluster removed, then its own ID, before it closes it.
+// cluster removed, then its own ID and the IDs it applied the removal of
+// (noticeBytes, #994), before it closes it.
 const removedNotice = 0x6465766f6d6572 // "removed"
+
+// noticeMaxRemoved bounds the removed IDs a notice carries: 32 KiB of
+// them, an eighth of the read buffer that takes it (ptBuf).
+const noticeMaxRemoved = 4096
+
+// noticeBytes is the notice this node sends a member it removed: the
+// notice and its own ID, as before #994, then how many IDs follow and
+// those IDs, of the members whose removal it applied, at most
+// noticeMaxRemoved. A receiver from before #994 reads the first 16 bytes
+// and drops the rest.
+func (n *node) noticeBytes() []byte {
+	b := binary.LittleEndian.AppendUint64(nil, removedNotice)
+	b = binary.LittleEndian.AppendUint64(b, n.id)
+	ids := slices.Sorted(maps.Keys(n.removed))
+	ids = ids[:min(len(ids), noticeMaxRemoved)]
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(ids)))
+	for _, id := range ids {
+		b = binary.LittleEndian.AppendUint64(b, id)
+	}
+	return b
+}
+
+// noticeIn reads what came back on outgoing peer connection v: nothing
+// but the notice that this node was removed, which names the member that
+// sent it, then the members whose removal it applied (noticeBytes). A
+// sender from before #994 sends no list, and closes: the notice counts as
+// soon as its 16 bytes are in, and the IDs once they all are.
+func (n *node) noticeIn(v *peerOut) {
+	s := &v.sock
+	if s.pw-s.pr < 16 {
+		return
+	}
+	if binary.LittleEndian.Uint64(s.pt[s.pr:]) != removedNotice {
+		s.pr = s.pw
+		return
+	}
+	if !v.noticed {
+		v.noticed = true
+		n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
+	}
+	if ids, done := noticeRemoved(s.pt[s.pr+16 : s.pw]); done {
+		n.removalConsent(ids)
+		s.pr = s.pw
+	}
+}
+
+// noticeRemoved reads the removed IDs a notice carries past its first 16
+// bytes, from rest: whether they are all there, and the IDs. A count past
+// noticeMaxRemoved is no list: the notice counts as one from before #994.
+func noticeRemoved(rest []byte) (ids []uint64, done bool) {
+	if len(rest) < 8 {
+		return nil, false
+	}
+	k := binary.LittleEndian.Uint64(rest)
+	if k > noticeMaxRemoved {
+		return nil, true
+	}
+	if uint64(len(rest)-8) < 8*k {
+		return nil, false
+	}
+	ids = make([]uint64, k)
+	for i := range ids {
+		ids[i] = binary.LittleEndian.Uint64(rest[8+8*i:])
+	}
+	return ids, true
+}
 
 func (n *node) memberAt(id uint64) int {
 	return slices.IndexFunc(n.members, func(m member) bool { return m.id == id })
