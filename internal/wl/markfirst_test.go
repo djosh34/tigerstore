@@ -244,3 +244,57 @@ func TestARecordOf977sBinaryIsCheckedTwoStagesPastIt(t *testing.T) {
 		t.Fatalf("read a stage past, the log ends at %d, %v; want it cut at the damage, %d", end, err, a)
 	}
 }
+
+// A run's first sync opens with a mark that claims the log its start read.
+// Without it the last sync of the run before was first claimed by the
+// next run's second sync, up to two stages past it, where a start checks
+// one: here run 2 syncs a whole stage whose first record is R, run 3 a
+// whole stage and then one more, and R is damaged. Read a stage past R,
+// the start found no mark that claims it, took the damage for a torn
+// tail, and cut every entry of runs 2 and 3 (#1017's review).
+func TestARunsFirstSyncClaimsTheLogItsStartRead(t *testing.T) {
+	const stage = 16 << 10
+	wasSeg, wasStage, wasChunk := segSize, maxStage, segChunk
+	segSize, maxStage, segChunk = 64<<10, func() int64 { return stage }, 64
+	t.Cleanup(func() { segSize, maxStage, segChunk = wasSeg, wasStage, wasChunk })
+	dir := t.TempDir()
+	open := func(run uint64) *wal {
+		t.Helper()
+		w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil)
+		if err != nil {
+			t.Fatalf("run %d: %v", run, err)
+		}
+		return w
+	}
+	w := open(1)
+	if err := w.write([]*pb.Entry{testEntry(1, 1, "x")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syncWAL(t, w)
+	w.close()
+	// Run 2: one sync of a whole stage, R first, and no sync after it.
+	w = open(2)
+	if err := w.write([]*pb.Entry{testEntry(2, 1, strings.Repeat("a", 100))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	r := w.offs[0] - walEntHdr
+	fillToStage(t, w, 3)
+	syncWAL(t, w)
+	w.close()
+	// Run 3: a sync of a whole stage, then one more.
+	w = open(3)
+	fillToStage(t, w, 1000)
+	syncWAL(t, w)
+	if err := w.write([]*pb.Entry{testEntry(5000, 1, "z")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syncWAL(t, w)
+	w.close()
+	read, write := segs(t, dir)
+	bs := read()
+	bs[(r+recHead+30)/segSize][(r+recHead+30)%segSize] ^= 0xff
+	write(bs)
+	if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 4, nil); !errors.Is(err, ErrCorruptLog) {
+		t.Fatalf("run 4, after damage to the record at %d that run 2 synced: %v, want %v", r, err, ErrCorruptLog)
+	}
+}

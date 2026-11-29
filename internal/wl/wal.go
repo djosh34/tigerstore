@@ -255,13 +255,14 @@ func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn f
 
 // openWALRun is openWALRing for the node's start run (nextRun), which
 // counts every start of every binary durably before it opens the log: the
-// ring's end is checked within two stages where this binary, and those of
-// the runs before it, wrote it (marked). Run 0 is none: it is checked to
+// ring's end is checked within a stage where this binary wrote it, two
+// where #977's did (marked, ringBound). Run 0 is none: it is checked to
 // the ring's end.
 func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
 	if int64(stage) > maxStage() {
-		// A ring's end is found within two stages of the largest a node
-		// has past the record that ends it (ringDamaged).
+		// A ring's end is found within the largest stage a node has, or
+		// two where #977's binary wrote it, past the record that ends it
+		// (ringDamaged).
 		return nil, fmt.Errorf("a log's stage of %d bytes, past the most of %d", stage, maxStage())
 	}
 	if err := mkdirSynced(sys, dir); err != nil {
@@ -331,6 +332,13 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	next, err := w.reopen(keep, end)
 	if err != nil {
 		return nil, err
+	}
+	if w.ring != nil && markFirst {
+		// The run's first sync opens with a mark that claims the log the
+		// start read, which reopen made durable. Without it, the last
+		// sync of the run before was first claimed by this run's second
+		// sync, up to two stages past it, where a start checks one.
+		w.reserveMark()
 	}
 	go w.makeSegments(next)
 	go w.helper(end)
@@ -525,7 +533,8 @@ func (w *wal) rewriteTail(from, end int64) error {
 }
 
 // maxStage is the largest stage a process has (sizeFor), whatever its
-// memory budget: a ring's end is found within two of it (ringDamaged).
+// memory budget: a ring's end is found within one of it, two where #977's
+// binary wrote it (ringDamaged).
 // A test of a ring of small segments sets it smaller.
 var maxStage = func() int64 { return int64(sizeFor(1 << 62).stage) }
 
@@ -1142,8 +1151,9 @@ func (w *wal) write(ents []*pb.Entry, hs []byte) error {
 		w.iov = append(w.iov, b)
 		off += int64(len(b))
 	}
-	// The stage keeps room for the sync's mark after them: a sync with
-	// none left a ring's end to be found past two stages (ringDamaged).
+	// The stage keeps room for the sync's mark after them, which the next
+	// sync writes first (reserveMark): a sync with none left a ring's end
+	// to be found past the bound (ringDamaged).
 	if off+markRoom-w.done.Load() > w.stageLen-block {
 		return errStageFull
 	}

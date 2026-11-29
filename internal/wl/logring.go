@@ -28,9 +28,13 @@ import (
 // sectors it lost, what the space held before, not the zeros a fresh
 // extent reads back as, so a lost sector no longer tells a torn write from
 // damage. Two rules follow:
-//   - The torn end. One sync is under way at a time, and each sync's last
-//     record (recSynced, appendSynced) says the log is durable up to where
-//     the sync started: what syncs before it wrote. A record that does not
+//   - The torn end. One sync is under way at a time, each durable before
+//     the next starts, and each sync's first record (recSynced, fillMark)
+//     says the log is durable up to where the sync before it ended: the
+//     place that sync left zeroed after its records. A run's first sync
+//     opens with a mark too, which claims the log its start read
+//     (openWALRun). #977's binary wrote it last in the sync, claiming
+//     where the sync started (appendSynced, markFirst). A record that does not
 //     check is damage if a record further on that checks at its offset
 //     says the log is durable past it; else it is where a crash tore the
 //     last sync, and the log ends there (ringDamaged). Records an earlier
@@ -224,17 +228,14 @@ func ringSegs(size int64) int64 {
 	return max(size/segSize, 4)
 }
 
-// appendSynced appends the sync's last record: the log is durable before
-// the sync's start, done (the head of this file). A stage too full for it
-// leaves it out, and the sync claims nothing; it reports whether it
-// appended it. Only the loop calls it.
+// appendSynced appends the sync's last record, as #977's binary did
+// (markFirst false): the log is durable before the sync's start, done (the
+// head of this file). A stage too full for it leaves it out, and the sync
+// claims nothing; it reports whether it appended it. Only the loop calls
+// it.
 func (w *wal) appendSynced() bool {
-	var b [markLen]byte
 	done := w.done.Load()
-	binary.LittleEndian.PutUint32(b[4:], 8)
-	b[8] = recSynced
-	binary.LittleEndian.PutUint64(b[recHead:], uint64(done))
-	binary.LittleEndian.PutUint32(b[:], crc32.Update(recSeed(w.off), castagnoli, b[4:]))
+	b := markAt(w.off, done)
 	if w.off+int64(len(b))-done > w.stageLen-block {
 		return false
 	}
@@ -250,6 +251,17 @@ func (w *wal) appendSynced() bool {
 		clear(w.stage[pos : pos+block-tail])
 	}
 	return true
+}
+
+// markAt is a sync's mark at log offset at that says the log is durable
+// before claim.
+func markAt(at, claim int64) [markLen]byte {
+	var b [markLen]byte
+	binary.LittleEndian.PutUint32(b[4:], 8)
+	b[8] = recSynced
+	binary.LittleEndian.PutUint64(b[recHead:], uint64(claim))
+	binary.LittleEndian.PutUint32(b[:], crc32.Update(recSeed(at), castagnoli, b[4:]))
+	return b
 }
 
 // markFirst has each sync's mark go first in the next sync (fillMark): a
@@ -277,11 +289,7 @@ func (w *wal) fillMark() {
 	if w.hole < 0 {
 		return
 	}
-	var b [markLen]byte
-	binary.LittleEndian.PutUint32(b[4:], 8)
-	b[8] = recSynced
-	binary.LittleEndian.PutUint64(b[recHead:], uint64(w.hole))
-	binary.LittleEndian.PutUint32(b[:], crc32.Update(recSeed(w.hole), castagnoli, b[4:]))
+	b := markAt(w.hole, w.hole)
 	for i, v := w.hole, b[:]; len(v) > 0; {
 		pos := i & (w.stageLen - 1)
 		k := copy(w.stage[pos:], v)

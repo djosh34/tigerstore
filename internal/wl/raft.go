@@ -266,8 +266,11 @@ func (n *node) appendNow(m *pb.Message) error {
 		n.wal.kick()
 		return nil
 	}
-	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.off, resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
-	if !n.wal.inflight && n.wal.done.Load() >= n.wal.off || n.plantedEarlyDurable() {
+	// A job's records end at the log's data, not past the mark a sync
+	// leaves for the next (dataOff): one with no records is durable at
+	// once, as before the mark went first.
+	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.dataOff(), resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
+	if !n.wal.inflight && n.wal.done.Load() >= n.wal.dataOff() || n.plantedEarlyDurable() {
 		n.synced()
 		return nil
 	}
