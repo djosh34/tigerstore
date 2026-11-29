@@ -307,8 +307,17 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 		r := <-got
 		return r[0], int(r[1])
 	}
+	awayServes := func() int {
+		got := make(chan int, 1)
+		l.post(func() error {
+			got <- l.n.stats.awayServes
+			return nil
+		})
+		return <-got
+	}
 	dropPageCache(t, tc.dir)
 	_, before := fetched()
+	servesBefore := awayServes()
 	// All ranges at once, as past-ram's verify reads with eight workers,
 	// while the loop's share is watched.
 	var most atomic.Int64
@@ -375,6 +384,7 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	t.Logf("the %d ranges took %v", keys/100, time.Since(started).Round(time.Millisecond))
 	b, after := fetched()
 	t.Logf("the reads fetched %d values off the loop for %d keys", after-before, keys)
+	t.Logf("the %d ranges were served again %d times as values came", keys/100, awayServes()-servesBefore)
 	if after-before < keys/2 {
 		t.Fatalf("the reads fetched %d values off the loop, want most of the %d", after-before, keys)
 	}
