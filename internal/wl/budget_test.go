@@ -94,25 +94,25 @@ func TestTheBuffersFitTheBudget(t *testing.T) {
 }
 
 // The least budgets of #760's table, with every peer connection's buffers
-// counted, a frame of the largest peer message on each (#781): a cluster
-// of three keeps 124 MiB, and its members that bootstrap it start with at
-// least 157 MiB, room for a learner as well (startFollowers); a learner
-// that joins them starts at the same 157 MiB. A cluster of seven needs
-// 263 MiB.
+// counted, a frame of the largest peer message on each and a snapshot
+// stream to each (#781): a cluster of three keeps 133 MiB, and its members
+// that bootstrap it start with at least 171 MiB, room for a learner as
+// well (startFollowers); a learner that joins them starts at the same
+// 171 MiB. A cluster of seven needs 293 MiB.
 func TestTheLeastBudgetsAreTheTables(t *testing.T) {
 	for _, c := range []struct {
 		followers int
 		mib       int64
-	}{{1, 90}, {2, 124}, {3, 157}, {4, 191}, {5, 227}, {6, 263}} {
+	}{{1, 94}, {2, 133}, {3, 171}, {4, 211}, {5, 252}, {6, 293}} {
 		if got := leastBudget(c.followers); got != c.mib<<20 {
 			t.Errorf("%d followers: a least budget of %d MiB, want %d MiB", c.followers, got>>20, c.mib)
 		}
 	}
-	if got := leastBudget(startFollowers(3, false)); got != 157<<20 {
-		t.Errorf("three voters start with a least budget of %d MiB, want 157 MiB", got>>20)
+	if got := leastBudget(startFollowers(3, false)); got != 171<<20 {
+		t.Errorf("three voters start with a least budget of %d MiB, want 171 MiB", got>>20)
 	}
-	if got := leastBudget(startFollowers(4, true)); got != 157<<20 {
-		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 157 MiB", got>>20)
+	if got := leastBudget(startFollowers(4, true)); got != 171<<20 {
+		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 171 MiB", got>>20)
 	}
 }
 

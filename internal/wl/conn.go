@@ -86,7 +86,17 @@ var (
 	sockBeats   = sockBufs{64 << 10, 32 << 10, 64 << 10, 32 << 10} // heartbeats and votes, either way
 	sockAppsOut = sockBufs{64 << 10, 32 << 10, outBuf, 32 << 10}   // sends appends, reads their answers
 	sockAppsIn  = sockBufs{inBuf, ptBuf, 64 << 10, framePt}        // reads appends, sends their answers
+	// A snapshot stream's two ends (#1007's review): the sender's reads
+	// only its ack, and it sends one frame at a time, flushed; the
+	// receiver's sends only its ack, and reads a frame at a time.
+	sockSnapOut = sockBufs{32 << 10, 32 << 10, snapOutBuf, 32 << 10}
+	sockSnapIn  = sockBufs{64 << 10, 32 << 10, 64 << 10, 4 + snapFrame + maxCipher}
 )
+
+// snapOutBuf is what a snapshot stream's sender sends at once: a frame of
+// snapFrame bytes, its TLS records' overhead, and the room the next
+// record asks before it opens (sock.openRec).
+const snapOutBuf = 4 + snapFrame + (snapFrame/maxPlain+2)*(recOverhead+8) + maxPlain + recOverhead + 8
 
 func newSock(h *handoff, stats *counters) *sock { return newSockOf(h, stats, sockDefault) }
 

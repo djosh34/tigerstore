@@ -331,9 +331,14 @@ func (l *loop) streamSnapshot(mem member, m *pb.Message, f file, size int64) err
 	if err := l.n.sys.blocking(h.fd, snapTimeout); err != nil {
 		return err
 	}
-	s := newSock(h, &counters{})
+	s := newSockOf(h, &counters{}, sockSnapOut)
 	s.put(peerHelloBytes(l.n.id|snapMark, m.GetTo(), l.n.clusterID, ""))
 	putFrame(s, hdr)
+	// Each frame goes out alone, within the send buffer worst counts
+	// (sockSnapOut).
+	if err := flushAll(s); err != nil {
+		return err
+	}
 	buf := make([]byte, snapFrame)
 	for first := true; ; {
 		// A stop ends the stream between frames.
@@ -413,7 +418,7 @@ func readFrame(s *sock) ([]byte, error) {
 		}
 		if avail := s.pw - s.pr; avail >= 4 {
 			l := int(binary.LittleEndian.Uint32(s.pt[s.pr:]))
-			if l > 2*snapFrame {
+			if l > snapFrame {
 				return nil, errRecord
 			}
 			if avail >= 4+l {
@@ -494,6 +499,9 @@ func (l *loop) peerHello(h *handoff) {
 		return
 	}
 	if hello&snapMark != 0 {
+		// Read past its hello, the stream carries a frame of the
+		// snapshot at a time (sockSnapIn).
+		s.resize(sockSnapIn)
 		if err := l.receiveSnapshot(s, hello&^snapMark); err != nil {
 			l.logger.Printf("receive a snapshot from %d: %v", hello&^snapMark, err)
 		}

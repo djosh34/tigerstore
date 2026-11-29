@@ -88,7 +88,11 @@ func (z sizes) worst(budget int64, followers int) int64 {
 func peerSockets() int64 {
 	pt := func(b sockBufs) int64 { return int64(max(b.pt, b.ptMax)) }
 	all := func(b sockBufs) int64 { return int64(b.in+b.out) + pt(b) }
-	return int64(sockAppsOut.in) + pt(sockAppsOut) + 2*all(sockBeats) + all(sockAppsIn)
+	// A leader sends each follower at most one snapshot stream, its
+	// chunk's buffer besides (streamSnapshot); a follower receives one, of
+	// less than one stream sent (sockSnapIn), and sends none.
+	snapshot := all(sockSnapOut) + snapFrame
+	return int64(sockAppsOut.in) + pt(sockAppsOut) + 2*all(sockBeats) + all(sockAppsIn) + snapshot
 }
 
 // keeps reports whether a node with budget bytes keeps it with followers:
@@ -100,14 +104,14 @@ func keeps(budget int64, followers int) bool {
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 124 MiB for a cluster of three. For up to 8 followers
+// with followers: 133 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.
 // The send buffers' floors, a backlog and a message of each follower's,
 // and each follower's connections, a frame of the largest peer message
 // on its appends', do not shrink with the budget, so each follower more
-// needs about 34 MiB more (#760, #781).
+// needs about 40 MiB more (#760, #781).
 func leastBudget(followers int) int64 {
 	b := int64(1 << 20)
 	for !keeps(b, followers) {
