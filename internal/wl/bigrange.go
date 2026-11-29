@@ -146,18 +146,31 @@ func (n *node) bigReady() bool {
 }
 
 // mayPlan reports whether b, not planned yet, may start: one large reply
-// at a time on a connection, and one sorted one at a time on the node,
-// whose sorted keys take memory with the range's keys.
+// at a time on a connection. A sorted one plans with what the others
+// left of selRoom (sortsHeld): it waits behind none, as a client that
+// stops reading held every other sorted Range for good (#981).
 func (n *node) mayPlan(b *bigRange) bool {
 	for _, o := range n.bigs {
 		if o == b {
 			return true
 		}
-		if o.planned && (o.c == b.c || o.sorts && b.req.sortsOther()) {
+		if o.planned && o.c == b.c {
 			return false
 		}
 	}
 	return true
+}
+
+// sortsHeld is what the planned sorted Ranges hold of selRoom: the keys
+// each sends.
+func (n *node) sortsHeld() int64 {
+	var held int64
+	for _, o := range n.bigs {
+		if o.planned {
+			held += int64(cap(o.sorted)) * selKeySize
+		}
+	}
+	return held
 }
 
 // stepBig moves b on. It reports false once b is done, or failed.
@@ -332,7 +345,7 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 			}
 			return true
 		})
-		if room := n.selRoom(); room > 0 && held*selKeySize > room {
+		if room := n.selRoom(); room > 0 && held*selKeySize > room-n.sortsHeld() {
 			n.refuseSortFull(c, s)
 			return false
 		}
