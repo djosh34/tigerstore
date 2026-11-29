@@ -2102,7 +2102,7 @@ func (s *Sim) start(n *node) error {
 	wait := s.rng.Int64N(TickTime)
 	ran := n.ran
 	s.mu.Unlock()
-	if !s.sleep(wait) || !s.ran(ran) {
+	if !s.sleep(wait) || !s.ran(n, ran) {
 		s.mu.Lock()
 		n.starting = false
 		s.mu.Unlock()
@@ -2126,20 +2126,46 @@ func (s *Sim) start(n *node) error {
 	return nil
 }
 
-// ran waits for a node's last process to return from its Run, if it had
-// one: nothing of it then runs on the disk the next one starts from. It
-// reports false if the run ended meanwhile.
-func (s *Sim) ran(ran <-chan struct{}) bool {
+// ran waits for node n's last process to return from its Run, if it had
+// one: nothing of it then runs on the disk the next one starts from. A
+// wait shows in the trace, and one past runEndLimit fails the run, which
+// names the node, rather than a check later on the node left down (#945).
+// It reports false if the run ended or failed meanwhile.
+func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 	if ran == nil {
 		return true
 	}
 	select {
 	case <-ran:
 		return true
+	default:
+	}
+	s.mu.Lock()
+	s.tracef("node %d: its start waits for its last process to end", n.id)
+	from := s.now()
+	s.mu.Unlock()
+	t := time.NewTimer(time.Duration(runEndLimit))
+	defer t.Stop()
+	select {
+	case <-ran:
+		s.mu.Lock()
+		s.tracef("node %d: its last process ended, %s after its start began to wait", n.id, seconds(s.now()-from))
+		s.mu.Unlock()
+		return true
+	case <-t.C:
+		s.mu.Lock()
+		s.fail("node %d: its last process did not return from Run within %s, so the node cannot start again", n.id, seconds(runEndLimit))
+		s.mu.Unlock()
+		return false
 	case <-s.end:
 		return false
 	}
 }
+
+// runEndLimit is how long a start waits for the node's last process to
+// return from its Run: its stop ends what it started, and the simulator
+// cut its network, so seconds are already far past what one takes.
+const runEndLimit = 30 * Second
 
 // refusesDamage reports whether err is recovery refusing a log it read
 // damaged, or a wl node's checkpoint. A segment's header has no checksum of its own, so damage to its
