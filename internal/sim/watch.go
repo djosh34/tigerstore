@@ -349,10 +349,12 @@ func (s *Sim) checkWatches(model *mvcc.Store, res *Result) error {
 			if current && seg.start == 0 && s.endAt-w.restartedAt < watchRestart && len(w.ended) > 0 {
 				continue
 			}
-			if current && seg.start == 0 && s.quorumLostAt > 0 && len(s.live()) == 0 {
-				// The cluster lost its quorum and no node is left to create
-				// it, as a lone voter fenced for good leaves none
-				// (TestScenarios seed 48, #798).
+			if current && seg.start == 0 && s.quorumLostAt > 0 && !slices.ContainsFunc(s.nodes, func(n *node) bool { return !n.out() }) {
+				// The cluster lost its quorum and every member is out,
+				// fenced or not a member, as a lone voter fenced for good
+				// leaves none to create it (TestScenarios seed 48, #798).
+				// A member stopped on rotted data still counts: it may
+				// have served without creating the watch.
 				continue
 			}
 			sg, err := s.decodeSegment(seg)
