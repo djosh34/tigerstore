@@ -32,6 +32,15 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #998's key cap changed both in the fork alone (trace acb60125d77f6460,
+// history f6f2cbf7aa5e1458 before); the aging is unchanged. The fork's
+// nodes run with a drawn memory budget, which each now announces in its
+// member attributes and its checkpoints keep (fieldBudget). Controls on
+// that head: with the field never written and announces() not comparing
+// budgets, the fork gave acb60125d77f6460 again; with the cap's admission
+// check off and the field written, the new hashes. With the field never
+// written but the comparison kept, a node re-announced each second, and
+// the fork moved elsewhere (trace 1b346582c2acf42d).
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +54,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace 084efbb8d499b223 history 5cedcc417380171d"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
