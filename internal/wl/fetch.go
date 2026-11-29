@@ -140,10 +140,11 @@ func (n *node) unpin(r *awayRead) {
 // the store found away as it read the range, and fetches them. It pins
 // them while the values pinned stay within fetchedMax, the share the
 // budget counts; or the range waits unfetched, and is served again as the
-// fetches under way end. A range that waits fits one piece (oneShot),
-// which fits fetchedMax at every budget, and only other ranges' pins turn
-// one away, so the first always gets in. A range served again in
-// takeFetched keeps its pins (requeue), each value pinned once.
+// fetches under way end, holding no pins. A range that waits fits one
+// piece (oneShot), which fits fetchedMax at every budget, and only other
+// ranges' pins turn one away, so the first always gets in. A range served
+// again in takeFetched keeps its pins (requeue), each value pinned once,
+// unless it is turned away.
 func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
 	st := n.st
 	r := awayRead{h: h, msg: bytes.Clone(msg), st: st}
@@ -171,8 +172,12 @@ func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
 		}
 	}
 	if st.pinnedBytes > own && st.pinnedBytes+need > fetchedMax(st.budget) {
-		// Not now: the values it found away are not fetched for it.
+		// Not now: the values it found away are not fetched for it, and it
+		// lets go of those it pinned before. Two ranges served again, each
+		// turned away by the other's pins with no fetch under way, were
+		// served again for good, and the loop with them (#1035's review).
 		st.away = st.away[:len(st.away)-len(away)]
+		n.unpin(&r)
 	} else {
 		st.pin(add)
 		r.pins = append(r.pins, add...)
