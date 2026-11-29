@@ -589,7 +589,10 @@ jobs:
         run: |
           go build -o bin/loadgen ./cmd/loadgen
           go build -o bin/ceiling ./cmd/ceiling
-          git worktree add --detach "$RUNNER_TEMP/candidate" "origin/$CANDIDATE" 2>/dev/null || git worktree add --detach "$RUNNER_TEMP/candidate" "$CANDIDATE"
+          # A branch name or a full SHA: fetched first, as the checkout
+          # need not hold it as a ref.
+          git fetch origin "$CANDIDATE"
+          git worktree add --detach "$RUNNER_TEMP/candidate" FETCH_HEAD
           (cd "$RUNNER_TEMP/candidate" && go build -o "$GITHUB_WORKSPACE/bin/candidate" ./cmd/tigerstore)
           echo "candidate $CANDIDATE $(git -C "$RUNNER_TEMP/candidate" rev-parse HEAD)" | tee commits.txt
       - run: scripts/dev-certs.sh certs
