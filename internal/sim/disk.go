@@ -234,8 +234,8 @@ func (f *file) ReadAll() (b []byte, err error) {
 	return b, err
 }
 
-// Size is the file's length, a disk call as ReadAll is, which reads
-// nothing (simfs.Handle.Size).
+// Size is the file's length, a disk call as ReadAll is, which reads no
+// sector (simfs.Handle.Size).
 func (f *file) Size() (n int64, err error) {
 	err = f.d.call(simfs.OpRead, f.name, func() (err error) {
 		if s, ok := f.f.(interface{ Size() (int64, error) }); ok {
