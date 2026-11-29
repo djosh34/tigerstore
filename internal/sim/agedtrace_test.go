@@ -23,10 +23,15 @@ import (
 // fce32871 the first change is at 885.7 ms, where a client of node 2
 // goes idle with 8 watch streams open, and the next event comes 82 µs
 // earlier.
-// #740's healing fix changed both again (trace e623c32e7a3c42d1, history
-// bc15c49cacf15670 before): a leader no longer sends an append again
-// while the copy before it is unanswered (peerOut.holds), and with that
-// check off the run gave the hashes before.
+// #819 changed both again (trace e623c32e7a3c42d1, history
+// bc15c49cacf15670 before). wl's handshakes take their timeout from the
+// node's context, not Background: a context that can be cancelled
+// selects on its parent's Done, and under gosim each select yields. A
+// node's start waits for its last Run to return: a process's exit closes
+// a channel, which yields, every start after a node's first selects on
+// it, and one whose old process still runs waits. A killed leader's leave
+// ends once the kill cuts its connection to the peer it hands the
+// leadership to, instead of after 5 s.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -40,7 +45,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace a8200292743660d1 history b1e557375d28c514"
+			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
