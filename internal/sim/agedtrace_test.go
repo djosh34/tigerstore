@@ -33,11 +33,12 @@ import (
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
 // #940 and #942 changed both again (trace acb60125d77f6460, history
-// f6f2cbf7aa5e1458 before). A node's stop shuts down the sockets a peer's
-// hello or a snapshot stream blocks on (#940): arming that registers with
-// the node's context, whose select yields under gosim. The goroutines a
-// node starts take a context of their own (#942), so a leader that stops
-// serves through its leave, and their contexts select at other points.
+// f6f2cbf7aa5e1458 before); each moved them on its own branch. #940's stop
+// shuts down the sockets a peer's hello or a snapshot stream blocks on,
+// and #942's goroutines take a context of their own, so a leader that
+// stops serves through its leave. The likely cause, not shown by a run:
+// arming the shutdown registers with the node's context, and the new
+// contexts select at other points, which under gosim yield.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
