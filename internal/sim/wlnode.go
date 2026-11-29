@@ -1013,6 +1013,7 @@ func (s *Sim) wlRefused(n *node, err error) bool {
 // or loseQuorum found no place for damage. The lock is held.
 func (s *Sim) fence(n *node, why, detail string) {
 	n.fenced = true
+	n.fences = append(n.fences, s.now())
 	n.why = why
 	s.stats.Fenced++
 	s.lastFenceAt = s.now()

@@ -38,9 +38,15 @@ func (s *Sim) checkLive(res *Result) error {
 			// elect another (seed 50214159).
 			continue
 		}
-		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3 || goneWith(r.Err)) {
+		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3) {
 			// The node was fenced for good; a real client moves on to
 			// another endpoint.
+			continue
+		}
+		if cutOff(r.Err) && s.nodes[r.Node].fencedDuring(r.Call, r.Return) {
+			// It was in flight when the node's process ended at its
+			// fence, whether an operator replaced the node since or not
+			// (#965).
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -483,12 +489,18 @@ const (
 	busyShare   = 0.05
 )
 
-// goneWith reports whether err is how a call in flight ends when its
+// cutOff reports whether err is how a call in flight ends when its
 // node's process does: lost, or canceled, as the simulator cancels the
 // process's calls and closes its connection when Run returns, in either
 // order (#965). The clients cancel none of their own.
-func goneWith(err error) bool {
+func cutOff(err error) bool {
 	return errors.Is(err, errConnLost) || status.Code(err) == codes.Canceled
+}
+
+// fencedDuring reports whether node n was fenced while a call from call
+// to ret was in flight: after it began, and by the time it returned.
+func (n *node) fencedDuring(call, ret int64) bool {
+	return slices.ContainsFunc(n.fences, func(t int64) bool { return call < t && t <= ret })
 }
 
 func isRejection(err error) bool {

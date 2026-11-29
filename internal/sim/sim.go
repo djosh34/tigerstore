@@ -542,6 +542,10 @@ type node struct {
 	// operator replaces it (replace), after which it joins the cluster
 	// as a new member.
 	corrupted, fenced, joins bool
+	// fences are the times the node was fenced, kept when an operator
+	// replaces it: a call in flight at one was cut off by its process's
+	// end (checkLive, #965).
+	fences []int64
 	// catchUp, for a member an operator added in a fenced node's place,
 	// is the entry it must apply before the end of stalls[catchUpWin] is
 	// set, 0 once it did.
