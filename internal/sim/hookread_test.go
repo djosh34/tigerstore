@@ -93,11 +93,7 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 		// disk once synced, not from the stage (wal.durableEnd).
 		var wg sync.WaitGroup
 		for i := range 16 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				put(fmt.Sprint(i, strings.Repeat("b", 2<<10)))
-			}()
+			wg.Go(func() { put(fmt.Sprint(i, strings.Repeat("b", 2<<10))) })
 		}
 		wg.Wait()
 		time.Sleep(2 * time.Second)
