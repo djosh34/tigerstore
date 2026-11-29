@@ -129,6 +129,15 @@ func TestSyncsPerWrite(t *testing.T) {
 			if d.stateOnly > max(w, d.applied) {
 				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes and %d entries applied, want one an entry at most", name, i+1, d.stateOnly, w, d.applied)
 			}
+			// A follower acks the entries of an append once a sync made
+			// them durable: it synced entries at least once in the writes.
+			// How often depends on the load, as an append that comes while
+			// the last one's sync runs takes the next sync with it, so the
+			// test asks for one, not a share. One that acked its entries
+			// unsynced took no sync for them and passed (#990).
+			if entries == 0 {
+				t.Errorf("%s, node %d: no sync for entries in %d writes, want one at least", name, i+1, w)
+			}
 		}
 	}
 	put := func(key string) time.Duration {
