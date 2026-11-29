@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -286,6 +287,98 @@ func TestAWatchCatchesUpWithAPageCacheThatHoldsNothing(t *testing.T) {
 		}
 	}
 	t.Fatalf("the watch from revision %d caught up %d of %d events in 30 s", first, got, 2*keys)
+}
+
+// TestEachValueARangeWaitsForIsFetchedOnce is #913: ranges that wait
+// for values read off the loop, more of them at once than the loop keeps
+// (fetchedMax, 4.5 MiB at a budget of 144 MiB), with a page cache that
+// holds nothing. A value fetched for a range that waited was let go of
+// past fetchedMax before the range was served, and the range fetched it
+// again; #913's profile has each value fetched 14 to 19 times. Each is
+// read from the disk once now: the bytes the reads that wait take are at
+// most the values' own.
+func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
+	c := newSimCluster(t)
+	c.budget = 144 << 20
+	for i := range 3 {
+		c.start(t, i)
+	}
+	cli := c.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for {
+		if _, err := cli.Put(ctx, "/leader", "v"); err == nil {
+			break
+		} else if ctx.Err() != nil {
+			t.Fatalf("no leader took a put: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// 131 MB, past the records the nodes keep at this budget.
+	const keys, size, per = 8000, 16 << 10, 100
+	value := func(i int) string { return fmt.Sprintf("%04d", i) + strings.Repeat("v", size) }
+	for i := range keys {
+		if _, err := cli.Put(ctx, fmt.Sprintf("/f/%04d", i), value(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli1, err := clientv3.New(clientv3.Config{
+		Endpoints: []string{"n1:2379"}, TLS: c.tls(false), Logger: zap.NewNop(),
+		DialOptions:        []grpc.DialOption{grpc.WithContextDialer(c.nw.Dial)},
+		MaxCallRecvMsgSize: 1 << 30,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cli1.Close() }()
+	// The reads that wait for the disk are counted, once the nodes'
+	// checkpoints of the puts, which read the log too, are done.
+	var read atomic.Int64
+	c.os.SetOnPread(func(n int) { read.Add(int64(n)) })
+	t.Cleanup(func() { c.os.SetOnPread(nil) })
+	for quiet := 0; quiet < 3; {
+		read.Store(0)
+		time.Sleep(200 * time.Millisecond)
+		if quiet++; read.Load() > 0 {
+			quiet = 0
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the nodes still read the disk: %v", ctx.Err())
+		}
+	}
+	read.Store(0)
+	// No read that must not wait finds its bytes in the page cache.
+	c.os.SetUncached(func() bool { return true })
+	t.Cleanup(func() { c.os.SetUncached(nil) })
+	errs := make(chan error, keys/per)
+	for first := 0; first < keys; first += per {
+		go func() {
+			r, err := cli1.Get(ctx, fmt.Sprintf("/f/%04d", first), clientv3.WithRange(fmt.Sprintf("/f/%04d", first+per)), clientv3.WithSerializable())
+			for err != nil && strings.Contains(err.Error(), "too many requests") && ctx.Err() == nil {
+				time.Sleep(20 * time.Millisecond)
+				r, err = cli1.Get(ctx, fmt.Sprintf("/f/%04d", first), clientv3.WithRange(fmt.Sprintf("/f/%04d", first+per)), clientv3.WithSerializable())
+			}
+			if err == nil && len(r.Kvs) != per {
+				err = fmt.Errorf("the range from /f/%04d read %d keys, want %d", first, len(r.Kvs), per)
+			}
+			for j := 0; err == nil && j < len(r.Kvs); j++ {
+				if string(r.Kvs[j].Value) != value(first+j) {
+					err = fmt.Errorf("%s reads back as %d bytes, not its value", r.Kvs[j].Key, len(r.Kvs[j].Value))
+				}
+			}
+			errs <- err
+		}()
+	}
+	for range keys / per {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	values := int64(keys * len(value(0)))
+	t.Logf("the ranges read %d bytes from the disk for %d bytes of values", read.Load(), values)
+	if got := read.Load(); got > values {
+		t.Errorf("the ranges read %d bytes from the disk for %d bytes of values: %.1f times each", got, values, float64(got)/float64(values))
+	}
 }
 
 // isolate cuts host off the network, until heal.

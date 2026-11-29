@@ -58,6 +58,8 @@ type OS struct {
 	// uncached, if set, says that a PreadNoWait finds its bytes out of
 	// the page cache, which the simulator does not have otherwise.
 	uncached atomic.Pointer[func() bool]
+	// onPread, if set, is told the bytes each Pread reads.
+	onPread atomic.Pointer[func(n int)]
 }
 
 // SetUncached makes f say which PreadNoWait calls find their bytes out
@@ -68,6 +70,16 @@ func (o *OS) SetUncached(f func() bool) {
 		return
 	}
 	o.uncached.Store(&f)
+}
+
+// SetOnPread has f told the bytes each Pread reads, the reads that wait
+// for the disk; nil, none.
+func (o *OS) SetOnPread(f func(n int)) {
+	if f == nil {
+		o.onPread.Store(nil)
+		return
+	}
+	o.onPread.Store(&f)
 }
 
 // New returns an empty table.
@@ -344,6 +356,14 @@ func (n *Node) Truncate(path string, size int64) error {
 }
 
 func (o *OS) Pread(fd int, p []byte, off int64) (int, error) {
+	k, err := o.pread(fd, p, off)
+	if count := o.onPread.Load(); count != nil {
+		(*count)(k)
+	}
+	return k, err
+}
+
+func (o *OS) pread(fd int, p []byte, off int64) (int, error) {
 	f, err := o.file(fd)
 	if err != nil {
 		return 0, err
@@ -361,7 +381,7 @@ func (o *OS) PreadNoWait(fd int, p []byte, off int64) (int, error) {
 	if f := o.uncached.Load(); f != nil && (*f)() {
 		return 0, unix.EAGAIN
 	}
-	return o.Pread(fd, p, off)
+	return o.pread(fd, p, off)
 }
 
 func (o *OS) Pwrite(fd int, p []byte, off int64) (int, error) {

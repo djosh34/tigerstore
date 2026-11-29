@@ -374,8 +374,16 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	}
 	t.Logf("the %d ranges took %v", keys/100, time.Since(started).Round(time.Millisecond))
 	b, after := fetched()
+	t.Logf("the reads fetched %d values off the loop for %d keys", after-before, keys)
 	if after-before < keys/2 {
 		t.Fatalf("the reads fetched %d values off the loop, want most of the %d", after-before, keys)
+	}
+	// Each value is fetched once (#913): a value fetched for a range that
+	// waits stays until the range's reply goes out. Let go before, past
+	// fetchedMax, the range that needed it fetched it again, 14 to 19
+	// times each in #913's profile.
+	if after-before > keys {
+		t.Errorf("the reads fetched %d values off the loop for %d keys: some more than once", after-before, keys)
 	}
 	if m := max(most.Load(), b); m > fetchedMax(budget) {
 		t.Fatalf("the loop kept %d bytes of values fetched, past its share of %d", m, fetchedMax(budget))

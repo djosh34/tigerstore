@@ -153,6 +153,11 @@ type node struct {
 	// Ranges that wait for values read off the loop, and the places of
 	// the values fetches read (fetch.go).
 	awayReads []awayRead
+	// While reserving, takeFetched serves the ranges that waited again, and
+	// requeue is the one it serves: awaitValues keeps its pins, and leaves
+	// the fetch to the end of the loop.
+	reserving bool
+	requeue   *awayRead
 	fetching  map[int64]bool
 	// bigs are the range replies sent in pieces (bigrange.go).
 	bigs []*bigRange
