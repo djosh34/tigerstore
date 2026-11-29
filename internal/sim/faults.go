@@ -283,8 +283,8 @@ func (s *Sim) stallLeader() {
 	}
 }
 
-// deposeLeader pauses the node that leads now for 2 s, and 5 s later
-// again until healing (Config.DeposeLeaderAt).
+// deposeLeader pauses the node that leads now for 2 s, and 7 s after
+// that pause began, again until healing (Config.DeposeLeaderAt).
 func (s *Sim) deposeLeader() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

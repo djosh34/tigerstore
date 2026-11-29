@@ -37,10 +37,11 @@ func wlStalledLeaderConfig(seed uint64) Config {
 
 // wlDeposedLeaderConfig runs wl nodes with no faults but the leader at
 // 5 s paused for 2 s, which deposes it, and then, a follower, paused from
-// 12 s until healing at 25 s, far past the clients' leases' TTL (at most
-// maxTTL): a node that expires leases on its own clock as a follower
-// (B10), which only a deposed leader does, revokes them as it resumes,
-// and applies the log to another state than the others.
+// 12 s until healing at 25 s. Only a deposed leader keeps lease deadlines
+// as a follower, so the deposition is what B10 needs: a node that then
+// expires a lease on its own clock applies the log to another state than
+// the others. Some seeds catch it before the second pause; that pause,
+// past every lease's TTL (at most maxTTL), gives the run more chances.
 func wlDeposedLeaderConfig(seed uint64) Config {
 	cfg := DefaultConfig(seed)
 	cfg.FormUnderFaults = true
