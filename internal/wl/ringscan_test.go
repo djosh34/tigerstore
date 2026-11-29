@@ -80,11 +80,13 @@ func segs(t *testing.T, dir string) (read func() [][]byte, write func([][]byte))
 // A record torn at any byte, and every byte after it lost, ends the log
 // before it; a record damaged at any byte, with the next sync's mark kept,
 // is damage, and the scan says so. The scan reads a segment a chunk at a
-// time (#915), here 100 bytes, so that the tears and the damage fall at
-// every place against a chunk's end and the segments' end.
+// time (#915), here 64 bytes, so that the tears and the damage fall at
+// every place against a chunk's end and the segments' end, and the mark
+// that claims past them across a chunk's end too: found only through the
+// tail ringDamaged keeps at the seam (#975's review).
 func TestARingRecordTornOrDamagedAtAnyByteIsReadAsBefore(t *testing.T) {
 	wasSeg, wasChunk := segSize, segChunk
-	segSize, segChunk = 4<<10, 100
+	segSize, segChunk = 4<<10, 64
 	t.Cleanup(func() { segSize, segChunk = wasSeg, wasChunk })
 	dir, start, end, markEnd, last := tornRing(t)
 	read, write := segs(t, dir)

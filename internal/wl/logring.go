@@ -306,17 +306,16 @@ var markRoom int64 = markLen
 
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
 // at offset off on, whose first record does not check, read from segment k
-// up to at, where seg goes on (none past b when k is math.MaxInt64-1),
-// read a chunk at a time into chunk. It
+// up to at, where seg goes on (none past b when k is math.MaxInt64-1). It
 // is nil unless a sync's mark further on says the log is durable past
 // off: then a crash cannot have torn it, and the log is damaged (the head
 // of this file). The rest of segment k and the segments after it are read
-// a chunk at a time (#915). From bounded on, they are read up to two
-// stages past off: the helper writes one sync at a time, of a stage at
-// most, each durable before the next starts, and each ends in a mark that
-// claims the one before it. So a crash leaves nothing durable a stage past
-// a record it tore, and a record that completed is claimed by the next
-// sync's mark, within two stages (#915's write order, on the issue).
+// a chunk at a time into chunk (#915). From bounded on, they are read up
+// to two stages past off: the helper writes one sync at a time, of a stage
+// at most, each durable before the next starts, and each ends in a mark
+// that claims the one before it. So a crash leaves nothing durable a stage
+// past a record it tore, and a record that completed is claimed by the
+// next sync's mark, within two stages (#915's write order, on the issue).
 // Before bounded, a binary before #915's may have written the log, whose
 // syncs left out their marks in a stage too full for them, any number in
 // a row: they are read to the ring's end (marked).
@@ -371,7 +370,9 @@ func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *s
 		}
 		base := k * segSize
 		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
-		_ = next.close()
+		if cerr := next.close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
 			return err
 		}
