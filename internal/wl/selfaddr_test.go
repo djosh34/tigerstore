@@ -19,6 +19,8 @@ func TestAMemberAtThisNodesOwnAddressIsDialed(t *testing.T) {
 	n := &node{id: 1, members: []member{{id: 1, peerURLs: x}, {id: 2, peerURLs: x}}}
 	l := &loop{n: n, ctx: ctx, dials: map[uint64]*dialer{}, peerTLS: &tls.Config{MinVersion: tls.VersionTLS13}}
 	l.syncDials()
+	// Its two dial goroutines end at once, on the ended context.
+	l.goes.Wait()
 	if l.dials[2] == nil {
 		t.Fatal("member 2, at the address node 1's list names as its own, is not dialed")
 	}
