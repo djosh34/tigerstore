@@ -33,8 +33,9 @@ import (
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
 // #781's smaller buffers of the peers' heartbeat connections and of what
-// they send on the others changed the trace (TRACE_OLD before): their
-// reads and writes take other sizes. CAUSE_LINE
+// they send on the others changed the trace (acb60125d77f6460 before): their
+// reads and writes take other sizes. With main's buffers, on
+// 5df56ee1, the trace is main's; the history does not change.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -48,7 +49,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace 420e89f2ec53358e history f6f2cbf7aa5e1458"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
