@@ -792,3 +792,48 @@ func TestARingTakesRequestsOfHalfItsSize(t *testing.T) {
 		takenWithin(t, c, "/half/after", "v", fmt.Sprintf("a put through node %d after the refusals", i+1))
 	}
 }
+
+// TestARingTooSmallForTheRequestLimitIsRefused is #949: the request limit
+// was half each node's own ring, so a node whose ring was larger than a
+// follower's took an entry the follower could never hold, and the
+// follower stayed behind for good. The limit is now --max-request-bytes,
+// one for the cluster, and a ring that does not hold two of it is refused
+// at start, by the config and, for a ring formatted before, as the log
+// opens: a ring of eight segments of 16 KiB takes a limit of 64 KiB, and
+// neither 64 KiB and a byte nor etcd's 1.5 MiB.
+func TestARingTooSmallForTheRequestLimitIsRefused(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	ring := int64(ringMinSegs) * segSize
+	for _, c := range []struct {
+		limit int
+		bad   bool
+	}{{int(ring / 2), false}, {int(ring/2) + 1, true}, {0, true}} {
+		cfg := startConfig([]Member{{ID: 1}}, false, 0)
+		cfg.LogRing, cfg.MaxRequestBytes = ring, c.limit
+		if err := cfg.check(); errors.Is(err, errConfig) != c.bad {
+			t.Errorf("a ring of %d bytes with a request limit of %d: %v", ring, c.limit, err)
+		}
+	}
+	// A ring formatted before keeps its size: a start that asks for a
+	// larger one, with etcd's limit, finds the small one, and is refused.
+	tc := newTestClusterWith(t, func(tc *testCluster) { tc.logRing = ring })
+	takenWithin(t, tc.clientOf(t, tc.endpoints[0]), "/cap/before", "v", "a put before the restart")
+	tc.stopNode(t, 0)
+	tc.config = func(c *Config) {
+		if c.Name == "n1" {
+			c.LogRing, c.MaxRequestBytes = 4<<20, 0
+		}
+	}
+	tc.startNode(t, 0)
+	select {
+	case err := <-tc.stopped[0]:
+		tc.cancels[0] = nil
+		if !errors.Is(err, errConfig) || !strings.Contains(err.Error(), "too small for requests") {
+			t.Fatalf("a start on a ring of %d bytes formatted before, with etcd's request limit: %v; want it refused", ring, err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("a start on a ring of %d bytes formatted before, with etcd's request limit, still runs after 30 s", ring)
+	}
+}

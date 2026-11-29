@@ -115,9 +115,12 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// log, as main's node cleans within it.
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
 		LogRing: s.ringSize(),
-		Logger:  log.New(&nodeLog{s: s, n: n}, "", 0),
-		Sys:     s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
-		Hooks:   &wlHooks{s: s, p: p},
+		// One request limit for every node, which the run's ring holds two
+		// of (wl's ringTakes, #949): 64 KiB on the fewest segments.
+		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/2)),
+		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
+		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
+		Hooks:           &wlHooks{s: s, p: p},
 	}
 	conn, err := grpc.NewClient(
 		"passthrough:///"+s.hostName(n.idx)+":2379",
@@ -178,6 +181,9 @@ const wlRingFree = 64 * 16 << 10
 // TestKubernetesLoad did too little to test anything (main's race-sim on
 // ae01b0a4).
 func (s *Sim) ringSize() int64 {
+	if s.cfg.ring > 0 {
+		return s.cfg.ring
+	}
 	if b := s.cfg.Faults.DiskBudget; b > 0 {
 		return max(b/2, wlRing)
 	}

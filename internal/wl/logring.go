@@ -624,20 +624,25 @@ func (n *node) alarmRefusal(kind uint8, msg []byte) error {
 }
 
 // requestLimit is the largest request this node takes, and the most a
-// batch grows to (batchApart): etcd's maxRequestBytes, or half the log's
-// ring when that is less, as on the simulator's and the tests' small
-// rings. So the largest entry, a batch, or one request with its framing,
-// fits the ring once a cut gave back the rest of it, and a request larger
-// is refused at once as too large, as etcd refuses one past its
-// --max-request-bytes. Before, it was refused as busy for good, and
-// before #814 its append waited for room for good (#797). A ring of real
-// segments, of at least 512 MiB, takes etcd's limit.
-func (n *node) requestLimit() int {
-	limit := cmp.Or(n.maxRequest, maxRequestBytes)
-	if w := n.wal; w != nil && w.ring != nil {
-		return int(min(int64(limit), w.ring.segs*w.ring.segSize/2))
+// batch grows to (batchApart): --max-request-bytes (Config.MaxRequestBytes),
+// etcd's 1.5 MiB by default. A request larger is refused at once as too
+// large, as etcd refuses one. Every member's ring holds two of it at
+// least, or the member is refused at start (ringTakes), so the largest
+// entry fits every member's ring once a cut gave back the rest of it.
+// The limit is the cluster's when every member is given the same, as
+// etcd's is. It was half the node's own ring, so a node whose ring was
+// larger than a follower's took an entry the follower could never hold,
+// and the follower stayed behind for good (#949).
+func (n *node) requestLimit() int { return cmp.Or(n.maxRequest, maxRequestBytes) }
+
+// ringTakes refuses a log ring of ring bytes too small for two requests of
+// limit bytes, the largest entry and the rest of the ring a cut gives back
+// before it: a node with it would hold no entry its peers take (#949).
+func ringTakes(ring int64, limit int) error {
+	if ring < 2*int64(limit) {
+		return fmt.Errorf("%w: a log ring of %d bytes is too small for requests of up to %d bytes, which it must hold two of; set --max-request-bytes to at most %d, the same on every member", errConfig, ring, limit, ring/2)
 	}
-	return limit
+	return nil
 }
 
 // txnOps is the most operations a Txn may have: --max-txn-ops.

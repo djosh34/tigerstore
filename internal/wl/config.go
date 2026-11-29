@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -176,6 +177,8 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: no logger", errConfig)
 	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > MaxRequestBytes:
 		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, MaxRequestBytes)
+	case logRing(c) > 0 && ringTakes(ringSegs(logRing(c))*segSize, cmp.Or(c.MaxRequestBytes, maxRequestBytes)) != nil:
+		return ringTakes(ringSegs(logRing(c))*segSize, cmp.Or(c.MaxRequestBytes, maxRequestBytes))
 	case c.MaxTxnOps < 0:
 		return fmt.Errorf("%w: a Txn limit of %d operations", errConfig, c.MaxTxnOps)
 	}

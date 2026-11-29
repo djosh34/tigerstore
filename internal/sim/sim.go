@@ -201,6 +201,11 @@ type Config struct {
 	// long before it is served, the cold restarts' too: a slow snapshot
 	// (TestColdRestartWaitsOnASlowSnapshot).
 	snapshotWait int64
+	// ring, if set, is the nodes' log ring in place of the one the disk
+	// budget sizes (ringSize): a cold restart, which has no faults and no
+	// budget, starts the nodes on its run's rings, and with their request
+	// limit (#949).
+	ring int64
 	// ckptCreateFaults makes every disk fault EIO on the next creation of
 	// a checkpoint file, and every such creation take 50 ms; killLosses
 	// makes every crash a kill followed by a power loss; syncFaultExits

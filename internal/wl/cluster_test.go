@@ -68,7 +68,9 @@ type testCluster struct {
 	members []Member
 	ids     []uint64
 	joins   []bool
-	// logRing is each node's Config.LogRing, 0 for no ring.
+	// logRing is each node's Config.LogRing, 0 for no ring; a test that
+	// gives some nodes larger rings keeps it the smallest, which sizes the
+	// cluster's request limit.
 	logRing int64
 	// budget is each node's MemoryBudget, 0 for none.
 	budget int64
@@ -175,6 +177,11 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		// No ring but where a test asks for one: tests never format the
 		// quota's 2 GiB (#602's ruling).
 		LogRing: cmp.Or(tc.logRing, -1),
+	}
+	if tc.logRing > 0 {
+		// One request limit for the cluster, which its smallest ring,
+		// tc.logRing, holds two of (ringTakes, #949).
+		cfg.MaxRequestBytes = int(min(MaxRequestBytes, tc.logRing/2))
 	}
 	cfg.Members = tc.members
 	var err error
