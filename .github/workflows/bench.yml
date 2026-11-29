@@ -94,6 +94,9 @@ on:
       ladder_control:
         description: "#917 only: streams per connection of the control on the bench's own ring"
         default: "256 128"
+      ladder_seeds:
+        description: "#917 only: the ladder's seeds; for k8s, they draw the cluster's shape"
+        default: "94125874"
 
 jobs:
   plan:
@@ -611,7 +614,7 @@ jobs:
           LAYOUT: 3 0 1 2
           TARGETS: candidate
           MODES: max
-          SEEDS: "94125874"
+          SEEDS: ${{ inputs.ladder_seeds }}
           REPS: "1"
           BENCH_GOMEMLIMIT: 3GiB
           BENCH_FLAGS: --memory-budget-bytes 3221225472

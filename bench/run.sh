@@ -148,9 +148,14 @@ if [ "$workload" = list ]; then
 	# shown where its max lies yet.
 fi
 # FIXED_STREAMS (#917's ladder): a fixed load of 6 connections x that many
-# streams, no ramp.
+# streams, no ramp; for k8s, its own 3 connections and 64 copies of the
+# recorded cluster at that many streams a connection.
 if [ -n "${FIXED_STREAMS:-}" ]; then
-	concurrency=(-conns 6 -streams "$FIXED_STREAMS")
+	if [ "$workload" = k8s ]; then
+		concurrency=(-conns 3 -streams "$FIXED_STREAMS" -copies 64 -traces "$traces")
+	else
+		concurrency=(-conns 6 -streams "$FIXED_STREAMS")
+	fi
 	ramp=()
 fi
 if [ "$workload" = delete ]; then
