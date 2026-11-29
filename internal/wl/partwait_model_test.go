@@ -87,7 +87,12 @@ type mClient struct {
 	outbox  []byte
 	// stalled until stallEnd: it sends nothing; stalledTo is when its
 	// last stall ended.
-	stalled             bool
+	stalled bool
+	// hog: in the many-clients profile, it keeps four Puts of 32 KiB
+	// under way; a client that is not one makes one small Put at a time,
+	// and thinks until thinkUntil after each.
+	hog                 bool
+	thinkUntil          time.Time
 	stallEnd, stalledTo time.Time
 	stalls              int
 }
@@ -104,7 +109,9 @@ type readHalfModel struct {
 	lent      int64
 	stallTime time.Duration
 	lastTurn  *client
-	most      time.Duration
+	// many is the many-clients profile (TestTheReadHalfModelManyClients).
+	many bool
+	most time.Duration
 	// overBy is how far the call furthest past its bound went past it
 	// (callBound), and overCall that call.
 	overBy   time.Duration
@@ -112,20 +119,29 @@ type readHalfModel struct {
 	steps    int
 }
 
-func runReadHalfModel(t *testing.T, seed uint64) {
+func runReadHalfModel(t *testing.T, seed uint64) { runModel(t, seed, false) }
+
+// runModel runs the model of seed; many is the many-clients profile.
+func runModel(t *testing.T, seed uint64, many bool) {
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	n, _ := testNode(t)
 	n.now = time.Unix(1_700_000_000, 0)
 	budgets := []int64{128 << 20, 256 << 20, 1 << 30}
 	n.sizes, n.maxStreams = sizeFor(budgets[rng.IntN(len(budgets))]), defaultMaxStreams
+	if many {
+		n.sizes = sizeFor(128 << 20)
+	}
 	n.sideReqs, n.sideCalls = map[handle][]byte{}, nil
-	m := &readHalfModel{t: t, rng: rng, n: n, l: &loop{n: n}}
+	m := &readHalfModel{t: t, rng: rng, n: n, l: &loop{n: n}, many: many}
 	k := 2 + rng.IntN(10)
+	if many {
+		k = 32 + rng.IntN(33)
+	}
 	for i := range k {
 		c := newClient(&handoff{fd: -1, plain: true}, n)
 		c.idx, c.gen = i, 1
 		n.socks, n.gens = append(n.socks, c), append(n.gens, 1)
-		mc := &mClient{c: c, byID: map[uint32]*mStream{}, nextID: 1, connWin: initialWindow, init: 65535}
+		mc := &mClient{c: c, byID: map[uint32]*mStream{}, nextID: 1, connWin: initialWindow, init: 65535, hog: many && i < 8}
 		mc.enc = hpack.NewEncoder(&mc.encBuf)
 		mc.dec = hpack.NewDecoder(4096, func(f hpack.HeaderField) {
 			if f.Name == "grpc-status" {
@@ -243,6 +259,7 @@ func (m *readHalfModel) step(live bool) {
 		m.drain(mc)
 	}
 	m.lineAhead()
+	m.progress()
 	if os.Getenv("DBG739GAP") != "" && n.inTurn == nil && len(n.waiting) > 0 && m.steps%25 == 0 {
 		for _, c := range n.waiting {
 			if c == nil {
@@ -296,6 +313,10 @@ func (m *readHalfModel) events() {
 // open starts calls on mc's connection now and then.
 func (m *readHalfModel) open(mc *mClient) {
 	rng := m.rng
+	if m.many {
+		m.openMany(mc)
+		return
+	}
 	if len(mc.streams) >= 12 || rng.IntN(6) != 0 {
 		return
 	}
@@ -309,6 +330,27 @@ func (m *readHalfModel) open(mc *mClient) {
 	default:
 		s.msg = 300<<10 + rng.IntN(maxMsg-300<<10+1)
 	}
+	m.startCall(mc, s)
+}
+
+// openMany starts the many-clients profile's calls, as #735's test makes
+// them: a hog keeps four Puts of 32 KiB under way; another client makes
+// one Put of up to 8 KiB at a time, thinking up to 50 ms after each.
+func (m *readHalfModel) openMany(mc *mClient) {
+	switch {
+	case mc.hog && len(mc.streams) < 4:
+		s := &mStream{id: mc.nextID, start: m.n.now, msg: 32 << 10}
+		mc.nextID += 2
+		m.startCall(mc, s)
+	case !mc.hog && len(mc.streams) == 0 && !m.n.now.Before(mc.thinkUntil):
+		s := &mStream{id: mc.nextID, start: m.n.now, msg: 1 + m.rng.IntN(8<<10)}
+		mc.nextID += 2
+		m.startCall(mc, s)
+	}
+}
+
+// startCall sends the HEADERS of call s of mc.
+func (m *readHalfModel) startCall(mc *mClient, s *mStream) {
 	path := "/etcdserverpb.KV/Put"
 	if s.side {
 		path = "/v3lockpb.Lock/Lock"
@@ -487,6 +529,7 @@ func (m *readHalfModel) finish(mc *mClient, sid uint32, refused bool) {
 		return
 	}
 	s.done, s.refused, s.end = true, refused, m.n.now
+	mc.thinkUntil = m.n.now.Add(time.Duration(m.rng.IntN(50)) * time.Millisecond)
 	if refused && !s.reset && !mc.stalled && !mc.stalledTo.After(s.start) {
 		m.dump()
 		m.t.Fatalf("stream %d (side %v, %d of %d sent) of a client that did not stall was refused", sid, s.side, s.sent, 5+s.msg)
@@ -611,6 +654,42 @@ func (m *readHalfModel) lineAhead() {
 		}
 		for _, s := range mc.streams {
 			s.ahead = max(s.ahead, p)
+		}
+	}
+}
+
+// TestTheReadHalfModelManyClients runs the model in the shape of #735's
+// test, where the cluster tests starve and the default profile does not:
+// 32 to 64 clients at 128 MiB, whose read half holds 5 clients' buffers;
+// 8 hogs keep four Puts of 32 KiB under way, and the others make one small
+// Put at a time with think time, giving their buffers back and taking them
+// again. Every client makes progress: no call of a client that never
+// stalled stays open past the cluster tests' client timeout of 30 s.
+func TestTheReadHalfModelManyClients(t *testing.T) {
+	cases := 8
+	if v, err := strconv.Atoi(os.Getenv("TIGERSTORE_MODEL_CASES")); err == nil {
+		cases = v
+	}
+	first := uint64(1)
+	if v, err := strconv.ParseUint(os.Getenv("TIGERSTORE_MODEL_SEED"), 10, 64); err == nil {
+		first, cases = v, 1
+	}
+	for seed := first; seed < first+uint64(cases); seed++ {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) { runModel(t, seed, true) })
+	}
+}
+
+// progress fails the run once a call of a client that never stalled has
+// been open past the cluster tests' client timeout.
+func (m *readHalfModel) progress() {
+	for _, mc := range m.clients {
+		if mc.stalls > 0 {
+			continue
+		}
+		for _, s := range mc.streams {
+			if !s.done && m.n.now.Sub(s.start) > 30*time.Second {
+				m.t.Fatalf("client %d (hog %v) made no progress: its call %d, %d of %d bytes sent, open %v", mc.c.idx, mc.hog, s.id, s.sent, 5+s.msg, m.n.now.Sub(s.start))
+			}
 		}
 	}
 }
