@@ -450,7 +450,7 @@ func TestSelfRemovalDrainDoesNotCheckpoint(t *testing.T) {
 }
 
 func TestSelfRemovalBarrierDoesNotChangeOtherMembershipWork(t *testing.T) {
-	for _, mode := range []string{"follower", "other-member", "single-voter", "update", "corrupt"} {
+	for _, mode := range []string{"learner", "other-member", "single-voter", "update", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			n := gateNode(t)
 			n.rn, n.lead = newTestRawNode(t), n.id
@@ -460,8 +460,11 @@ func TestSelfRemovalBarrierDoesNotChangeOtherMembershipWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch mode {
-			case "follower":
+			case "learner":
+				// A voter that does not lead fences its removal too
+				// (TestARemovedFollowerWaitsForTheLeadersNotice).
 				n.lead = 2
+				n.members[0].learner = true
 			case "other-member":
 				cc.NodeId = new(uint64(3))
 			case "single-voter":
@@ -691,5 +694,81 @@ func TestAReplayWithoutItsRemovalStopsOnTheNoticesKept(t *testing.T) {
 	}
 	if !errors.Is(n.stopErr, ErrRemoved) {
 		t.Fatal("a replay that ended without its removal did not stop on the notice kept")
+	}
+}
+
+// TestARemovedFollowerWaitsForTheLeadersNotice is #950: of two voters, the
+// follower learns its removal's commit and applies it while the leader's
+// own commit is not durable yet, so the leader has not applied it (#823).
+// The follower must not stop: if the leader crashes then, it starts again
+// with both voters and needs the follower's vote. It fences the removal
+// until the leader, having applied it, says so.
+func TestARemovedFollowerWaitsForTheLeadersNotice(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	n.rn, n.lead = newTestRawNode(t), 2
+	n.applied = 8
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
+	if err := n.storageApply(removalApply(t, n.id)); err != nil {
+		t.Fatalf("a removed follower stopped at its removal's apply: %v", err)
+	}
+	if n.selfRemoval.apply == nil || n.selfRemoval.ready || n.removed[n.id] {
+		t.Fatal("a removed follower applied its removal before the leader knew the commit")
+	}
+	n.removalNotice(2)
+	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
+		t.Fatalf("the leader's notice did not release the follower's removal: %v", err)
+	}
+}
+
+// TestAFencedFollowerCanCampaign is #950's seed 6: a follower whose removal
+// is committed and fenced must still be able to lead. Raft refuses a
+// campaign while a committed change is not applied; the fence tells Raft
+// the apply is done (leaveApplied), and Raft keeps the node among the
+// voters until the removal's apply.
+func TestAFencedFollowerCanCampaign(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	ms := raft.NewMemoryStorage()
+	if err := ms.ApplySnapshot(&pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: new(uint64(1)), Term: new(uint64(1)), ConfState: &pb.ConfState{Voters: []uint64{1, 2}}}}); err != nil {
+		t.Fatal(err)
+	}
+	removal := memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)
+	removal.Term = new(uint64(1))
+	if err := ms.Append([]*pb.Entry{removal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.SetHardState(&pb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := raftConfig(n.id, ms, sizeFor(0), 2)
+	cfg.Applied = 1
+	rn, err := raft.NewRawNode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.rn, n.applied = rn, 1
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(2))}
+	var apply *pb.Message
+	for _, m := range rn.Ready().Messages {
+		if m.GetTo() == raft.LocalApplyThread {
+			apply = m
+		}
+	}
+	if apply == nil || len(apply.GetEntries()) != 1 {
+		t.Fatal("Raft handed no apply of the removal")
+	}
+	if err := n.storageApply(apply); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced: %v", err)
+	}
+	if err := rn.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	if st := rn.BasicStatus().RaftState; st != raft.StatePreCandidate {
+		t.Fatalf("a fenced follower could not campaign: %v", st)
 	}
 }

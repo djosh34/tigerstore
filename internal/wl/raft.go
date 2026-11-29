@@ -427,8 +427,8 @@ func (n *node) storageApply(m *pb.Message) error {
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
-		// No later apply can pass our committed removal, nor may it be
-		// acknowledged while the already-owned apply prefix is held.
+		// No later apply can pass our committed removal: the node leaves.
+		n.leaveApplied(m)
 		return nil
 	}
 	if len(n.notDurable) > 0 {

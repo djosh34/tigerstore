@@ -31,14 +31,17 @@ type selfRemoval struct {
 var testSelfRemovalApply atomic.Pointer[func(n *node)]
 
 // deferSelfRemoval fences the apply of our own removal, at entry offset of
-// m, as a leader applies it, or as a start replays it from the log: the
-// node may have led when it went down, the only one to know the commit,
-// and Raft still counts it among the voters until the apply. Stopped at
-// once, it left a survivor waiting for its vote (#924). A learner at the
-// removal has no vote to wait for, and stops (#935).
+// m, on a voter: until the apply, Raft still counts it among the voters,
+// and the survivors may not know the commit. A leader may be the only one
+// to know it (#922), and so may a start that replays the removal, which
+// may have led when it went down (#924). A follower that learned the
+// commit may see the leader crash before the leader's own commit is
+// durable, which its apply waits for (#823): the leader restarts with the
+// node among its voters (TestSelfRemovalOneVoterMembership seed 6, #950).
+// Stopped at once, each left a survivor waiting for its vote, as etcd's
+// does. A learner at the removal has no vote to wait for, and stops (#935).
 func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bool {
-	replayed := m.Entries[offset].GetIndex() <= n.recoveredLast
-	if cc.GetType() != pb.ConfChangeRemoveNode || cc.GetNodeId() != n.id || !n.leading() && !replayed || n.voters() < 2 {
+	if cc.GetType() != pb.ConfChangeRemoveNode || cc.GetNodeId() != n.id || n.voters() < 2 {
 		return false
 	}
 	if i := n.memberAt(n.id); i < 0 || n.members[i].learner {
@@ -57,7 +60,25 @@ func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bo
 	}
 	n.selfRemovalNotice(n.id)
 	n.askSelfRemovalRead()
+	n.leaveApplied(m)
 	return true
+}
+
+// leaveApplied tells Raft the apply m, of a node whose removal is fenced,
+// is done, though the removal waits for its quorum and what follows it is
+// never applied: the node leaves. Raft refuses a campaign while a change
+// it committed is not applied (hasUnappliedConfChanges). A fenced node
+// whose log is the newest is the only one that can lead, and a survivor
+// needs it to, to learn the removal's commit: the leader that removed it
+// may have lost its commit and its log's tail to a crash (seed 6, #950).
+// Raft's members keep the node until the removal's apply
+// (resumeSelfRemoval), so it campaigns and counts votes under the old
+// voters. Only members that did not apply the removal talk to it: one that
+// did refuses its connections (mayPeer) and sends the notice instead.
+func (n *node) leaveApplied(m *pb.Message) {
+	for _, r := range m.Responses {
+		_ = n.rn.Step(r)
+	}
 }
 
 func (n *node) askSelfRemovalRead() {

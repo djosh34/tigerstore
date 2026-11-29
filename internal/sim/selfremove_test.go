@@ -23,11 +23,6 @@ func TestSelfRemovalOneVoterMembership(t *testing.T) {
 		cfg.Nodes = 1
 		res := run(t, cfg)
 		for stage, count := range res.Stats.MembershipChanges {
-			if stage == 3 && count == 0 && res.Stats.StuckRemovalAt > 0 {
-				// The removal left two voters without a quorum, as
-				// etcd's does (stuckRemoval).
-				continue
-			}
 			if count != 1 {
 				t.Fatalf("seed %d: stage %d completed %d times", seed, stage, count)
 			}
@@ -122,5 +117,110 @@ func TestARemovedLeaderReplaysItsRemovalBehindTheFence(t *testing.T) {
 			t.Fatal(err)
 		}
 		call(survivor, &pb.PutRequest{Key: []byte("after"), Value: []byte("x")})
+	})
+}
+
+// TestARemovedFollowerOutlivesTheLeadersLostCommit is #950: of two voters,
+// the leader removes the follower while its own log syncs take a second
+// each. The follower learns the commit and makes it durable, so it applies
+// its removal; the leader crashes before its own commit of the removal is
+// durable, and starts
+// again with both voters. The follower must stay, fenced, until the leader
+// knows the commit: the leader then takes a put, and the follower stops.
+// Before, the follower stopped on its apply, as etcd's does, and the
+// leader waited for its vote for good (TestSelfRemovalOneVoterMembership
+// seed 6 on #933).
+func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
+	if simrun.Drive(t, 950) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(950)
+		cfg.Nodes = 1
+		cfg.Membership = true
+		cfg.Faults = Faults{}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if t.Failed() {
+				explainSim(t, cfg, s)
+			}
+			s.shutdown()
+		}()
+		lead, follower := s.nodes[0], s.nodes[1]
+		follower.inactive = true
+		if err := s.start(lead); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		call := func(n *node, req proto.Message) proto.Message {
+			t.Helper()
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+				cctx, ccancel := context.WithTimeout(ctx, 2*time.Second)
+				resp, err := s.callWL(n.proc, req, cctx)
+				ccancel()
+				if err == nil {
+					return resp
+				}
+				if time.Now().After(deadline) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					t.Fatalf("%T through node %d: %v (run: %v)", req, n.id, err, s.err)
+				}
+			}
+		}
+		time.Sleep(2 * time.Second)
+		add := call(lead, &pb.MemberAddRequest{PeerURLs: []string{memberURL}, IsLearner: true}).(*pb.MemberAddResponse)
+		s.mu.Lock()
+		follower.id, follower.inactive = add.GetMember().GetID(), false
+		s.mu.Unlock()
+		if err := s.start(follower); err != nil {
+			t.Fatal(err)
+		}
+		call(lead, &pb.MemberPromoteRequest{ID: follower.id})
+		time.Sleep(2 * time.Second)
+
+		s.mu.Lock()
+		removal := lead.appended + 1
+		lead.syncFor = Second
+		s.mu.Unlock()
+		go func() { _, _ = s.callWL(lead.proc, &pb.MemberRemoveRequest{ID: follower.id}, ctx) }()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			s.mu.Lock()
+			// The follower applies its removal, or fences it, once its
+			// durable commit covers it (#823).
+			if follower.proc == nil || follower.hs.commit >= removal {
+				if lead.hs.commit >= removal {
+					s.mu.Unlock()
+					t.Fatalf("the leader's commit of the removal at %d was durable before the follower's", removal)
+				}
+				s.crash(lead)
+				lead.syncFor = 0
+				s.mu.Unlock()
+				break
+			}
+			s.mu.Unlock()
+			if time.Now().After(deadline) {
+				t.Fatalf("the follower's commit did not cover its removal at %d in 10 s", removal)
+			}
+		}
+		if err := s.start(lead); err != nil {
+			t.Fatal(err)
+		}
+		call(lead, &pb.PutRequest{Key: []byte("after"), Value: []byte("x")})
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			stopped := follower.proc == nil
+			s.mu.Unlock()
+			if stopped {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the removed follower did not stop once the leader knew its removal")
+			}
+		}
 	})
 }
