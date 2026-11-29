@@ -28,13 +28,31 @@ import "unsafe"
 // tables get the quarter of the budget the store keeps (keeps) less it.
 const keyCapFloor = 8 << 20
 
-// keyCap is the most the store's tables may take, or 0 for no cap, as a
-// store with no budget has.
-func (st *store) keyCap() int64 {
-	if st.budget == 0 {
+// keyCapOf is the most the store's tables may take on a node with budget,
+// or 0 for no cap, as a node with no budget has.
+func keyCapOf(budget int64) int64 {
+	if budget <= 0 {
 		return 0
 	}
-	return st.budget/4 - keyCapFloor
+	return max(budget/4-keyCapFloor, 1)
+}
+
+// keyCap is the most the store's tables may take on this node.
+func (st *store) keyCap() int64 { return keyCapOf(st.budget) }
+
+// keyCap is the key cap the node admits against: the least of its own
+// and every member's that announced a budget (member.budget). Every
+// member applies the keys any member admits, so a member with a smaller
+// budget than this node's held only its own admissions to its cap. A
+// member that has not announced one yet holds none.
+func (n *node) keyCap() int64 {
+	limit := n.st.keyCap()
+	for i := range n.members {
+		if c := keyCapOf(n.members[i].budget); c > 0 && (limit == 0 || c < limit) {
+			limit = c
+		}
+	}
+	return limit
 }
 
 // tableBytes is the memory the store's tables take, as outside counts
@@ -179,7 +197,7 @@ type capHold struct {
 // admitted before it. If not, it returns the request's growth, which
 // holdCap holds once the write is in the batch.
 func (n *node) keyCapRefuses(kind uint8, msg []byte) (int64, bool) {
-	limit := n.st.keyCap()
+	limit := n.keyCap()
 	if limit == 0 || (kind != kPut && kind != kTxn) {
 		return 0, false
 	}

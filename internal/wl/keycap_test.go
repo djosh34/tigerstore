@@ -1,6 +1,8 @@
 package wl
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"testing"
 )
@@ -202,5 +204,91 @@ func TestTheKeyCapLetsGoOfTheGrowthOfAWriteThatFails(t *testing.T) {
 	n.appliedCap(9)
 	if n.capHeld != 0 || len(n.capHolds) != 0 {
 		t.Fatalf("after a later batch applied, %d bytes held (%d holds)", n.capHeld, len(n.capHolds))
+	}
+}
+
+// Each member announces its memory budget, which the member list and a
+// checkpoint's copy of it keep, and a node admits new keys against the
+// least of its own key cap and every member's (#998's ruling): every
+// member applies the keys any member admits. A node whose budget is not
+// the list's announces again.
+func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
+	n := gateNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	st.setBudget(2<<30, 0)
+	n.run = 1
+	if n.keyCap() != keyCapOf(2<<30) {
+		t.Fatalf("with no member's budget announced, the cap is %d, want this node's %d", n.keyCap(), keyCapOf(2<<30))
+	}
+	// Mid-upgrade, or with no budget set, a member's budget is unknown (0):
+	// it is left out. Member 3 alone announces one, smaller than this
+	// node's.
+	a3 := member{id: 3, format: baseFormat, run: 1, budget: 1 << 30}
+	if err := n.applyMemberAttrs(appendAnnouncement(nil, &a3, 0), 10); err != nil {
+		t.Fatal(err)
+	}
+	if n.keyCap() != keyCapOf(1<<30) {
+		t.Fatalf("with member 3's budget alone announced, the cap is %d, want member 3's %d", n.keyCap(), keyCapOf(1<<30))
+	}
+	for id, budget := range map[uint64]int64{1: 2 << 30, 2: 512 << 20, 3: 1 << 30} {
+		a := member{id: id, format: baseFormat, run: 1, budget: budget}
+		if err := n.applyMemberAttrs(appendAnnouncement(nil, &a, 0), 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.keyCap() != keyCapOf(512<<20) {
+		t.Fatalf("the cap is %d, want member 2's, the smallest, %d", n.keyCap(), keyCapOf(512<<20))
+	}
+	cm, err := (&ckptReader{r: bufio.NewReader(bytes.NewReader(n.encodeMembers(nil)))}).readMembers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range cm.members {
+		if m.budget != n.members[i].budget {
+			t.Fatalf("a checkpoint keeps member %d's budget as %d, want %d", m.id, m.budget, n.members[i].budget)
+		}
+	}
+	// This node, member 1, announced 2 GiB; started again with 1 GiB, it
+	// announces again.
+	n.self.name = n.members[0].name
+	n.self.clientURLs = n.members[0].clientURLs
+	n.members[0].format = maxFormat
+	if n.announces(&n.members[0]) {
+		t.Fatal("a node whose announcement the list has announces again")
+	}
+	st.setBudget(1<<30, 0)
+	if !n.announces(&n.members[0]) {
+		t.Fatal("a node whose budget is not the list's does not announce it")
+	}
+}
+
+// An announcement or a checkpoint from a binary before the budget field,
+// or from a node with no budget, has none: the member's budget reads as
+// unknown, 0, and the key cap leaves it out (#998's rolling upgrade).
+func TestAMembersBudgetFromBeforeTheFieldIsUnknown(t *testing.T) {
+	// As main wrote it: etcd's Member and the gate's state, no field 54.
+	old := appendVarintField(appendVarintField(appendMember(nil, &member{id: 2, name: "n2"}), fieldFormat, uint64(baseFormat)), fieldRun, 3)
+	m, _, err := parseAnnouncement(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.budget != 0 {
+		t.Fatalf("an announcement without the field reads a budget of %d, want unknown (0)", m.budget)
+	}
+	if b := appendAnnouncement(nil, &member{id: 2, name: "n2", format: baseFormat, run: 3}, 0); len(b) != len(appendVarintField(old, fieldEpoch, 0)) {
+		t.Fatalf("a node with no budget announces %d bytes, want main's %d", len(b), len(appendVarintField(old, fieldEpoch, 0)))
+	}
+	n := gateNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	st.setBudget(1<<30, 0)
+	if err := n.applyMemberAttrs(appendVarintField(old, fieldEpoch, 0), 10); err != nil {
+		t.Fatal(err)
+	}
+	if n.members[1].budget != 0 || n.keyCap() != keyCapOf(1<<30) {
+		t.Fatalf("member 2 announced no budget: budget %d, cap %d, want unknown and this node's %d", n.members[1].budget, n.keyCap(), keyCapOf(1<<30))
 	}
 }

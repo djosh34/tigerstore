@@ -36,6 +36,9 @@ type member struct {
 	format    uint8
 	run       uint64
 	confirmed uint64
+	// budget is the memory budget the member announced, 0 for none: the
+	// key cap holds every member's (node.keyCap).
+	budget int64
 }
 
 // peerAddr is where the node dials m: the host and port of its first
@@ -79,6 +82,9 @@ const (
 	fieldRun       = 51
 	fieldConfirmed = 52
 	fieldEpoch     = 53
+	// fieldBudget is the member's memory budget (member.budget), only if
+	// it has one: a node with none announces what it did before.
+	fieldBudget = 54
 )
 
 // appendMemberState appends m as a checkpoint keeps it.
@@ -86,7 +92,16 @@ func appendMemberState(b []byte, m *member) []byte {
 	b = appendMember(b, m)
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
-	return appendVarintField(b, fieldConfirmed, m.confirmed)
+	b = appendVarintField(b, fieldConfirmed, m.confirmed)
+	return appendBudget(b, m)
+}
+
+// appendBudget appends m's budget, if it has one.
+func appendBudget(b []byte, m *member) []byte {
+	if m.budget > 0 {
+		b = appendVarintField(b, fieldBudget, uint64(m.budget))
+	}
+	return b
 }
 
 // appendAnnouncement appends m's announcement of its name, client URLs,
@@ -95,7 +110,8 @@ func appendAnnouncement(b []byte, m *member, epoch uint64) []byte {
 	b = appendMember(b, m)
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
-	return appendVarintField(b, fieldEpoch, epoch)
+	b = appendVarintField(b, fieldEpoch, epoch)
+	return appendBudget(b, m)
 }
 
 // parseMember reads etcd's Member message, with the gate's state.
@@ -133,6 +149,8 @@ func parseAnnouncement(b []byte) (member, uint64, error) {
 			m.confirmed = v
 		case fieldEpoch:
 			epoch = v
+		case fieldBudget:
+			m.budget = int64(min(v, 1<<62))
 		}
 		b = rest
 	}
@@ -336,7 +354,7 @@ func (n *node) publish() {
 		return
 	}
 	n.publishAt = n.now.Add(publishEvery)
-	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run}
+	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.st.budget}
 	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(nil, &self, n.formatEpoch))
 }
 
