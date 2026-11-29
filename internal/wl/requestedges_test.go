@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,8 @@ func TestAPutIsSizedAsEtcdReplicatesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := int(ringMinSegs * segSize / 2)
-	// etcd's request IDs are the member ID's low 16 bits, then 48 bits
-	// of time and count.
-	id := uint64(uint16(tc.ids[0]))<<48 | (1<<48 - 1)
+	// etcd's longest request ID, 10 bytes, as the difftest's etcd sends.
+	id := uint64(math.MaxUint64)
 	sized := func(key string, value int) int {
 		return proto.Size(&etcdpb.InternalRaftRequest{
 			Header: &etcdpb.RequestHeader{ID: id, Username: user, AuthRevision: st.AuthRevision},
@@ -113,7 +113,7 @@ func TestAnAuthRequestIsSizedAsEtcdReplicatesIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	limit := int(ringMinSegs * segSize / 2)
-	id := uint64(uint16(tc.ids[0]))<<48 | (1<<48 - 1)
+	id := uint64(math.MaxUint64) // etcd's longest request ID, 10 bytes
 	sized := func(name int) int {
 		return proto.Size(&etcdpb.InternalRaftRequest{
 			Header:      &etcdpb.RequestHeader{ID: id, Username: "node", AuthRevision: 1}, // the test certificate's name,

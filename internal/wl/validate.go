@@ -1,6 +1,9 @@
 package wl
 
-import "bytes"
+import (
+	"bytes"
+	"math"
+)
 
 // MaxRequestBytes is etcd's default --max-request-bytes, and the most wl
 // takes: its buffers, batches, peer frames and checkpoints are sized for
@@ -34,9 +37,12 @@ func raftRequestBytes(n, hdr int) int {
 	return 2 + sizeVarint(uint64(hdr)) + hdr + 1 + sizeVarint(uint64(n))
 }
 
-// maxRequestID is the largest request ID etcd's member id gives: its ID's
-// low 16 bits, then 48 bits of time and count (idutil.Generator).
-func maxRequestID(id uint64) uint64 { return uint64(uint16(id))<<48 | (1<<48 - 1) }
+// requestID is the request ID the header is sized with: etcd's longest,
+// 10 bytes. etcd's ID is its member ID's low 16 bits, then 48 bits of time
+// and count (idutil.Generator), so its width follows etcd's own random
+// 64-bit member ID, which a tigerstore member's ID can't match; the
+// difftest's etcd takes 10 bytes (#988).
+const requestID = math.MaxUint64
 
 // headerBytes is what the header of etcd's InternalRaftRequest holds for
 // a write of s: a request ID of this member's width, and the caller's
@@ -50,7 +56,7 @@ func (n *node) headerBytes(c *client, s *stream) int {
 		// store's revision, whatever it reached while auth was on.
 		who = sizeBytesField(2, len(name)) + sizeVarintField(3, n.auth.revision)
 	}
-	return sizeVarintField(1, maxRequestID(n.id)) + who
+	return sizeVarintField(1, requestID) + who
 }
 
 // checkRequest checks a write or a Txn of kind before it is proposed. As

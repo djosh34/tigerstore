@@ -160,7 +160,7 @@ func (n *node) proposeAuth(h handle, r *etcdpb.InternalRaftRequest) error {
 		return err
 	}
 	hdr := r.Header
-	r.Header = &etcdpb.RequestHeader{ID: maxRequestID(n.id), Username: hdr.GetUsername(), AuthRevision: hdr.GetAuthRevision()}
+	r.Header = &etcdpb.RequestHeader{ID: requestID, Username: hdr.GetUsername(), AuthRevision: hdr.GetAuthRevision()}
 	size := proto.Size(r)
 	r.Header = hdr
 	if size > n.requestLimit() {
