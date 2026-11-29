@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -381,7 +382,7 @@ func TestAgedBulk(t *testing.T) {
 	}
 	defer func() {
 		if !simrun.InGosim {
-			t.Logf("peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", childPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
+			t.Logf("peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
 		}
 	}()
 	simrun.ImageSeeds(t, 1, 0, 1, func(t *testing.T, seed uint64) Stats {
@@ -392,9 +393,22 @@ func TestAgedBulk(t *testing.T) {
 			return cfg
 		})
 	}, func(seed uint64, _ Stats) bool {
-		t.Logf("seed %d: peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", seed, childPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
+		t.Logf("seed %d: peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", seed, gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
 		return false
 	})
+}
+
+// gosimPeakRSS is the gosim process's peak RSS: the larger of its peak
+// while it runs (childPeakRSS) and RUSAGE_CHILDREN's, which counts it once
+// it was reaped, as one an OOM kill or the wall limit ended is, and which
+// then leaves /proc.
+func gosimPeakRSS(t *testing.T) int64 {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
+		t.Error(err)
+	}
+	return max(childPeakRSS(t), ru.Maxrss<<10)
 }
 
 // childPeakRSS is the largest peak RSS (VmHWM) of this process's
