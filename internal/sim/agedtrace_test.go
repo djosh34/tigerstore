@@ -23,6 +23,10 @@ import (
 // fce32871 the first change is at 885.7 ms, where a client of node 2
 // goes idle with 8 watch streams open, and the next event comes 82 µs
 // earlier.
+// #740's healing fix changed both again (trace e623c32e7a3c42d1, history
+// bc15c49cacf15670 before): a leader no longer sends an append again
+// while the copy before it is unanswered (peerOut.holds), and with that
+// check off the run gave the hashes before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -36,7 +40,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace e623c32e7a3c42d1 history bc15c49cacf15670"
+			const want = "seed 1000: trace a8200292743660d1 history b1e557375d28c514"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
