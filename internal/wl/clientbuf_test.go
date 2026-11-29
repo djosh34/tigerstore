@@ -556,3 +556,81 @@ func readWatch(t *testing.T, conn net.Conn, n int) []int64 {
 	}
 	return revs
 }
+
+// A client that pipelines large Puts on one connection, as an apiserver
+// sends concurrent writes, gets them all taken while small clients keep
+// the read half near full, and keeps no turn for good: the small clients'
+// Puts go on too, and no Put is refused as too many requests (#739). Its
+// turn names the streams under way when it takes it; the ones it starts
+// later wait at their windows for the next.
+func TestPipelinedLargePutsOnOneConnectionWaitInTurn(t *testing.T) {
+	const budget, small, rounds, pipelined = 128 << 20, 24, 3, 8
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
+	big := tc.rawClient(t, tc.endpoints[0])
+	clis := make([]*clientv3.Client, small)
+	for i := range clis {
+		clis[i] = tc.rawClient(t, tc.endpoints[0])
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := big.Put(ctx, "/pipe/leader", "v")
+		cancel()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	value := strings.Repeat("p", 1<<20)
+	stop := make(chan struct{})
+	var smallDone sync.WaitGroup
+	smallPuts := make([]int, small)
+	errs := make(chan error, small+rounds*pipelined)
+	for i, cli := range clis {
+		smallDone.Go(func() {
+			for j := 0; ; j++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				_, err := cli.Put(ctx, fmt.Sprintf("/pipe/small/%02d/%d", i, j), strings.Repeat("s", 32<<10))
+				cancel()
+				if err != nil {
+					errs <- fmt.Errorf("small client %d: %w", i, err)
+					return
+				}
+				smallPuts[i]++
+			}
+		})
+	}
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	for r := range rounds {
+		var wg sync.WaitGroup
+		for k := range pipelined {
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				if _, err := big.Put(ctx, fmt.Sprintf("/pipe/big/%d/%d", r, k), value); err != nil {
+					errs <- fmt.Errorf("round %d, pipelined Put %d: %w", r, k, err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	took := time.Since(start)
+	close(stop)
+	smallDone.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+	t.Logf("%d rounds of %d pipelined Puts of 1 MiB on one connection took %v; %d small clients made %v Puts", rounds, pipelined, took, small, smallPuts)
+	if slices.Min(smallPuts) == 0 {
+		t.Fatalf("a small client made no Put while the pipelined ones went on: %v", smallPuts)
+	}
+}
