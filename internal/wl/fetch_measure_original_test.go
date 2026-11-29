@@ -28,6 +28,15 @@ func TestFetchOriginalMeasurement(t *testing.T) {
 	const keys = 8000
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
+	// FETCH_MEASURE_CONNS spreads the ranges over that many client
+	// connections, round robin: one connection carries all 80 replies,
+	// about 128 MB, by default.
+	clients := []*clientv3.Client{c}
+	if n, err := strconv.Atoi(os.Getenv("FETCH_MEASURE_CONNS")); err == nil {
+		for len(clients) < n {
+			clients = append(clients, tc.clientOf(t, tc.endpoints[0]))
+		}
+	}
 	value := func(i int) string { return fmt.Sprintf("%04d", i) + strings.Repeat("v", 16<<10) }
 	puts, cancelPuts := context.WithTimeout(context.Background(), fetchSharePuts)
 	defer cancelPuts()
@@ -90,6 +99,7 @@ func TestFetchOriginalMeasurement(t *testing.T) {
 		go func() {
 			at := time.Now()
 			retries := 0
+			c := clients[first/100%len(clients)]
 			r, err := c.Get(reads, fmt.Sprintf("/f/%04d", first), clientv3.WithRange(fmt.Sprintf("/f/%04d", first+100)), clientv3.WithSerializable())
 			for err != nil && strings.Contains(err.Error(), errTooManyRequests.Error()) && reads.Err() == nil {
 				retries++
@@ -147,7 +157,7 @@ func TestFetchOriginalMeasurement(t *testing.T) {
 	}
 	slices.Sort(latencies)
 	report := map[string]any{
-		"schema": 1, "case": "original-80-range", "correct": true,
+		"schema": 1, "case": "original-80-range", "correct": true, "conns": len(clients),
 		"routing": after.Routing, "memory_budget_bytes": budget,
 		"keys": keys, "value_bytes": (16 << 10) + 4, "ranges": 80,
 		"wall_ms":    float64(wall) / float64(time.Millisecond),
@@ -207,6 +217,17 @@ func startCohortProfiles(t *testing.T) (stop func()) {
 		return f
 	}
 	cpu, tr := create("cpu.pprof"), create("trace.out")
+	// Allocations over the cohort: allocs.pprof less allocs-before.pprof.
+	writeAllocs := func(name string) {
+		f := create(name)
+		if err := pprof.Lookup("allocs").WriteTo(f, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeAllocs("allocs-before.pprof")
 	runtime.SetBlockProfileRate(1)
 	runtime.SetMutexProfileFraction(1)
 	if err := pprof.StartCPUProfile(cpu); err != nil {
@@ -218,6 +239,7 @@ func startCohortProfiles(t *testing.T) (stop func()) {
 	return func() {
 		trace.Stop()
 		pprof.StopCPUProfile()
+		writeAllocs("allocs.pprof")
 		for _, name := range []string{"block", "mutex", "goroutine"} {
 			f := create(name + ".pprof")
 			if err := pprof.Lookup(name).WriteTo(f, 0); err != nil {
