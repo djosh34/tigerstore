@@ -419,6 +419,14 @@ func (l *loop) endTurn() {
 	// clients in line after it each get theirs within a bound: then its
 	// requests in part go on, at the windows it gave them.
 	late := !c.dead && n.now.Sub(n.turnAt) >= requestTimeout
+	if late {
+		// It stalled only if it held window on a named stream it did not
+		// use: one the turn found no room to give window to waited, and
+		// is not refused for it; the turn passes on as at its cap.
+		unused := false
+		c.eachStream(func(s *stream) { unused = unused || s.named && s.recvd < 0 })
+		late = unused
+	}
 	capped := n.now.Sub(n.turnStart) >= requestTimeout
 	if !c.dead && !late && !capped && c.named > 0 {
 		return
