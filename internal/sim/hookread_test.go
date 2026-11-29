@@ -15,7 +15,8 @@ import (
 
 // TestAReadFaultArmedBeforeAnApplyIsNotTheHooks is #1023 in the simulator:
 // a follower's disk is armed with EIO on its next read, and puts of one
-// key at once apply on it, batched into one entry. The hash the run checks
+// key at once apply on it, batched into one entry, with the third node
+// down so that f applies them from a durable log. The hash the run checks
 // each applied entry by read each change's record back: the entry's
 // first state of the key was already in its history, its value only in
 // the log, so the hook read the disk and took the fault. Its error went
@@ -66,7 +67,12 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 		put("a")
 		time.Sleep(time.Second)
 		s.mu.Lock()
+		// With the other follower down, the leader commits an entry only
+		// once f's log holds it durably, so f applies it from a durable
+		// log: a value its history names is read from the disk, not from
+		// the stage.
 		f := s.nodes[(lead+1)%len(s.nodes)]
+		s.crash(s.nodes[(lead+2)%len(s.nodes)])
 		d := f.disk
 		took := ""
 		d.Fault = func(op simfs.Op, name string) error {
