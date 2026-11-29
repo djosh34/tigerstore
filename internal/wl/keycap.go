@@ -10,13 +10,13 @@ import "unsafe"
 // about 160,000 keys at 171 MiB they alone took the quarter of the budget
 // the store keeps, and the slab kept nothing.
 //
-// The check counts the tables' memory as it is, and what the request
-// would add to it, exactly: a key the store has is no growth, and neither
-// is a freed id, a freed slot of the key's size class or a hash index
-// with room, which new keys take again before anything grows. So a
-// refusal clears once deletes and compaction free that room, and updates
-// of keys the store has are never refused. The hash index's doubling is
-// counted at its peak, both copies mapped at once.
+// The check counts the tables as tableBytes does, and what the request
+// would add: a key the store has adds nothing, and a new key its entry,
+// the history entry its delete will push, and the slots of its bytes and
+// of the directories it makes. So a refusal clears once deletes and a
+// compaction's trim free entries, whatever the size of the next key, and
+// updates of keys the store has are never refused. The hash index's
+// doubling is counted at its peak, both copies mapped at once.
 //
 // Writes admitted but not yet applied grow nothing yet: each one's growth
 // is held (capHeld) from its admission until its batch, or a later batch
@@ -55,24 +55,40 @@ func (n *node) keyCap() int64 {
 	return limit
 }
 
-// tableBytes is the memory the store's tables take, as outside counts
-// it: the key and history entries up to the most ever used, the hash
-// index and the key slab up to its top.
+// tableBytes is what the store's tables take, as the key cap counts them:
+// the key entries in use, the history entries in use and one more for
+// each live key, the hash index, and the key arena up to its top.
+//   - A delete pushes its key's live state to the history, and deletes
+//     are never refused: each live key's entry is counted ahead, so
+//     deleting every key at the cap takes nothing past it (#998's
+//     re-check: counted only once pushed, the history of a DeleteRange of
+//     every key, 1.8 MB at 32,000 keys, took the tables past the cap).
+//   - Freed key and history entries are taken again before the tables
+//     grow, so the entries in use bound what the tables ever held, and a
+//     compaction's trim brings the count down: a refusal clears.
+//   - The arena is counted up to its top, as it is resident: its freed
+//     slots take only names of their size, and it moves down once a
+//     quarter of it is free (compactArena).
+//
+// Updates of keys the store has push history too, and are never refused:
+// the count holds them once pushed, until a compaction's trim.
 func (st *store) tableBytes() int64 {
-	return int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
+	return int64(st.nkeys-uint32(len(st.keyFree)))*int64(unsafe.Sizeof(keyEnt{})) +
+		(int64(st.nhist-st.nfree)+st.liveKeys)*int64(unsafe.Sizeof(histEnt{})) +
 		int64(len(st.hash))*8 + int64(st.kmem.top)
 }
 
-// keyGrowth adds up what new keys grow the store's tables by.
+// keyGrowth adds up what new keys add to the tables as tableBytes counts
+// them.
 type keyGrowth struct {
-	st    *store
-	keys  [][]byte // the keys counted, each once
-	dirs  [][]byte // the directories they make, each once
-	taken [classes]int32
-	slab  int64 // the key slab's growth past its top
+	st   *store
+	keys [][]byte // the keys counted, each once
+	dirs [][]byte // the directories they make, each once
+	slab int64    // the key arena's slots
 }
 
-// add counts key, a key of a put.
+// add counts key, a key of a put: its slot, and those of the directories
+// it makes.
 func (g *keyGrowth) add(key []byte) {
 	st := g.st
 	if _, ok := st.find(key); ok {
@@ -104,27 +120,24 @@ func (g *keyGrowth) add(key []byte) {
 	}
 }
 
-// slot counts a slot of n bytes in the key slab: a free one of its class
-// first, as the slab hands them out.
+// slot counts a slot of n bytes in the key arena.
 func (g *keyGrowth) slot(n int) {
-	c, size := classOf(n)
-	if g.taken[c] < g.st.kmem.nfree[c] {
-		g.taken[c]++
-		return
-	}
+	_, size := classOf(n)
 	g.slab += int64(size)
 }
 
-// bytes is the growth of the keys counted: the slab's, a key entry for
-// each past the freed ids, and the hash index's doublings, each at its
-// peak with the index before it still mapped.
+// bytes is the growth of the keys counted: their slots, a key entry and
+// the history entry its delete pushes each, and the hash index's
+// doublings, each at its peak with the index before it still mapped. A
+// slot is counted whole even where a freed one of its size is taken
+// again: the count only runs ahead of the arena then.
 func (g *keyGrowth) bytes() int64 {
 	st := g.st
 	n := int64(len(g.keys))
 	if n == 0 {
 		return g.slab
 	}
-	grow := g.slab + max(n-int64(len(st.keyFree)), 0)*int64(unsafe.Sizeof(keyEnt{}))
+	grow := g.slab + n*int64(unsafe.Sizeof(keyEnt{})+unsafe.Sizeof(histEnt{}))
 	used := int64(st.nkeys) - int64(len(st.keyFree))
 	for size := int64(len(st.hash)); 2*(used+n) > size; size *= 2 {
 		grow += 2 * size * 8

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"testing"
+	"unsafe"
 )
 
 // putOf is a PutRequest of key and value.
@@ -21,11 +22,11 @@ func putKey(t *testing.T, st *store, l *memLog, key string) int64 {
 	return st.tableBytes() - before
 }
 
-// The key cap counts what a put grows the store's tables by, exactly
-// (#998): a key with its directories, none for a key the store has, a
-// freed id and a freed slot of the key's size class taken again, and
-// none for a key in a directory the store has. A Txn's growth is its
-// costlier branch's, a key it puts twice once.
+// The key cap counts what a put adds to the store's tables' live
+// contents, exactly (#998): a key with the directories it makes, its
+// directory's slot only once, nothing for a key the store has, and the
+// same for a freed id and slot taken again as for new ones. A Txn's
+// growth is its costlier branch's, a key it puts twice once.
 func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	st, l := newTestStore(t)
 	t.Cleanup(func() { _ = st.close() })
@@ -35,6 +36,16 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 		want := st.putGrowth(kPut, putOf(key, "v"))
 		if got := putKey(t, st, l, key); got != want {
 			t.Fatalf("%s grew the tables by %d bytes, counted %d", key, got, want)
+		}
+	}
+	// A freed slot of the key's size taken again: the count runs ahead
+	// of the arena, by that slot.
+	reuse := func(key string) {
+		t.Helper()
+		want := st.putGrowth(kPut, putOf(key, "v"))
+		_, slot := classOf(len(key))
+		if got := putKey(t, st, l, key); got != want-int64(slot) {
+			t.Fatalf("%s, in a freed slot, grew the tables by %d bytes, counted %d less its slot", key, got, want)
 		}
 	}
 	// New directories: /registry/, /registry/pods/, /registry/pods/default/.
@@ -58,7 +69,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	if _, ok := st.find([]byte("/registry/pods/default/b")); ok {
 		t.Fatal("compaction kept the deleted key")
 	}
-	check("/registry/pods/default/x") // the same size class: nothing grows
+	reuse("/registry/pods/default/x") // a freed id and slot, taken again
 	check("/registry/pods/default/a-key-of-another-size-class")
 	// A Txn: its costlier branch, and a key twice counted once.
 	twice := appendBytesField(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/t/k", "v"))), 2, appendBytesField(nil, 2, putOf("/t/k", "v")))
@@ -291,4 +302,52 @@ func TestAMembersBudgetFromBeforeTheFieldIsUnknown(t *testing.T) {
 	if n.members[1].budget != 0 || n.keyCap() != keyCapOf(1<<30) {
 		t.Fatalf("member 2 announced no budget: budget %d, cap %d, want unknown and this node's %d", n.members[1].budget, n.keyCap(), keyCapOf(1<<30))
 	}
+}
+
+// residentTables is what the store's tables hold mapped and resident:
+// every key and history entry ever used, the hash index, and the key
+// arena up to its top, as outside counts them.
+func residentTables(st *store) int64 {
+	return int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
+		int64(len(st.hash))*8 + int64(st.kmem.top)
+}
+
+// Filled to the key cap, then every key deleted, the store's resident
+// tables stay within the cap at their peak, before a compaction trims
+// anything (#998's re-check): a delete pushes its key's live state to
+// the history, and deletes are never refused, so each live key's history
+// entry is counted ahead.
+func TestDeletingEveryKeyAtTheCapStaysWithinIt(t *testing.T) {
+	n, _, l := capNode(t, 2<<20)
+	st := n.st
+	var keys []string
+	for i := 0; ; i++ {
+		key := fmt.Sprintf("/fill/%03d/key-%07d", i%100, i)
+		if _, refused := n.keyCapRefuses(kPut, putOf(key, "v")); refused {
+			break
+		}
+		putValue(t, st, l, key, "v")
+		keys = append(keys, key)
+	}
+	if len(keys) < 1000 {
+		t.Fatalf("only %d keys fit the cap", len(keys))
+	}
+	if got, limit := residentTables(st), n.keyCap(); got > limit {
+		t.Fatalf("filled with %d keys, the tables hold %d bytes, past the cap %d", len(keys), got, limit)
+	}
+	for _, key := range keys {
+		id, _ := st.find([]byte(key))
+		st.rev++
+		if _, _, err := st.del(id, st.rev, false); err != nil {
+			t.Fatal(err)
+		}
+		st.endApply()
+	}
+	if st.trimming {
+		t.Fatal("a trim ran with no compaction")
+	}
+	if got, limit := residentTables(st), n.keyCap(); got > limit {
+		t.Fatalf("with the %d keys deleted, the tables hold %d bytes, past the cap %d by %d", len(keys), got, limit, got-limit)
+	}
+	t.Logf("%d keys: the tables hold %d of the cap's %d bytes once all are deleted", len(keys), residentTables(st), n.keyCap())
 }

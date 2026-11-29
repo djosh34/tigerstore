@@ -864,6 +864,21 @@ func (st *store) endApply() {
 	st.compactArena()
 }
 
+// idleTrim goes on with a compaction's trim on a turn of the loop with
+// nothing else to do, trimStep keys, and moves the key arena down once
+// enough of it is free (compactArena). It reports whether trimming goes
+// on. Only applies trimmed: once the keys were deleted and compacted, an
+// idle node kept their entries and slots, and the key cap refused new
+// keys until enough other writes applied (#998).
+func (st *store) idleTrim() bool {
+	if !st.trimming {
+		return false
+	}
+	st.trimSteps(trimStep)
+	st.compactArena()
+	return st.trimming
+}
+
 // keepWithin lets go of records past the slab's limit and gives back the
 // memory past it. An apply ends with it, and so does each turn of the
 // loop: a read builds the records it finds let go again (load), and a node

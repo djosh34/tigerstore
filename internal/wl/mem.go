@@ -29,9 +29,6 @@ type slab struct {
 	mem   []byte
 	top   int
 	heads [classes]uint64
-	// nfree is how many free slots each class's list holds: the slots a
-	// key's growth check takes again before the slab grows (keyGrowth).
-	nfree [classes]int32
 	used  int64 // bytes of the slots handed out
 }
 
@@ -73,7 +70,6 @@ func (s *slab) alloc(n int) (uint64, error) {
 	c, size := classOf(n)
 	if h := s.heads[c]; h != 0 {
 		s.heads[c] = *(*uint64)(unsafe.Pointer(&s.mem[h]))
-		s.nfree[c]--
 		s.used += int64(size)
 		return h, nil
 	}
@@ -94,7 +90,6 @@ func (s *slab) free(off uint64, n int) {
 	s.used -= int64(size)
 	*(*uint64)(unsafe.Pointer(&s.mem[off])) = s.heads[c]
 	s.heads[c] = off
-	s.nfree[c]++
 }
 
 func (s *slab) bytes(off uint64, n int) []byte { return s.mem[off : int(off)+n : int(off)+n] }
@@ -118,7 +113,6 @@ func (s *slab) shrink(to int) {
 			size = classSize(c)
 		}
 		var prev uint64
-		s.nfree[c] = 0
 		for h := s.heads[c]; h != 0; {
 			next := *(*uint64)(unsafe.Pointer(&s.mem[h]))
 			if int(h)+size <= to {
@@ -128,7 +122,6 @@ func (s *slab) shrink(to int) {
 					*(*uint64)(unsafe.Pointer(&s.mem[prev])) = h
 				}
 				prev = h
-				s.nfree[c]++
 			}
 			h = next
 		}
