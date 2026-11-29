@@ -92,13 +92,31 @@ func rssParent(t *testing.T) {
 // A child killed and reaped, as an OOM kill or the wall limit leaves the
 // gosim process, has left /proc, and childPeakRSS reads nothing of it:
 // gosimPeakRSS takes RUSAGE_CHILDREN's figure then, which counts it
-// (#983's review).
+// (#983's review). The check runs in a fresh process, as the test above
+// does: in the coverage job's binary, childPeakRSS saw other tests'
+// children still running (1863 MiB).
 func TestGosimPeakRSSCountsAReapedChild(t *testing.T) {
-	if os.Getenv("TIGERSTORE_RSS") == "child" {
+	const test = "TestGosimPeakRSSCountsAReapedChild"
+	switch os.Getenv("TIGERSTORE_RSS") {
+	case "child":
 		rssChild()
 		return
+	case "parent":
+		reapedParent(t, test)
+		return
 	}
-	cmd := rssRun("TestGosimPeakRSSCountsAReapedChild", "child")
+	out, err := rssRun(test, "parent").CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil {
+		t.Fatalf("the check in a fresh process: %v", err)
+	}
+}
+
+// reapedParent starts a child of rssSize, kills it once it holds that, and
+// reaps it: childPeakRSS no longer sees it, and gosimPeakRSS still counts
+// it.
+func reapedParent(t *testing.T, test string) {
+	cmd := rssRun(test, "child")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -116,4 +134,5 @@ func TestGosimPeakRSSCountsAReapedChild(t *testing.T) {
 	if got := gosimPeakRSS(t); got < rssSize {
 		t.Fatalf("gosimPeakRSS read %d MiB after a child of %d MiB was killed and reaped", got>>20, rssSize>>20)
 	}
+	t.Logf("a child of %d MiB killed and reaped: gosimPeakRSS %d MiB", rssSize>>20, gosimPeakRSS(t)>>20)
 }
