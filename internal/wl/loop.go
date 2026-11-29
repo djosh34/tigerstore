@@ -525,25 +525,29 @@ func (l *loop) membersChanged() {
 // seed 958846293).
 func (n *node) mayPeer(id uint64) bool { return !n.removed[id] }
 
-// helloHdr is a hello's ID, cluster and the length of the address after
-// it.
-const helloHdr = 8 + 8 + 2
+// helloHdr is a hello's ID, the member it is for, its cluster and the
+// length of the address after it.
+const helloHdr = 8 + 8 + 8 + 2
 
 // peerHelloBytes is what a node says first on a connection to a peer:
 // its ID, with snapMark for a snapshot's or beatMark for the heartbeats',
-// its cluster's, and the address it takes peers at, if it is one they
-// should dial.
-func peerHelloBytes(id, cluster uint64, addr string) []byte {
+// the ID of the member it means to reach, its cluster's, and the address
+// it takes peers at, if it is one they should dial. A node refuses a
+// hello meant for another member, as etcd's peer handler refuses a
+// stream not meant for it: a member may sit at an address another had,
+// and a node that lags still dials the other there (#939).
+func peerHelloBytes(id, to, cluster uint64, addr string) []byte {
 	b := binary.LittleEndian.AppendUint64(nil, id)
+	b = binary.LittleEndian.AppendUint64(b, to)
 	b = binary.LittleEndian.AppendUint64(b, cluster)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(addr)))
 	return append(b, addr...)
 }
 
-// PeerHello is the hello that a connection to a node of cluster as its
+// PeerHello is the hello that a connection to node to of cluster as its
 // peer id says first, with no address to be dialed back at: for a test
 // that speaks to a node as one of its peers (cmd/chaos's rolling upgrade).
-func PeerHello(id, cluster uint64) []byte { return peerHelloBytes(id, cluster, "") }
+func PeerHello(id, to, cluster uint64) []byte { return peerHelloBytes(id, to, cluster, "") }
 
 // peerAddr is the address this node takes peers at, as its list or the
 // members it was told of name it.
@@ -861,11 +865,18 @@ func (l *loop) takeHandoffs() {
 			n.socks[idx] = c
 			s = &c.sock
 		case kindPeerIn:
-			if !n.mayPeer(h.peer) {
+			// As etcd v3.7.2's stream handler, a removed sender is told so
+			// before the target is checked: a member removed while it was
+			// down may reach only members that replaced its old peers at
+			// their addresses. The notice names this node, so that the
+			// sender counts it as itself, not as the member it dialed.
+			if !n.mayPeer(h.peer) || h.to != n.id {
 				if n.removed[h.peer] {
-					// As etcd does, it tells a removed member so.
-					h.pre.put(binary.LittleEndian.AppendUint64(nil, removedNotice))
+					notice := binary.LittleEndian.AppendUint64(nil, removedNotice)
+					h.pre.put(binary.LittleEndian.AppendUint64(notice, n.id))
 					_, _ = h.pre.flush()
+				} else {
+					l.logger.Printf("refused a peer connection from %x meant for member %x", h.peer, h.to)
 				}
 				_ = sysClose(h.fd)
 				l.free = append(l.free, idx)
@@ -906,7 +917,7 @@ func (l *loop) takeHandoffs() {
 			if old != nil && !old.dead {
 				l.closeSock(old.idx)
 			}
-			s.put(peerHelloBytes(hello, n.clusterID, n.peerAddr()))
+			s.put(peerHelloBytes(hello, h.peer, n.clusterID, n.peerAddr()))
 			n.markDirty(s)
 		}
 		s.idx, s.gen = idx, n.gens[idx]
@@ -1050,9 +1061,13 @@ func (l *loop) input(idx int, hup bool) {
 			err = n.peerFrames(v)
 		case *peerOut:
 			// Nothing comes back on an outgoing peer connection but the
-			// notice that this node was removed.
-			if s.pw-s.pr >= 8 && binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
-				n.removalNotice(v.peer)
+			// notice that this node was removed, which names the member
+			// that sent it.
+			if s.pw-s.pr < 16 {
+				break
+			}
+			if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
+				n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
 			}
 			s.pr = s.pw
 		}
@@ -1383,7 +1398,7 @@ func (l *loop) clientTick() {
 		if !ok || c.dead {
 			continue
 		}
-		if c.busy+1 < l.tick && c.idle() && (c.in != nil || cap(c.out) > 0 || c.slots != nil && c.streams == 0) {
+		if c.busy+1 < l.tick && c.idle() && (c.in != nil || cap(c.out) > 0 || c.slots != nil) {
 			c.giveBufs()
 		}
 	}
