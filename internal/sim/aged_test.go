@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -379,6 +380,7 @@ func TestAgedBulk(t *testing.T) {
 	if os.Getenv("SIM_SEEDS") == "" {
 		t.Skip("set SIM_SEEDS: an image of hundreds of MB runs on Actions")
 	}
+	runtime.MemProfileRate = 512 << 10 // #813's scratch heap marks
 	var before int64
 	if !simrun.InGosim {
 		before = memAvailable(t)
