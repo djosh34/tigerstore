@@ -162,6 +162,15 @@ func (z sizes) clientBufs() int64 { return z.clientPool / 2 }
 // clientInBufs is the half of clientBufs for what the clients read.
 func (z sizes) clientInBufs() int64 { return z.clientBufs() / 2 }
 
+// openStreams is the most streams the client connections hold open
+// together: each idle client's open streams stay in the read half
+// (client.unslot), and so many leave it room for one more client to read
+// (7,753 at 128 MiB). Past it a new stream is refused, and its client may
+// send it again (#741).
+func (z sizes) openStreams() int {
+	return int((z.clientInBufs() - int64(clientInBuf+clientPtBuf+slotBytes)) / int64(streamBytes))
+}
+
 // connIn is the most of requests sent in part one of active clients
 // holds before its next is refused: its share of clientInBufs less its
 // own buffers, at least one whole request. Above that floor, the shares
