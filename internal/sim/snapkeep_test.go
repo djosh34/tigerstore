@@ -41,21 +41,22 @@ func TestAFollowerFindsTheEntriesAfterItsSnapshot(t *testing.T) {
 }
 
 // TestKeptEntriesLeaveAFullRingAsItWas is #866's fill-up case: the same
-// load on a ring of 2 MiB, which the entries kept while the snapshot
+// load on a ring of 512 KiB, which the entries kept while the snapshot
 // streams fill, as two gosim runs of one seed: with them kept, and
 // without, as main ran ($SIM_CONTROL, SetSnapKeepOffForTest). The kept
 // entries go once the ring is low (releaseSnapKeep), so they add no write
 // refused as too many requests, and raise no NOSPACE (#814, #815): kept
-// past it, 44 writes were refused as busy and 118 with NOSPACE, against
-// 6 and none without them. Two runs in one gosim run do not
-// replay alike, even reseeded: each is a run of its own.
+// past it, 184 writes were refused as busy, against 178 without them, and
+// the follower took one snapshot where it took two. A budget of 4 MiB
+// stopped filling the ring on main 28a5a9c9's timing. Two runs in one
+// gosim run do not replay alike, even reseeded: each is a run of its own.
 func TestKeptEntriesLeaveAFullRingAsItWas(t *testing.T) {
 	const seed = 867
 	if simrun.Here(t) {
 		simrun.Bubble(t, func(t *testing.T) {
 			wl.SetSnapKeepOffForTest(os.Getenv("SIM_CONTROL") != "")
 			defer wl.SetSnapKeepOffForTest(false)
-			b, err := json.Marshal(snapKeepRun(t, seed, 4<<20, 512<<10, 192))
+			b, err := json.Marshal(snapKeepRun(t, seed, 1<<20, 512<<10, 192))
 			if err != nil {
 				t.Fatal(err)
 			}
