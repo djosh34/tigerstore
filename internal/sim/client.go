@@ -375,20 +375,43 @@ func ambiguous(err error) bool {
 	return true
 }
 
-// messageTooLarge reports whether err is gRPC's refusal of a message past
-// its limit, the request limit and the 512 KiB etcd's server adds
-// (grpcOverhead): "received message larger than max", which the server
-// answers before it reads the request, so that it is never applied (#1015).
-// Its code, ResourceExhausted, is also that of two etcd errors, "too many
-// requests", busy and worth a retry, and NOSPACE: both map to an etcd error
-// (rpctypes.Error), and gRPC's own refusal does not. clientv3 retries
-// neither (isSafeRetryMutableRPC).
-func messageTooLarge(err error) bool {
-	if status.Code(err) != codes.ResourceExhausted {
-		return false
+// grpcMessageLimit is the largest gRPC message a node takes: etcd's
+// --max-request-bytes default, which wl takes (maxRequestBytes), and the
+// 512 KiB etcd's server adds to it (grpcOverhead).
+const grpcMessageLimit = 1536<<10 + 512<<10
+
+// messageTooLargeError is a node's refusal of a request whose gRPC message
+// passes grpcMessageLimit: "received message larger than max", answered
+// before the request is read, so it never applies (#1015).
+type messageTooLargeError struct{ error }
+
+func (e *messageTooLargeError) Unwrap() error { return e.error }
+
+// refusedUnread wraps err, the answer to req, in a messageTooLargeError when
+// req's message passes the node's gRPC limit and err is a ResourceExhausted
+// that maps to no etcd error: the refusal of the message itself. The same
+// code with no etcd error is also what a node answers once a write applied,
+// when its reply passes the limit ("trying to send message larger than
+// max", or a range sorted by value inside a Txn): those come for requests
+// within the limit, and stay possibly applied. "too many requests" and
+// NOSPACE map to etcd errors. clientv3 retries none of them
+// (isSafeRetryMutableRPC).
+func refusedUnread(req proto.Message, err error) error {
+	if err == nil || proto.Size(req) <= grpcMessageLimit || status.Code(err) != codes.ResourceExhausted {
+		return err
 	}
 	var ee rpctypes.EtcdError
-	return !errors.As(rpctypes.Error(err), &ee)
+	if errors.As(rpctypes.Error(err), &ee) {
+		return err
+	}
+	return &messageTooLargeError{err}
+}
+
+// messageTooLarge reports whether err is a node's refusal of a request past
+// its gRPC limit, read or not (refusedUnread).
+func messageTooLarge(err error) bool {
+	var m *messageTooLargeError
+	return errors.As(err, &m)
 }
 
 // learn keeps the revisions the client saw.

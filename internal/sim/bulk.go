@@ -35,8 +35,8 @@ func (s *Sim) bulkLoad() error {
 	// second (TestAgedBulk: 372 of 610 in 120 s, at 137 MiB).
 	limit := max(s.cfg.Duration, int64(n)*Second)
 	perTxn := bulkPerTxn
-	if s.cfg.bulkPerTxn > 0 {
-		perTxn = s.cfg.bulkPerTxn
+	if s.cfg.bulkTxnValues > 0 {
+		perTxn = s.cfg.bulkTxnValues
 	}
 	for i := 0; i < n; i += perTxn {
 		// The bulk client's calls follow one another: the next is called

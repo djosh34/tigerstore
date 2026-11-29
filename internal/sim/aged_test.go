@@ -446,8 +446,8 @@ func TestATxnPastTheRingIsTooLarge(t *testing.T) {
 func TestATxnPastTheGRPCLimitIsRefused(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
-		cfg.bulkPerTxn = 12
-		cfg.Duration, cfg.BulkBytes = 10*Second, int64(cfg.bulkPerTxn)*bulkValue
+		cfg.bulkTxnValues = 12
+		cfg.Duration, cfg.BulkBytes = 10*Second, int64(cfg.bulkTxnValues)*bulkValue
 		res, err := runSeed(t, cfg)
 		if !messageTooLarge(err) {
 			t.Fatalf("a Txn of 3 MiB past the gRPC limit of 2 MiB: %v; want it refused as larger than the limit", err)

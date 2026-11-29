@@ -777,8 +777,15 @@ func (s *Sim) holdTurn(p *proc) {
 }
 
 // callWL sends req to n's process through gRPC, as a client on the other
-// end of a connection does, and returns its answer.
+// end of a connection does, and returns its answer: a refusal of req as
+// past the node's gRPC limit as a messageTooLargeError (refusedUnread).
 func (s *Sim) callWL(p *proc, req proto.Message, ctx context.Context) (proto.Message, error) {
+	resp, err := s.callWLRPC(p, req, ctx)
+	return resp, refusedUnread(req, err)
+}
+
+// callWLRPC is callWL's call itself.
+func (s *Sim) callWLRPC(p *proc, req proto.Message, ctx context.Context) (proto.Message, error) {
 	conn := p.wl.conn
 	// A fork's reads of every key, and its deletes of an image's prefix
 	// with their previous values (agedRequest), may pass gRPC's 4 MiB a
