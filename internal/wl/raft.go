@@ -575,6 +575,7 @@ func (n *node) afterApply() error {
 		s.drop(n.applied + 1)
 	}
 	n.cutLog()
+	n.checkTables()
 	return n.maybeCkpt()
 }
 

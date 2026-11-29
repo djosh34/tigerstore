@@ -271,6 +271,7 @@ func run(ctx context.Context, cfg Config) error {
 	// Every entry the log holds past the commit has its commit synced
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()
+	n.recoveredCommit = n.commit
 	if planted.On("B23") && n.commit > n.applied {
 		n.plantedSkip = n.commit
 	}
@@ -324,6 +325,7 @@ func run(ctx context.Context, cfg Config) error {
 	}
 	n.extensive = cfg.ExtensiveMetrics
 	n.quota = cmp.Or(cfg.QuotaBackendBytes, defaultQuota)
+	n.linePinned = cfg.TablesLine
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
@@ -1102,6 +1104,9 @@ func (l *loop) run() error {
 	if n.id == 1 {
 		_ = n.rn.Campaign()
 	}
+	// A start past its replay, its checkpoint at its commit, applies
+	// nothing until a write: the tables it loaded are checked now.
+	n.checkTables()
 	// idle is whether the last wait found no event.
 	idle := false
 	for {
@@ -1118,8 +1123,13 @@ func (l *loop) run() error {
 		}
 		// Idle, the loop goes on with a compaction's trim, and looks for
 		// events again without waiting while it has more (#998).
-		if idle && timeout > 0 && n.st.idleTrim() {
-			timeout = 0
+		if idle && timeout > 0 && n.st.trimming {
+			if n.st.idleTrim() {
+				timeout = 0
+			} else {
+				// The trim's skip of the tables' check ended here.
+				n.checkTables()
+			}
 		}
 		l.watch.wait()
 		k, err := n.sys.epollWait(l.epfd, events, timeout)

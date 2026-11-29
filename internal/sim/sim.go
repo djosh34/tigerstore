@@ -217,6 +217,10 @@ type Config struct {
 	// wl checkpoint writes in one write (wl.Config.CheckpointChunkKeys).
 	ckptCrash     bool
 	ckptChunkKeys int
+	// tablesLine, if set, is how much a wl node's tables take before it
+	// raises NOSPACE (wl.Config.TablesLine): the simulator's tables are
+	// refused at their own room before a quarter of any budget (#1034).
+	tablesLine int64
 	// promoteThroughFollower sends the membership work's promotion to a
 	// voter that does not lead, which forwards it to the leader (#783).
 	promoteThroughFollower bool

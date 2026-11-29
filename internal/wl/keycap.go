@@ -98,6 +98,11 @@ type keyGrowth struct {
 	back  [][]byte // the keys deleted and not yet trimmed put back, each once
 	dirs  [][]byte // the directories they make, each once
 	extra int64    // the key arena's slots, and the history of keys put back
+	// hist is the history the updates of keys the store has live push,
+	// as tableBytes counts it: the key cap never refuses it, the tables'
+	// line does (tablesalarm.go, #1034).
+	hist int64
+	had  []uint32 // the live keys updated, each once
 }
 
 // add counts key, a key of a put.
@@ -112,7 +117,11 @@ func (g *keyGrowth) add(key []byte) {
 	st := g.st
 	if id, ok := st.find(key); ok {
 		k := &st.keys[id]
-		if k.create != 0 || hasKey(g.back, key) {
+		if k.create != 0 {
+			g.update(id)
+			return
+		}
+		if hasKey(g.back, key) {
 			return
 		}
 		g.back = append(g.back, key)
@@ -184,27 +193,35 @@ func (g *keyGrowth) bytes() int64 {
 // held new keys admitted and not yet applied, and its new keys: a Txn's
 // branch that grows them more, with a nested Txn's either branch.
 func (st *store) putGrowth(kind uint8, msg []byte, held int64) (int64, int64) {
+	grow, keys, _ := st.growth(kind, msg, held)
+	return grow, keys
+}
+
+// growth is putGrowth's, with hist, the history of the request's updates
+// of live keys (keyGrowth.hist), which the key cap does not hold to: of
+// a Txn, its branch that pushes more.
+func (st *store) growth(kind uint8, msg []byte, held int64) (grow, keys, hist int64) {
 	switch kind {
 	case kPut:
 		var r putReq
 		if parsePut(msg, &r) != nil {
-			return 0, 0
+			return 0, 0, 0
 		}
 		g := keyGrowth{st: st, held: held}
 		g.add(r.key)
-		return g.bytes(), int64(len(g.keys))
+		return g.bytes(), int64(len(g.keys)), g.hist
 	case kTxn:
-		var most, keys int64
 		for branch := 2; branch <= 3; branch++ {
 			g := keyGrowth{st: st, held: held}
 			txnPutKeys(msg, branch, &g)
-			if b := g.bytes(); b > most {
-				most, keys = b, int64(len(g.keys))
+			if b := g.bytes(); b > grow {
+				grow, keys = b, int64(len(g.keys))
 			}
+			hist = max(hist, g.hist)
 		}
-		return most, keys
+		return grow, keys, hist
 	}
-	return 0, 0
+	return 0, 0, 0
 }
 
 // txnPutKeys counts the keys of the puts in branch (2, success; 3,
@@ -248,15 +265,24 @@ type capHold struct {
 // admitted before it. If not, it returns the request's growth and new
 // keys, which holdCap holds once the write is in the batch.
 func (n *node) keyCapRefuses(kind uint8, msg []byte) (capHold, bool) {
+	h, _, refuse := n.capRefuses(kind, msg)
+	return h, refuse
+}
+
+// capRefuses is keyCapRefuses's, with hist, the history the request's
+// updates of live keys push, which the key cap does not refuse:
+// tablesFull holds it to the tables' line, and holdCap holds it with the
+// request's growth (#1034).
+func (n *node) capRefuses(kind uint8, msg []byte) (h capHold, hist int64, refuse bool) {
 	limit := n.keyCap()
 	if limit == 0 || (kind != kPut && kind != kTxn) {
-		return capHold{}, false
+		return capHold{}, 0, false
 	}
-	grow, keys := n.st.putGrowth(kind, msg, n.capKeys)
+	grow, keys, hist := n.st.growth(kind, msg, n.capKeys)
 	if grow == 0 {
-		return capHold{}, false
+		return capHold{}, hist, false
 	}
-	return capHold{bytes: grow, keys: keys}, n.st.tableBytes()+n.capHeld+grow > limit
+	return capHold{bytes: grow, keys: keys}, hist, n.st.tableBytes()+n.capHeld+grow > limit
 }
 
 // refuseKeyCap answers a write the key cap refuses: the one place its

@@ -1,0 +1,148 @@
+package sim
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/djosh34/tigerstore/internal/simrun"
+)
+
+// TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm is #1034's
+// fix end to end: a cluster of three at a budget, its nodes' tables line
+// set low (wl.Config.TablesLine), as the simulator's tables are refused
+// at their own room before a quarter of any budget. 100 keys, then eight
+// clients updating them through every node with no compaction, until each
+// is refused NOSPACE: a definite refusal, as the checker counts it. Some
+// node's alarm is up. A compaction at the store's revision and a disarm
+// of every NOSPACE alarm, as an operator does, and the updates are taken
+// again, through every node.
+func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) {
+	if simrun.Drive(t, 1034) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(1034)
+		cfg.Faults = Faults{}
+		cfg.MemoryBytes = 256 << 20
+		cfg.tablesLine = 512 << 10
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if t.Failed() {
+				explainSim(t, cfg, s)
+			}
+			s.shutdown()
+		}()
+		for _, n := range s.nodes {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+		defer cancel()
+		try := func(n *node, req proto.Message) (proto.Message, error) {
+			cctx, ccancel := context.WithTimeout(ctx, 2*time.Second)
+			defer ccancel()
+			return s.callWL(n.proc, req, cctx)
+		}
+		call := func(n *node, req proto.Message) proto.Message {
+			t.Helper()
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+				resp, err := try(n, req)
+				if err == nil {
+					return resp
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%T through node %d: %v", req, n.id, err)
+				}
+			}
+		}
+		time.Sleep(3 * time.Second)
+		s.mu.Lock()
+		lead := s.leaderIdx()
+		s.mu.Unlock()
+		if lead < 0 {
+			t.Fatal("no leader after 3 s")
+		}
+		leader := s.nodes[lead]
+		const keys = 100
+		key := func(i int) []byte { return fmt.Appendf(nil, "/lease/%03d", i%keys) }
+		for i := range keys {
+			call(leader, &pb.PutRequest{Key: key(i), Value: []byte("v")})
+		}
+		var taken, refused atomic.Int64
+		var wg sync.WaitGroup
+		for g := range 8 {
+			wg.Go(func() {
+				n := s.nodes[g%len(s.nodes)]
+				for i := 0; ctx.Err() == nil; i++ {
+					_, err := try(n, &pb.PutRequest{Key: key(g*13 + i), Value: []byte("renewed-at")})
+					switch {
+					case err == nil:
+						taken.Add(1)
+					case ambiguous(err):
+						// A call cut by a leader change or a timeout: tried again.
+					default:
+						if !refusedNoSpace(err) {
+							t.Errorf("client %d through node %d: %v, a definite refusal other than NOSPACE", g, n.id, err)
+						}
+						refused.Add(1)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+		if refused.Load() != 8 {
+			t.Fatalf("%d of 8 clients refused NOSPACE after %d updates", refused.Load(), taken.Load())
+		}
+		list := call(leader, &pb.AlarmRequest{Action: pb.AlarmRequest_GET}).(*pb.AlarmResponse)
+		var raised []*pb.AlarmMember
+		for _, a := range list.Alarms {
+			if a.Alarm == pb.AlarmType_NOSPACE {
+				raised = append(raised, a)
+			}
+		}
+		if len(raised) == 0 {
+			t.Fatalf("after %d updates refused NOSPACE, the alarms are %v, want a NOSPACE", taken.Load(), list.Alarms)
+		}
+		r := call(leader, &pb.RangeRequest{Key: key(0)}).(*pb.RangeResponse)
+		call(leader, &pb.CompactionRequest{Revision: r.Header.Revision})
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			for _, a := range raised {
+				call(leader, &pb.AlarmRequest{Action: pb.AlarmRequest_DEACTIVATE, MemberID: a.MemberID, Alarm: a.Alarm})
+			}
+			_, err := try(leader, &pb.PutRequest{Key: key(0), Value: []byte("after")})
+			if err == nil {
+				break
+			}
+			if !refusedNoSpace(err) && !ambiguous(err) {
+				t.Fatalf("an update after the compaction: %v", err)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("an update still refused 30 s after the compaction and the disarms: %v", err)
+			}
+		}
+		for i, n := range s.nodes {
+			call(n, &pb.PutRequest{Key: key(i), Value: []byte("after, through every node")})
+		}
+		t.Logf("%d updates taken before NOSPACE, alarms %v; taken again after the compaction and the disarms", taken.Load(), raised)
+	})
+}
+
+// refusedNoSpace reports whether err is etcd's NOSPACE refusal.
+func refusedNoSpace(err error) bool {
+	return err != nil && (errors.Is(err, rpctypes.ErrGRPCNoSpace) || strings.Contains(err.Error(), "database space exceeded"))
+}

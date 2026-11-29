@@ -328,6 +328,11 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// linePinned is Config.TablesLine, 0 for the quarter (tablesLine).
+	linePinned int64
+	// recoveredCommit is the commit index the start recovered: the
+	// applies up to it replay the log (checkTables).
+	recoveredCommit uint64
 	// notDurable are Raft's applies that wait for the durable commit, in
 	// order (waitsForDurable).
 	notDurable []heldApply
@@ -533,18 +538,23 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		grow, refuse := n.keyCapRefuses(kTxn, msg)
+		h, hist, refuse := n.capRefuses(kTxn, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil
 		}
+		if n.tablesFull(h.bytes + hist) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		h.bytes += hist
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
 		n.batchApart(kTxn, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addTxn(mkHandle(c, s.id), s, msg)
-		n.holdCap(grow)
+		n.holdCap(h)
 	case kPut, kDel, kCompact, kLeaseGrant, kLeaseRevoke:
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
@@ -557,11 +567,16 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		grow, refuse := n.keyCapRefuses(s.kind, msg)
+		h, hist, refuse := n.capRefuses(s.kind, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil
 		}
+		if n.tablesFull(h.bytes + hist) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		h.bytes += hist
 		if f := testAdmit.Load(); f != nil {
 			(*f)(n, s.kind, msg)
 		}
@@ -571,7 +586,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(s.kind, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addOp(mkHandle(c, s.id), s.kind, msg)
-		n.holdCap(grow)
+		n.holdCap(h)
 	case kLeaseKeepAlive:
 		n.leaseKeepAlive(c, s, msg)
 	case kLeaseTTL:

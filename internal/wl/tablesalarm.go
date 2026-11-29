@@ -1,0 +1,144 @@
+package wl
+
+import (
+	"cmp"
+	"slices"
+	"unsafe"
+)
+
+// The tables' alarm (#1034): every node raises its own NOSPACE alarm
+// through Raft once the store's tables, counted as the key cap counts
+// them (tableBytes), pass their line, a quarter of its own budget less a
+// margin for writes in flight (tablesLineOf), as etcd's quota
+// applier raises it on every member whose database passes the quota. The
+// key cap refuses new keys below that line, but updates of the keys the
+// store has are never refused there: each one keeps its key's earlier
+// state as a 56-byte history entry until a compaction, and the quota,
+// etcd's 2 GiB whatever the budget, let some 51 million of them in. At
+// 171 MiB, 4 million updates of 1,000 keys took the tables to 221 MiB and
+// the slab's limit to -77 MiB.
+//
+// The alarm refuses puts, lease grants and Txns that put on every node
+// from its entry in the log on (noSpaceForbids), so a member with a
+// smaller budget than the others stops the writes they admit. Deletes and
+// compactions go on: a compaction's trim frees history entries, the
+// count, of entries in use, comes down, and a disarm clears the alarm. A
+// node still past the line raises it again at its next check, as etcd
+// raises it at its next write over the quota.
+//
+// A node checks after each apply and at the start of its loop, but not
+// while it replays the log it recovered, whose own alarm, if any, is
+// further on in it, nor while a compaction's trim goes on, which brings
+// the count down: a disarm then would be undone before the trim ends. The
+// check that ends either skip runs as it ends (afterApply, and the loop
+// as an idle trim ends), so a skip never hides a pass.
+
+// tablesMargin is the room the line leaves below the quarter of the
+// budget the store keeps (keeps): the writes other members admit while a
+// member's alarm is on its way through the log still apply. Their history
+// took a member with a smaller budget than the others 2,264 bytes past
+// its line (TestASmallerMemberRaisesNoSpaceForTheCluster). Half the key
+// cap's floor keeps the line above the key cap, so that new keys are
+// refused at the cap, which raises no alarm, before this line.
+const tablesMargin = keyCapFloor / 2
+
+// tablesLineOf is how much the store's tables may take on a node with
+// budget before it raises its NOSPACE alarm, 0 for no line.
+func tablesLineOf(budget int64) int64 {
+	if budget <= 0 {
+		return 0
+	}
+	return max(budget/4-tablesMargin, 1)
+}
+
+// tablesLine is this node's line, which its own alarm holds to:
+// Config.TablesLine, or its budget's.
+func (n *node) tablesLine() int64 {
+	if n.st.budget <= 0 {
+		return 0
+	}
+	return cmp.Or(n.linePinned, tablesLineOf(n.st.budget))
+}
+
+// admitLine is the line the node admits writes against, and the member
+// whose it is: the least of its own and every member's that announced a
+// budget, as the key cap's (node.keyCap). Every member applies the
+// history any member admits.
+func (n *node) admitLine() (int64, uint64) {
+	line, of := n.tablesLine(), n.id
+	for i := range n.members {
+		if l := tablesLineOf(n.members[i].budget); l > 0 && (line == 0 || l < line) {
+			line, of = l, n.members[i].id
+		}
+	}
+	return line, of
+}
+
+// checkTables raises this member's NOSPACE alarm if the store's tables
+// passed its line.
+func (n *node) checkTables() {
+	st := n.st
+	line := n.tablesLine()
+	if line == 0 || n.applied < n.recoveredCommit || st.trimming {
+		return
+	}
+	if st.tableBytes() > line {
+		n.raiseNoSpace()
+	}
+}
+
+// update counts the history an update of id, a live key, pushes, as
+// tableBytes counts it: its state, one entry. A key put back after its
+// delete is the key cap's, as a create (keyGrowth.add). A key a Txn puts
+// twice is counted once, as the apply refuses the second.
+func (g *keyGrowth) update(id uint32) {
+	if slices.Contains(g.had, id) {
+		return
+	}
+	g.had = append(g.had, id)
+	g.hist += int64(unsafe.Sizeof(histEnt{}))
+}
+
+// tablesFull reports whether the store's tables, with the growth held for
+// the writes admitted and not yet applied and a request's own, grow,
+// would pass the node's line: the request is refused NOSPACE
+// (refuseTables). Held as the key cap holds new keys, the history of the
+// writes this node admits never takes its tables past the line; those
+// admitted by other members at once are what checkTables's alarm stops.
+func (n *node) tablesFull(grow int64) bool {
+	line, _ := n.admitLine()
+	return line != 0 && grow != 0 && n.st.tableBytes()+n.capHeld+grow > line
+}
+
+// refuseTables refuses a write that would take the tables past the line
+// with etcd's NOSPACE error and, unless a compaction's trim goes on,
+// raises the NOSPACE alarm of the member whose line it is, which stops
+// the writes the other members admit too. The tables are the same on
+// every member, but for a trim's progress, so this node's count is that
+// member's; its own check raises the same alarm as it applies them.
+func (n *node) refuseTables(c *client, s *stream) {
+	n.reject(c, s, requestErr(codeResourceExhausted, msgNoSpace))
+	if n.st.trimming {
+		return
+	}
+	if _, of := n.admitLine(); of != n.id {
+		n.raiseNoSpaceOf(of)
+		return
+	}
+	n.raiseNoSpace()
+}
+
+// raiseNoSpaceOf raises member's NOSPACE alarm, another member's, as
+// raiseNoSpace raises this node's own: unless it is raised, or this node
+// asked for an alarm since the last apply.
+func (n *node) raiseNoSpaceOf(member uint64) {
+	if _, raised := slices.BinarySearchFunc(n.alarms, alarm{member: member, typ: alarmNoSpace}, compareAlarms); raised || n.noSpaceAsked == n.applied {
+		return
+	}
+	n.noSpaceAsked = n.applied
+	var req []byte
+	req = appendVarintField(req, 1, alarmActivate)
+	req = appendVarintField(req, 2, member)
+	req = appendVarintField(req, 3, alarmNoSpace)
+	n.addOp(noHandle, kAlarm, req)
+}
