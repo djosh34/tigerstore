@@ -62,7 +62,7 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 			p := s.nodes[lead].proc
 			s.mu.Unlock()
 			if _, err := s.callWL(p, &pb.PutRequest{Key: []byte("k"), Value: []byte(v)}, ctx); err != nil {
-				t.Errorf("put %s: %v", v, err)
+				t.Errorf("put of %d bytes: %v", len(v), err)
 			}
 		}
 		put("a")
