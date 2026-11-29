@@ -455,15 +455,36 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 	// found away.
 	var count, taken, size int64
 	var err error
-	away, big, crowded := false, false, false
-	scratch, room := n.shapeScratch(r)
+	away, big := false, false
+	if scratch, room := n.shapeScratch(r); scratch > 0 && read > 0 {
+		// A range that sorts or filters reads every candidate: it counts
+		// them first, and allocates their slots once, within its room, with
+		// the slots it holds already (a Txn's earlier ops) and what its
+		// caller holds for it (sortHeld). Grown by append, the slots ran a
+		// quarter past their count, past the room (#999's review).
+		held := int64(len(kvs))*slotSize + n.sortHeld
+		cand, crowded := int64(0), false
+		st.tree.scan(r.key, end, func(id uint32) bool {
+			if !st.liveAt(id, rev) {
+				return true
+			}
+			cand++
+			if held+cand*scratch > room {
+				crowded = true
+				return false
+			}
+			return true
+		})
+		if crowded {
+			return kvs, 0, false, errSortRoom
+		}
+		if need := len(kvs) + int(cand); cap(kvs) < need {
+			kvs = append(make([][]byte, 0, need), kvs...)
+		}
+	}
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		if most > 0 && size > most {
 			big = true
-			return false
-		}
-		if taken < read && scratch > 0 && (taken+1)*scratch > room {
-			crowded = true
 			return false
 		}
 		if taken >= read {
@@ -504,10 +525,6 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 		kvs = append(kvs, rec)
 		return true
 	})
-	if crowded {
-		st.away = st.away[:a0]
-		return kvs, 0, false, errSortRoom
-	}
 	if big {
 		st.away = st.away[:a0]
 		return kvs, 0, false, errBig
@@ -526,6 +543,10 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 	}
 	return kvs, count, more, nil
 }
+
+// slotSize is what a range holds for each candidate's slot: its record's
+// slice.
+const slotSize = int64(unsafe.Sizeof([]byte(nil)))
 
 // errSortRoom is a range that sorts or filters more candidates than the
 // node holds at once (shapeScratch).

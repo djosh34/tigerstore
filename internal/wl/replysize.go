@@ -87,15 +87,14 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		// Its candidates' records, as rangeKVs reads them all to sort,
 		// past one piece as serveRange finds them: past it before the
 		// next key.
-		cand, past, read, taken := int64(0), false, r.readLimit(), int64(0)
-		loaded := n.selKeys[:0] // the candidates whose records it loads
-		defer func() {
-			clear(loaded)
-			n.selKeys = loaded[:0]
-			if cap(loaded) > selKeep {
-				n.selKeys = nil
-			}
-		}()
+		cand, past, read, taken, toLoad := int64(0), false, r.readLimit(), int64(0), int64(0)
+		// What its sort holds, with the slots of the Txn's earlier ops and
+		// the candidates it loads (loaded), within the room: counted first,
+		// past it the range is refused before it loads a record, and
+		// loaded is allocated once. Grown by append, loaded was counted
+		// nowhere, past the room (#999's review).
+		scratch, room := n.shapeScratch(r)
+		crowded := false
 		st.tree.scan(r.key, end, func(id uint32) bool {
 			// As rangeKVs reads them: past one piece before any next key,
 			// a deleted one too, it is refused.
@@ -113,7 +112,11 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			taken++
 			cand += int64(kvSize(int(st.keys[id].klen), int(s.vlen), s.create, s.mod, s.ver, s.lease))
 			if k := &st.keys[id]; k.rec == 0 && (rev == 0 || k.mod <= rev) {
-				loaded = append(loaded, sortedKey{id: id})
+				toLoad++
+			}
+			if scratch > 0 && int64(k0)*slotSize+taken*scratch+toLoad*sortedKeySize > room {
+				crowded = true
+				return false
 			}
 			return true
 		})
@@ -124,7 +127,41 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			t.big, t.byValue = true, true
 			return 0, false, nil
 		}
-		if t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0); errors.Is(err, errSortRoom) {
+		if crowded {
+			t.big, t.sortRoom = true, r
+			return 0, false, nil
+		}
+		loaded := n.selKeys[:0] // the candidates whose records it loads
+		if int64(cap(loaded)) < toLoad {
+			loaded = make([]sortedKey, 0, toLoad)
+		}
+		defer func() {
+			clear(loaded)
+			n.selKeys = loaded[:0]
+			if cap(loaded) > selKeep {
+				n.selKeys = nil
+			}
+		}()
+		if toLoad > 0 {
+			taken = 0
+			st.tree.scan(r.key, end, func(id uint32) bool {
+				if taken >= read {
+					return false
+				}
+				if _, ok := st.stateAt(id, rev); !ok {
+					return true
+				}
+				taken++
+				if k := &st.keys[id]; k.rec == 0 && (rev == 0 || k.mod <= rev) {
+					loaded = append(loaded, sortedKey{id: id})
+				}
+				return true
+			})
+		}
+		n.sortHeld = int64(cap(loaded)) * sortedKeySize
+		t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0)
+		n.sortHeld = 0
+		if errors.Is(err, errSortRoom) {
 			t.big, t.sortRoom = true, r
 			return 0, false, nil
 		} else if err != nil {
@@ -233,6 +270,9 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	}
 	return count, r.limit > 0 && matched > r.limit, nil
 }
+
+// sortedKeySize is what txnRange holds for each candidate it loads.
+const sortedKeySize = int64(unsafe.Sizeof(sortedKey{}))
 
 // selKeep is the most keys txnRange's scratch keeps between Txns.
 const selKeep = 4096

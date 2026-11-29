@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"runtime"
-	"slices"
 	"sort"
 	"testing"
-	"unsafe"
 )
 
 // etcdShape is shapeKVs as it was, on etcd's kvSortBy*: every candidate's
@@ -142,41 +140,100 @@ func putKeys(t *testing.T, st *store, from, to int) {
 	st.endApply()
 }
 
-// #908's range, sorted by value with a limit of one over 65,536 tiny
-// keys, is served in etcd's order, its sort within the client pool and
-// its reserve: the candidates, and a sortKey of each to sort, 64 bytes a
-// candidate, where the candidates and each one's parsed record took 120,
-// 7.9 MB of the 7.5 MB.
+// #908's range, sorted by value with a limit of one over as many tiny
+// keys as its sort may hold at 83 MiB (shapeScratch), is served in etcd's
+// order within the client pool and its reserve: every byte its serving
+// allocates, the candidates' slots and a sortKey of each, where the
+// candidates and each one's parsed record took 120 bytes a candidate,
+// 7.9 MB of the 7.5 MB at 65,536 keys. Measured at the bound: grown by
+// append, the slots ran a quarter past their count, 8.14 MB (#999's
+// review).
 func TestARangeSortedByValueOverManyTinyKeysIsServedWithinTheBudget(t *testing.T) {
-	const keys = 1 << 16
-	c, s, st := sortClient(t, keys)
+	c, s, st := sortClient(t, 0)
 	n := c.node
-	var cands [][]byte
-	for i := range keys {
-		id, _ := st.find(fmt.Appendf(nil, "%05x", i))
-		rec, err := st.live(id)
-		if err != nil {
-			t.Fatal(err)
+	scratch, room := n.shapeScratch(&rangeReq{sortTarget: sortByValue, sortOrder: sortAscend})
+	keys := int(room / scratch)
+	putKeys(t, st, 0, keys)
+	// etcd's first record, its candidates let go before the measure.
+	want := func() []byte {
+		var cands [][]byte
+		for i := range keys {
+			id, _ := st.find(fmt.Appendf(nil, "%05x", i))
+			rec, err := st.live(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cands = append(cands, rec)
 		}
-		cands = append(cands, rec)
-	}
-	r := rangeReq{sortTarget: sortByValue, sortOrder: sortAscend}
-	want := parseKV(etcdShape(slices.Clone(cands), 0, &r)[0]).key
-	// The sort's scratch: the candidates, and what sorting them takes.
+		return parseKV(etcdShape(cands, 0, &rangeReq{sortTarget: sortByValue, sortOrder: sortAscend})[0]).key
+	}()
+	// The sort's own: its slots and sortKeys (rangeKVs), not the reply.
+	runtime.GC()
 	var m0, m1 runtime.MemStats
 	runtime.ReadMemStats(&m0)
-	shapeKVs(cands, 0, &r)
+	kvs, _, _, err := n.rangeKVs(&rangeReq{key: []byte{0}, end: []byte{0}, limit: 1, sortTarget: sortByValue, sortOrder: sortAscend, keysOnly: true}, n.kvs[:0], n.oneShot())
 	runtime.ReadMemStats(&m1)
-	whole := n.sizes.clientPool + n.sizes.reserve()
-	scratch := int64(cap(cands))*int64(unsafe.Sizeof([]byte(nil))) + int64(m1.TotalAlloc-m0.TotalAlloc)
-	t.Logf("the sort holds %d bytes, against the client pool and its reserve's %d", scratch, whole)
-	if scratch > whole {
-		t.Fatalf("the sort holds %d bytes, past the client pool and its reserve's %d", scratch, whole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(kvs)
+	alloc := int64(m1.TotalAlloc - m0.TotalAlloc)
+	t.Logf("a range sorted by value over %d keys allocated %d bytes for its sort, against the client pool and its reserve's %d", keys, alloc, room)
+	// Its slots and sortKeys, 64 bytes a key, are the room; a few bytes
+	// more, as its request's, do not grow with the keys.
+	if alloc > room+4096 {
+		t.Fatalf("a range sorted by value over %d keys allocated %d bytes for its sort, past the client pool and its reserve's %d", keys, alloc, room)
 	}
 	serveRoomRange(t, c, s, sortByValueRange(1))
 	reply := roomRangeReply(t, c)
-	if len(reply.Kvs) != 1 || string(reply.Kvs[0].Key) != string(want) || reply.Count != keys {
+	if len(reply.Kvs) != 1 || string(reply.Kvs[0].Key) != string(want) || reply.Count != int64(keys) {
 		t.Fatalf("the range answered %d records, the first %q, and a count of %d; etcd answers %q of %d", len(reply.Kvs), reply.Kvs[0].Key, reply.Count, want, keys)
+	}
+}
+
+// A Txn's range sorted by value holds, besides its sort's slots and
+// sortKeys, the candidates it loads (txnRange's loaded): counted with
+// them, it is refused past the room before it loads a record. At 83 MiB,
+// 100,000 keys of five bytes with empty values, none in memory, pass the
+// one piece of 2 MiB, and held their slots, sortKeys and loaded past the
+// room, loaded uncounted (#999's review). As many as fit allocate within
+// the room.
+func TestATxnsRangeSortedByValueHoldsWithinItsRoom(t *testing.T) {
+	r := rangeReq{key: []byte{0}, end: []byte{0}, limit: 1, sortTarget: sortByValue, sortOrder: sortAscend}
+	tiny := func(keys int) *node {
+		c, _, st := sortClient(t, 0)
+		putKeys(t, st, 0, keys)
+		for i := range st.keys {
+			if k := &st.keys[i]; k.rec != 0 {
+				st.slab.free(k.rec, int(k.rlen))
+				k.rec, k.rlen = 0, 0
+			}
+		}
+		return c.node
+	}
+	n := tiny(100000)
+	before := n.st.loads
+	tr := txnRun{reply: true}
+	if _, _, err := n.txnRange(&tr, &r); err != nil {
+		t.Fatal(err)
+	}
+	if !tr.big || tr.sortRoom == nil || tr.byValue || n.st.loads != before {
+		t.Fatalf("a Txn's range sorted by value over 100,000 keys: refused %v, past its room %v, past one piece %v, %d loads; want refused past its room, nothing loaded", tr.big, tr.sortRoom != nil, tr.byValue, n.st.loads-before)
+	}
+	n = tiny(60000)
+	_, room := n.shapeScratch(&r)
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	tr = txnRun{reply: true}
+	if _, _, err := n.txnRange(&tr, &r); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&m1)
+	alloc := int64(m1.TotalAlloc - m0.TotalAlloc)
+	t.Logf("a Txn's range sorted by value over 60,000 keys allocated %d bytes, against %d", alloc, room)
+	if tr.big || len(tr.kvs) != 1 || alloc > room {
+		t.Fatalf("a Txn's range sorted by value over 60,000 keys: refused %v, %d records, %d bytes allocated; want served within %d", tr.big, len(tr.kvs), alloc, room)
 	}
 }
 

@@ -277,14 +277,12 @@ type recRef struct {
 	mod int64
 }
 
-// keptWhole reports whether the record rec of store st, of key key and a
-// value if value, is kept as its bytes in a held reply (recRef).
-func (st *store) keptWhole(rec, key []byte, value bool) bool {
-	if !value || len(rec) <= heldStateSize {
-		return true
-	}
-	_, found := st.find(key)
-	return !found // never, since the apply just read it
+// keptWhole reports whether the record rec, with a value if value, is
+// kept as its bytes in a held reply (recRef): one without a value, or no
+// larger than holding its state takes. Every other record's key the apply
+// just read, so the store holds it.
+func keptWhole(rec []byte, value bool) bool {
+	return !value || len(rec) <= heldStateSize
 }
 
 // holdPut holds the reply of an applied Put, prev its record before.
@@ -334,7 +332,7 @@ func (n *node) holdReply(c *client, s *stream, hr *heldReply, recs [][]byte) {
 	c.roomWaiters++
 	kept := 0
 	for _, rec := range recs {
-		if key, _, value := recIdent(rec); st.keptWhole(rec, key, value) {
+		if _, _, value := recIdent(rec); keptWhole(rec, value) {
 			kept += len(rec)
 		}
 	}
@@ -342,7 +340,7 @@ func (n *node) holdReply(c *client, s *stream, hr *heldReply, recs [][]byte) {
 	hr.kept = make([]byte, 0, kept)
 	for _, rec := range recs {
 		key, mod, value := recIdent(rec)
-		if st.keptWhole(rec, key, value) {
+		if keptWhole(rec, value) {
 			hr.refs = append(hr.refs, recRef{n: uint32(len(rec))})
 			hr.kept = append(hr.kept, rec...)
 			continue
