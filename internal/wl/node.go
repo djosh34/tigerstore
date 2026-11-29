@@ -341,11 +341,11 @@ type node struct {
 	nudgedAt   uint64
 	nudgedWhen time.Time
 	// appendPledged is the log bytes of the appends this follower took
-	// that Raft has not handed to the log yet, and appendLast the last
-	// index they hold (followerDrops).
-	appendPledged  int64
-	appendLast     uint64
-	appendLastTerm uint64
+	// that Raft has not handed to the log yet, and appendTerms the terms
+	// of their entries, from index appendFrom on (followerDrops, taken).
+	appendPledged int64
+	appendFrom    uint64
+	appendTerms   []uint64
 	// oldPeerWire makes the node act as a release before the refusal frame
 	// on the wire (refusal.go): a test's mixed cluster.
 	oldPeerWire bool

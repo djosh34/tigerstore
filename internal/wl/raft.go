@@ -168,7 +168,7 @@ func (n *node) storageAppend(m *pb.Message) error {
 	// as the stage drains, does not: the turn's writes taken before it are
 	// in no append yet. A new pledge epoch begins: a batch of the one
 	// before releases nothing (releasePledge).
-	n.ringPledged, n.appendPledged, n.appendLast = n.batchPledge, 0, 0
+	n.ringPledged, n.appendPledged, n.appendFrom, n.appendTerms = n.batchPledge, 0, 0, n.appendTerms[:0]
 	n.pledgeEpoch++
 	w := n.wal
 	if len(w.waiting) > 0 || !w.fits(m.GetEntries()) {
