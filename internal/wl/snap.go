@@ -48,9 +48,10 @@ type shell interface {
 	// sideCall starts the side call of h with its request, and returns
 	// what ends it.
 	sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc
-	// forwardPromote has the leader at peer address addr run the
-	// MemberPromote req for the client of h, and returns what ends it.
-	forwardPromote(h handle, addr string, req []byte) context.CancelFunc
+	// forwardPromote has the leader, member lead at peer address addr,
+	// run the MemberPromote req for the client of h, and returns what
+	// ends it.
+	forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc
 }
 
 // logf logs through the shell, if the node has one.
@@ -262,9 +263,7 @@ func (l *loop) sendSnapshot(m *pb.Message, f file) {
 			mem = x
 		}
 	}
-	strays.Add(1)
-	go func() {
-		defer strays.Add(-1)
+	l.goes.Go(func() {
 		err := l.sendSelfContained(mem, m, f)
 		_ = f.Close()
 		status := raft.SnapshotFinish
@@ -284,7 +283,7 @@ func (l *loop) sendSnapshot(m *pb.Message, f file) {
 			l.n.rn.ReportSnapshot(to, status)
 			return nil
 		})
-	}()
+	})
 }
 
 // sendSelfContained sends the follower the checkpoint in f with every
@@ -298,7 +297,7 @@ func (l *loop) sendSelfContained(mem member, m *pb.Message, f file) error {
 		_ = tmp.Close()
 		_ = l.n.sys.remove(tmp.Name())
 	}()
-	if err := selfContained(f, l.n.wal, tmp); err != nil {
+	if err := selfContained(l.ctx, f, l.n.wal, tmp); err != nil {
 		return err
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
@@ -326,7 +325,7 @@ func (l *loop) streamSnapshot(mem member, m *pb.Message, f file, size int64) err
 	}
 	cfg := l.peerTLS.Clone()
 	cfg.ServerName, _, _ = net.SplitHostPort(addr)
-	h, err := handshake(l.n.sys, nc, cfg, kindPeerOut)
+	h, err := handshake(l.ctx, l.n.sys, nc, cfg, kindPeerOut)
 	if err != nil {
 		return err
 	}
@@ -335,10 +334,14 @@ func (l *loop) streamSnapshot(mem member, m *pb.Message, f file, size int64) err
 		return err
 	}
 	s := newSock(h, &counters{})
-	s.put(peerHelloBytes(l.n.id|snapMark, l.n.clusterID, ""))
+	s.put(peerHelloBytes(l.n.id|snapMark, m.GetTo(), l.n.clusterID, ""))
 	putFrame(s, hdr)
 	buf := make([]byte, snapFrame)
 	for first := true; ; {
+		// A stop ends the stream between frames.
+		if err := l.ctx.Err(); err != nil {
+			return err
+		}
 		k, err := f.Read(buf)
 		if k > 0 {
 			keep := l.n.simSnapshotChunk(m.GetTo(), first, buf[:k])
@@ -444,8 +447,8 @@ func (l *loop) peerHello(h *handoff) {
 		return
 	}
 	s := newSock(h, &counters{})
-	// The hello's ID, cluster and length of the peer's address, then the
-	// address.
+	// The hello's ID, the member it is for, cluster and length of the
+	// peer's address, then the address.
 	need := helloHdr
 	for s.pw-s.pr < need {
 		if err := s.open(); err != nil {
@@ -453,7 +456,7 @@ func (l *loop) peerHello(h *handoff) {
 			return
 		}
 		if s.pw-s.pr >= helloHdr {
-			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+16:]))
+			need = helloHdr + int(binary.LittleEndian.Uint16(s.pt[s.pr+24:]))
 		}
 		if s.pw-s.pr >= need {
 			break
@@ -463,7 +466,7 @@ func (l *loop) peerHello(h *handoff) {
 			return
 		}
 	}
-	hello, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:])
+	hello, to, cluster := binary.LittleEndian.Uint64(s.pt[s.pr:]), binary.LittleEndian.Uint64(s.pt[s.pr+8:]), binary.LittleEndian.Uint64(s.pt[s.pr+16:])
 	h.addr = string(s.pt[s.pr+helloHdr : s.pr+need])
 	s.pr += need
 	if hello == membersAsk {
@@ -475,6 +478,13 @@ func (l *loop) peerHello(h *handoff) {
 	}
 	if cluster != l.n.clusterID {
 		l.logger.Printf("refused a peer of cluster %x as %d: this is cluster %x", cluster, hello&^snapMark, l.n.clusterID)
+		_ = sysClose(h.fd)
+		return
+	}
+	if (hello == promoteAsk || hello&snapMark != 0) && to != l.n.id {
+		// A Raft connection's target is checked on the loop, after it
+		// tells a removed sender so (takeHandoffs).
+		l.logger.Printf("refused a peer connection from %x meant for member %x", hello&^snapMark, to)
 		_ = sysClose(h.fd)
 		return
 	}
@@ -500,7 +510,7 @@ func (l *loop) peerHello(h *handoff) {
 		_ = sysClose(h.fd)
 		return
 	}
-	h.pre, h.peer, h.beat = s, hello&^beatMark, hello&beatMark != 0
+	h.pre, h.peer, h.beat, h.to = s, hello&^beatMark, hello&beatMark != 0, to
 	l.handOver(h)
 }
 
@@ -528,7 +538,7 @@ func (l *loop) receiveSnapshot(s *sock, from uint64) error {
 	}
 	term, index, snapTerm, size := v[1], v[2], v[3], int64(v[4])
 	path := l.recvPath(from, index)
-	if err := receiveFile(l.n.sys, s, path, size); err != nil {
+	if err := receiveFile(l.ctx, l.n.sys, s, path, size); err != nil {
 		_ = l.n.sys.remove(path)
 		return err
 	}
@@ -561,7 +571,7 @@ func (l *loop) recvPath(from, index uint64) string {
 
 // receiveFile writes the stream's frames to path, up to an empty one, and
 // checks that they are size bytes whose last four are the CRC of the rest.
-func receiveFile(sys sysEnv, s *sock, path string, size int64) error {
+func receiveFile(ctx context.Context, sys sysEnv, s *sock, path string, size int64) error {
 	f, err := sys.openFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -571,6 +581,10 @@ func receiveFile(sys sysEnv, s *sock, path string, size int64) error {
 	var crc uint32
 	var tail []byte
 	for {
+		// A stop ends the stream between frames.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		p, err := readFrame(s)
 		if err != nil {
 			return err

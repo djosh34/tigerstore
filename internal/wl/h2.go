@@ -146,7 +146,7 @@ type stream struct {
 	failAt int64
 	// progressDue: a progress request of the watch stream waits for its
 	// watches to catch up; progressWaits, also for one from a revision
-	// still to come (watches.progressWait).
+	// still to come, or for its client to take it (watches.progressWait).
 	progressDue, progressWaits bool
 	// token is the call's auth token, from its token header. A side
 	// call's (byCaller) is for the client of caller's certificate name.
@@ -233,6 +233,28 @@ type client struct {
 	// may write on the connection, from its first message to its end.
 	bigs int
 	bigW *bigWatch
+	// larges counts its large replies under way, ranges' and watches',
+	// and idleLarge is set while it holds no buffers with one under way
+	// (node.sending).
+	larges    int
+	idleLarge bool
+}
+
+// countSending keeps the client's place among those that share what waits
+// to be sent (node.sending), as it takes or gives back its buffers, starts
+// or ends a large reply, or closes.
+func (c *client) countSending() {
+	n := c.node
+	idle := !c.dead && c.in == nil && c.larges > 0
+	if idle != c.idleLarge {
+		c.idleLarge = idle
+		if idle {
+			n.idleLarges++
+		} else {
+			n.idleLarges--
+		}
+	}
+	n.reshare()
 }
 
 // The client buffers (sizes.clientOut) bound what waits unsent to each
@@ -393,8 +415,13 @@ func (c *client) addBlock(p []byte, first bool) error {
 	return nil
 }
 
-// slotBytes are a client's stream slots, taken with its other buffers.
-const slotBytes = streamSlots * int(unsafe.Sizeof(stream{}))
+// streamBytes is one stream's own size, which an open stream of an idle
+// client counts in the read half (client.unslot), its map entry left out;
+// slotBytes is a client's stream slots, taken with its other buffers.
+const (
+	streamBytes = int(unsafe.Sizeof(stream{}))
+	slotBytes   = streamSlots * streamBytes
+)
 
 // bufNeed is what a client takes from the client buffers to read: its
 // read and opened buffers, and its stream slots unless it holds them.
@@ -415,17 +442,26 @@ func (c *client) takeBufs() {
 	if c.slots == nil {
 		c.slots = make([]stream, streamSlots)
 	}
+	c.countSending()
 }
 
-// idle reports whether the client holds nothing it read, nothing to send
-// and no request in part, so that its buffers may go back.
+// idle reports whether the client holds nothing it read, nothing to send,
+// no request in part and no header block in part, so that its buffers
+// may go back. A client with a header block in part reads on: idle, it
+// kept the block in the read half, which then could leave a client that
+// waited no room to read, itself among them to finish the block (#955's
+// re-check). An idle client keeps only its open streams there, which
+// sizes.openStreams bounds.
 func (c *client) idle() bool {
 	return c.ir == c.iw && c.pr == c.pw && len(c.out) == c.ow && c.rec < 0 &&
-		len(c.flow.held) == 0 && c.partial == 0 && !c.paused && c.tokenWait == 0
+		len(c.flow.held) == 0 && c.partial == 0 && !c.inBlock && !c.paused && c.tokenWait == 0
 }
 
-// giveBufs gives the buffers of an idle client back, and its stream slots
-// when no stream is open.
+// giveBufs gives the buffers of an idle client back, and its stream
+// slots: its open streams move to c.over. Kept while a stream was open (a
+// watch, a keepalive, a call whose request has not come), the slots of
+// idle clients filled the read half, and a client that waited for its
+// buffers waited for good (#741).
 func (c *client) giveBufs() {
 	if c.in != nil {
 		c.node.active--
@@ -434,9 +470,36 @@ func (c *client) giveBufs() {
 	c.growOut(-cap(c.out))
 	c.in, c.pt, c.out = nil, nil, nil
 	c.ir, c.iw, c.pr, c.pw, c.ow = 0, 0, 0, 0, 0
-	if c.streams == 0 && c.over == nil {
+	if c.slots != nil {
+		for i := range c.slots {
+			if s := &c.slots[i]; s.open {
+				c.unslot(s)
+			}
+		}
 		c.grow(-slotBytes)
 		c.slots = nil
+	}
+	c.countSending()
+}
+
+// unslot moves open stream s of an idle client out of its slots into
+// c.over, counted at its own size, and gives its empty buffer back. What
+// names a stream finds it by its handle (node.clientOf).
+func (c *client) unslot(s *stream) {
+	o := new(stream)
+	*o = *s
+	c.node.putBuf(o.buf)
+	o.buf = nil
+	if c.over == nil {
+		c.over = map[uint32]*stream{}
+	}
+	c.over[o.id] = o
+	c.grow(streamBytes)
+	if t := c.node.putTimings; t != nil {
+		if pt, ok := t.active[s]; ok {
+			delete(t.active, s)
+			t.active[o] = pt
+		}
 	}
 }
 
@@ -449,21 +512,22 @@ func (c *client) dropAll() {
 	c.node.giveRoom(c, true)
 	c.grow(-cap(c.in) - cap(c.pt) - int(c.partial) - cap(c.block))
 	c.growOut(-cap(c.out) - int(c.flow.bytes))
+	c.grow(-len(c.over) * streamBytes)
 	c.block = nil
 	if c.slots != nil {
 		c.grow(-slotBytes)
 	}
-	c.in, c.pt, c.out, c.slots = nil, nil, nil, nil
-	c.partial, c.flow.bytes = 0, 0
+	c.in, c.pt, c.out, c.slots, c.over, c.flow.held = nil, nil, nil, nil, nil, nil
+	c.node.streams -= c.streams
+	c.partial, c.flow.bytes, c.streams = 0, 0, 0
+	c.countSending()
 }
 
 func (c *client) get(id uint32) *stream {
-	if c.slots == nil {
-		return nil
-	}
-	s := &c.slots[id>>1&(streamSlots-1)]
-	if s.open && s.id == id {
-		return s
+	if c.slots != nil {
+		if s := &c.slots[id>>1&(streamSlots-1)]; s.open && s.id == id {
+			return s
+		}
 	}
 	if c.over != nil {
 		return c.over[id]
@@ -471,6 +535,13 @@ func (c *client) get(id uint32) *stream {
 	return nil
 }
 
+// inSlot reports whether stream s is in one of c's slots, not in c.over.
+func (c *client) inSlot(s *stream) bool {
+	return c.slots != nil && &c.slots[s.id>>1&(streamSlots-1)] == s
+}
+
+// newStream opens stream id in its slot, or in c.over, counted at its
+// size, when another holds the slot.
 func (c *client) newStream(id uint32, kind uint8) *stream {
 	s := &c.slots[id>>1&(streamSlots-1)]
 	if s.open {
@@ -479,9 +550,11 @@ func (c *client) newStream(id uint32, kind uint8) *stream {
 		}
 		s = &stream{}
 		c.over[id] = s
+		c.growLoose(streamBytes)
 	}
 	*s = stream{id: id, kind: kind, open: true, buf: s.buf[:0], wids: s.wids[:0], fail: nil, win: c.flow.initial}
 	c.streams++
+	c.node.streams++
 	return s
 }
 
@@ -495,6 +568,7 @@ func (c *client) endStream(s *stream) {
 	c.partial -= s.counted
 	c.grow(-int(s.counted))
 	c.streams--
+	c.node.streams--
 	s.counted = 0
 	s.fail = nil // the side ring may take its bytes again
 	if s.big {
@@ -506,6 +580,7 @@ func (c *client) endStream(s *stream) {
 	if c.over != nil {
 		if o, ok := c.over[s.id]; ok && o == s {
 			delete(c.over, s.id)
+			c.grow(-streamBytes)
 			if len(c.over) == 0 {
 				c.over = nil
 			}
@@ -864,8 +939,9 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 			clear(c.hdrCache)
 		}
 	}
-	if uint32(c.streams) >= n.maxStreams {
-		// One past the limit the client was told: refused, as grpc-go
+	if uint32(c.streams) >= n.maxStreams || n.streams >= n.sizes.openStreams() {
+		// One past the limit the client was told, or past what the read
+		// half keeps open (sizes.openStreams): refused, as grpc-go
 		// refuses it, and the client may send it again.
 		var p [4]byte
 		binary.BigEndian.PutUint32(p[:], codeRefusedStream)
@@ -1126,14 +1202,18 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		n.reject(c, s, errTooManyRequests)
 		return nil
 	}
-	if len(p) > 0 {
-		if len(s.buf) > 0 {
-			s.buf = append(s.buf[:0], p...) // overlapping copy of the tail is fine
-		} else {
-			s.buf = append(n.takeBuf(), p...)
-		}
-	} else {
+	switch {
+	case len(p) > 0 && len(s.buf) > 0:
+		s.buf = append(s.buf[:0], p...) // overlapping copy of the tail is fine
+	case len(p) > 0:
+		s.buf = append(n.takeBuf(), p...)
+	case c.inSlot(s):
 		s.buf = s.buf[:0]
+	default:
+		// A stream in c.over gives an empty buffer back at once: no
+		// unslot does for it (#955's re-check).
+		n.putBuf(s.buf)
+		s.buf = nil
 	}
 	if c.get(s.id) == s {
 		s.counted = int64(len(s.buf))
