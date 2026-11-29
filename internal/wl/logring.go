@@ -252,6 +252,68 @@ func (w *wal) appendSynced() bool {
 	return true
 }
 
+// markFirst has each sync's mark go first in the next sync (fillMark): a
+// record a sync completed is claimed within a stage of it, where a mark
+// last in the next sync claimed it within two (#915). A test sets it
+// false to write a ring as #977's binary did.
+var markFirst = true
+
+// reserveMark reserves, after the records of the sync in flight, its
+// mark's place, zeroed (hole): the next sync writes the mark there first
+// (fillMark). The stage keeps room for it (markRoom). Only the loop calls
+// it.
+func (w *wal) reserveMark() {
+	if w.off+markLen-w.done.Load() > w.stageLen-block {
+		return
+	}
+	w.hole = w.off
+	w.putStage(make([]byte, markLen))
+}
+
+// fillMark writes the mark of the last sync, which is durable now, into
+// its place (hole): the log is durable before it. Only the loop calls it,
+// with no sync in flight.
+func (w *wal) fillMark() {
+	if w.hole < 0 {
+		return
+	}
+	var b [markLen]byte
+	binary.LittleEndian.PutUint32(b[4:], 8)
+	b[8] = recSynced
+	binary.LittleEndian.PutUint64(b[recHead:], uint64(w.hole))
+	binary.LittleEndian.PutUint32(b[:], crc32.Update(recSeed(w.hole), castagnoli, b[4:]))
+	for i, v := w.hole, b[:]; len(v) > 0; {
+		pos := i & (w.stageLen - 1)
+		k := copy(w.stage[pos:], v)
+		v, i = v[k:], i+int64(k)
+	}
+	w.claimed = w.hole
+	w.hole = -1
+}
+
+// dataOff is where the log's records end: its end but for a mark that
+// waits for the next sync (hole).
+func (w *wal) dataOff() int64 {
+	if w.hole >= 0 && w.off == w.hole+markLen {
+		return w.hole
+	}
+	return w.off
+}
+
+// putStage appends b to the stage, and zeroes the rest of its block.
+func (w *wal) putStage(b []byte) {
+	for v := b; len(v) > 0; {
+		pos := w.off & (w.stageLen - 1)
+		k := copy(w.stage[pos:], v)
+		v = v[k:]
+		w.off += int64(k)
+	}
+	if tail := w.off % block; tail != 0 {
+		pos := w.off & (w.stageLen - 1)
+		clear(w.stage[pos : pos+block-tail])
+	}
+}
+
 // markIdle syncs a mark alone once a ring's log has gone idle: nothing
 // waits for a sync, none started for half a tick, and the last sync's
 // records are durable but no mark claims them. Until one does, damage to
@@ -264,7 +326,14 @@ func (w *wal) appendSynced() bool {
 // re-check). The loop calls it at its tick.
 func (w *wal) markIdle(now time.Time) {
 	if w.ring == nil || w.inflight || len(w.pending) > 0 || now.Sub(w.lastKick) < tickEvery/2 ||
-		w.claimed >= w.dataEnd || w.done.Load() < w.dataEnd || !w.appendSynced() {
+		w.claimed >= w.dataEnd && w.hole < 0 || w.done.Load() < w.dataEnd {
+		return
+	}
+	switch {
+	case w.hole >= 0:
+		// The last sync's mark, written first with no sync after it.
+		w.fillMark()
+	case !w.appendSynced():
 		return
 	}
 	w.stats.syncs++
@@ -304,22 +373,40 @@ const markLen = recHead + 8
 // did, whose syncs left the mark out of a stage too full for it.
 var markRoom int64 = markLen
 
+// ringBound is how far past a record that does not check a start reads
+// a ring for a mark that claims past it: one stage from oneStage on, where
+// each sync's mark went first in the next sync (markFirst), two from
+// twoStages on, where it went last (#977's binary), and to the ring's end
+// before, where a binary before #915's may have left it out (marked).
+type ringBound struct{ twoStages, oneStage int64 }
+
+// fullScan reads a ring to its end.
+var fullScan = ringBound{math.MaxInt64, math.MaxInt64}
+
+// limit is where the check of a record at off stops: the helper writes one
+// sync at a time, of a stage at most, each durable before the next starts.
+// A mark first in the next sync, which claims the sync before it, lies
+// right after that sync's records; last in it, a stage further on.
+func (b ringBound) limit(off int64) int64 {
+	switch {
+	case off >= b.oneStage:
+		return off + maxStage() + markLen
+	case off >= b.twoStages:
+		return off + 2*maxStage() + markLen
+	}
+	return math.MaxInt64
+}
+
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
 // at offset off on, whose first record does not check, read from segment k
 // up to at, where seg goes on (none past b when k is math.MaxInt64-1). It
 // is nil unless a sync's mark further on says the log is durable past
 // off: then a crash cannot have torn it, and the log is damaged (the head
 // of this file). The rest of segment k and the segments after it are read
-// a chunk at a time into chunk (#915). From bounded on, they are read up
-// to two stages past off: the helper writes one sync at a time, of a stage
-// at most, each durable before the next starts, and each ends in a mark
-// that claims the one before it. So a crash leaves nothing durable a stage
-// past a record it tore, and a record that completed is claimed by the
-// next sync's mark, within two stages (#915's write order, on the issue).
-// Before bounded, a binary before #915's may have written the log, whose
-// syncs left out their marks in a stage too full for them, any number in
-// a row: they are read to the ring's end (marked).
-func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *segFile, at int64, chunk []byte) error {
+// a chunk at a time into chunk (#915), up to bounded's limit past off
+// (ringBound): a crash leaves nothing durable a stage past a record it
+// tore, and a record that completed is claimed by the next sync's mark.
+func ringDamaged(sys sysEnv, dir string, k, off int64, bounded ringBound, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 	}
@@ -331,10 +418,7 @@ func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *s
 	// review).
 	const carry = recHead + 8 - 1
 	tail, end := slices.Clone(b[max(0, len(b)-carry):]), off+int64(len(b))
-	found, limit := false, int64(math.MaxInt64)
-	if off >= bounded {
-		limit = off + 2*maxStage() + markLen
-	}
+	found, limit := false, bounded.limit(off)
 	check := func(p []byte, pAt int64) bool {
 		if pAt >= limit {
 			return false
@@ -726,33 +810,53 @@ func (n *node) ckptEvery() int64 {
 // run follows the file's directly knows that only this binary wrote the
 // log since: every start of every binary counts its run durably before it
 // opens the log (nextRun), one of a binary before #915's too. The file
-// keeps its offset from start to start so, and a ring's end is checked
-// within two stages from it on: once this binary has written a lap of the
-// ring, everywhere. Any other start, a run of an older binary between,
-// writes the log's end there, and the start checks the ring's end to the
-// ring's end, as before #915.
+// keeps its offsets from start to start so, and a ring's end is checked
+// within a stage from where this binary wrote it on, two where #977's did
+// (ringBound): once this binary has written a lap of the ring, a stage
+// everywhere. Any other start, a run of an older binary between, writes
+// the log's end there, and the start checks the ring's end to the ring's
+// end, as before #915.
 const markedFile = "marked"
 
-// readMarked returns from where on the log in dir was written by this
-// binary, for start run, or math.MaxInt64 if the marked file is not the
-// run before's, or is missing or does not check.
-func readMarked(sys sysEnv, dir string, run uint64) int64 {
+// The marked file is of two versions, told apart by their length. The
+// first, #977's binary's (markedV1), holds the offset from which binaries
+// that kept a mark in every sync wrote the log, and the run that wrote the
+// file; the second (markedV2), this binary's, holds besides the offset
+// from which binaries that write it first in the next sync wrote it.
+// #977's binary takes the second version for a file that does not check,
+// and reads its ring to its end: a roll back to it stays safe.
+const (
+	markedV1 = 2*8 + 4
+	markedV2 = 3*8 + 4
+)
+
+// readMarked returns how far a start of run checks the log in dir past a
+// record that does not check (ringBound): fullScan if the marked file is
+// not the run before's, or is missing or does not check. A file of
+// #977's binary bounds the log from its offset on by two stages.
+func readMarked(sys sysEnv, dir string, run uint64) ringBound {
 	b, err := sys.readFile(filepath.Join(dir, markedFile))
-	if err != nil || len(b) != 2*8+4 || crc32.Checksum(b[:16], castagnoli) != binary.LittleEndian.Uint32(b[16:]) {
-		return math.MaxInt64
+	if err != nil || len(b) != markedV1 && len(b) != markedV2 ||
+		crc32.Checksum(b[:len(b)-4], castagnoli) != binary.LittleEndian.Uint32(b[len(b)-4:]) {
+		return fullScan
 	}
-	from, was := int64(binary.LittleEndian.Uint64(b)), binary.LittleEndian.Uint64(b[8:])
-	if was+1 != run || from < 0 {
-		return math.MaxInt64
+	two, was := int64(binary.LittleEndian.Uint64(b)), binary.LittleEndian.Uint64(b[len(b)-12:])
+	one := int64(math.MaxInt64)
+	if len(b) == markedV2 {
+		one = int64(binary.LittleEndian.Uint64(b[8:]))
 	}
-	return from
+	if was+1 != run || two < 0 || one < two {
+		return fullScan
+	}
+	return ringBound{two, one}
 }
 
-// writeMarked writes the marked file of the log in dir: from from on, run
-// run and those before it since wrote it. It is renamed into place, and
-// the directory synced.
-func writeMarked(sys sysEnv, dir string, from int64, run uint64) error {
-	b := binary.LittleEndian.AppendUint64(nil, uint64(from))
+// writeMarked writes the marked file of the log in dir, of the second
+// version: from bound's offsets on, run and the runs before it since
+// wrote the log. It is renamed into place, and the directory synced.
+func writeMarked(sys sysEnv, dir string, bound ringBound, run uint64) error {
+	b := binary.LittleEndian.AppendUint64(nil, uint64(bound.twoStages))
+	b = binary.LittleEndian.AppendUint64(b, uint64(bound.oneStage))
 	b = binary.LittleEndian.AppendUint64(b, run)
 	b = binary.LittleEndian.AppendUint32(b, crc32.Checksum(b, castagnoli))
 	path := filepath.Join(dir, markedFile)
