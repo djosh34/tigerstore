@@ -10,16 +10,16 @@ import (
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-// gateShell holds what each fetch read off the loop returns until the
-// test hands it to the loop, so that fetches end in the order it chooses.
+// gateShell holds each fetch off the loop, its reads too, until the test
+// runs it, so that fetches end in the order it chooses. Run at once, a
+// fetch's reads would bring its values into the page cache, where a read
+// on the loop finds them, before the fetch ends.
 type gateShell struct {
 	shell
-	done chan func() error
+	done chan func() func() error
 }
 
-func (g *gateShell) offLoop(work func() func() error) {
-	go func() { g.done <- work() }()
-}
+func (g *gateShell) offLoop(work func() func() error) { g.done <- work }
 
 // A range that waited is served again only once it can go on (#913). R1
 // and R3 wait on values a fetch F1 reads, R3 also on its own fetch F3,
@@ -53,7 +53,7 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 			t.Fatal("the loop did not run the test's step")
 		}
 	}
-	gate := &gateShell{done: make(chan func() error, 8)}
+	gate := &gateShell{done: make(chan func() func() error, 8)}
 	onLoop(func() {
 		gate.shell = l.n.shell
 		l.n.shell = gate
@@ -83,7 +83,7 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	fetch := func(what string) func() error {
+	fetch := func(what string) func() func() error {
 		select {
 		case f := <-gate.done:
 			return f
@@ -136,8 +136,9 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 	get("b0", "b5", 5) // R2: turned away
 	before := until("R2 to be turned away", func(s state) bool { return s.reads == 3 && s.turned == 1 })
 	none("for R2, turned away")
+	end3 := f3()
 	onLoop(func() {
-		if err := f3(); err != nil {
+		if err := end3(); err != nil {
 			t.Errorf("F3's end: %v", err)
 		}
 	})
@@ -145,10 +146,10 @@ func TestARangeIsServedAgainOnlyOnceItCanGoOn(t *testing.T) {
 		t.Fatalf("F3 ended while R1 and R3 waited on F1, and R2 was turned away: %d ranges served again, %d of 3 wait; want none served", s.serves-before.serves, s.reads)
 	}
 	// F1 ends, and the fetches after it run as they come.
-	l.post(f1)
+	l.post(f1())
 	go func() {
 		for f := range gate.done {
-			l.post(f)
+			l.post(f())
 		}
 	}()
 	for range 3 {
