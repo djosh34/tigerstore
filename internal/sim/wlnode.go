@@ -136,6 +136,7 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	}
 	p.wl = &wlProc{conn: conn}
 	n.proc, n.since, n.why = p, s.now(), ""
+	n.upAgain(s.now())
 	ran := make(chan struct{})
 	n.ran = ran
 	s.procs.Go(func() {
@@ -1014,6 +1015,7 @@ func (s *Sim) wlRefused(n *node, err error) bool {
 func (s *Sim) fence(n *node, why, detail string) {
 	n.fenced = true
 	n.fences = append(n.fences, s.now())
+	n.downForFault(s.now())
 	n.why = why
 	s.stats.Fenced++
 	s.lastFenceAt = s.now()

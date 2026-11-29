@@ -43,6 +43,12 @@ func (s *Sim) checkLive(res *Result) error {
 			// another endpoint.
 			continue
 		}
+		if r.Err != nil && (errors.Is(r.Err, errConnRefused) || r.v3) && s.nodes[r.Node].downForFaultAt(r.Call) {
+			// The node was down for a fault it met, damage it found or its
+			// fence, and had not started again: no process answered
+			// (#995).
+			continue
+		}
 		if cutOff(r.Err) && s.nodes[r.Node].cutOffDuring(r.Call, r.Return) {
 			// It was in flight when the node's process ended at its
 			// fence, or stopped on damage it found, whether an operator
@@ -496,6 +502,28 @@ const (
 // cancel none of their own.
 func cutOff(err error) bool {
 	return errors.Is(err, errConnLost) || errors.Is(err, errReset) || status.Code(err) == codes.Canceled || status.Code(err) == codes.Unavailable
+}
+
+// downForFault opens a span of node n's being down for a fault at t,
+// unless one is open already (faultDowns).
+func (n *node) downForFault(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		return
+	}
+	n.faultDowns = append(n.faultDowns, [2]int64{t, math.MaxInt64})
+}
+
+// upAgain closes node n's open span of being down for a fault at t, as
+// it, or its replacement, starts again.
+func (n *node) upAgain(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		n.faultDowns[k-1][1] = t
+	}
+}
+
+// downForFaultAt reports whether node n was down for a fault at t.
+func (n *node) downForFaultAt(t int64) bool {
+	return slices.ContainsFunc(n.faultDowns, func(w [2]int64) bool { return t >= w[0] && t < w[1] })
 }
 
 // cutOffDuring reports whether node n's process was cut off by a fault

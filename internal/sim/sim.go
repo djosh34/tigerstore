@@ -548,6 +548,11 @@ type node struct {
 	// one was cut off by the fault, not refused by a sound node (checkLive,
 	// #965, #989).
 	fences, damageStops []int64
+	// faultDowns are the spans the node was down for a fault it met: from
+	// a damage stop or a fence until it, or its replacement, started
+	// again, the last open until then. Kept when an operator replaces it:
+	// a call refused in one found no process to answer (#995).
+	faultDowns [][2]int64
 	// catchUp, for a member an operator added in a fenced node's place,
 	// is the entry it must apply before the end of stalls[catchUpWin] is
 	// set, 0 once it did.
@@ -2228,6 +2233,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// the checks at the end leave it out.
 		s.stats.RotStops++
 		n.damageStops = append(n.damageStops, s.now())
+		n.downForFault(s.now())
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
 			s.crash(n)
@@ -2240,6 +2246,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// process, as a start on this disk refuses it. The restart
 		// fences it.
 		n.damageStops = append(n.damageStops, s.now())
+		n.downForFault(s.now())
 		s.stopNode(n)
 	case s.cfg.Membership && (core.FailureOf(err) == core.Leave || errors.Is(err, wl.ErrRemoved)):
 		if w := &s.membership; n.id == w.id && errors.Is(err, wl.ErrRemoved) {

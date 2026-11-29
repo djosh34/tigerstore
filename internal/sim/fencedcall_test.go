@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"math"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -55,6 +56,49 @@ func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
 			if err := s.checkLive(res); (err == nil) != c.excused {
 				t.Errorf("a call failed with %v, %s: the rule gave %v, want excused %v", gone, c.name, err, c.excused)
 			}
+		}
+	}
+}
+
+// TestLivenessExcusesACallRefusedByANodeDownForAFault checks that the
+// liveness rule excuses a call refused by a node that was down for a
+// fault it met, from its damage stop or fence until it or its replacement
+// started again (faultDowns), timed by those, not by its fenced flag at
+// the run's end: an operator's replacement clears that flag, and seed 1249
+// failed on such a call (#995). A call refused after the node started
+// again, by a node down for no fault (as a crash), or to another node,
+// still fails.
+func TestLivenessExcusesACallRefusedByANodeDownForAFault(t *testing.T) {
+	s, err := newSim(DefaultConfig(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.LiveFrom = 1
+	at := int64(200) * Second
+	for _, c := range []struct {
+		name    string
+		node    int
+		downs   [][2]int64
+		excused bool
+	}{
+		{"refused while down for a fault, before its replacement started", 1, [][2]int64{{at - Second, at + Second}}, true},
+		{"refused while down for a fault still open at the end", 1, [][2]int64{{at - Second, math.MaxInt64}}, true},
+		{"refused after it started again", 1, [][2]int64{{at - 2*Second, at - Second}}, false},
+		{"refused by a node down for no fault", 1, nil, false},
+		{"refused by another node", 2, [][2]int64{{at - Second, at + Second}}, false},
+	} {
+		res := &Result{}
+		for i := range 100 {
+			call := int64(10+i) * Second
+			res.History = append(res.History, &Record{Client: 0, Node: 0, Call: call, Return: call + Millisecond})
+		}
+		res.History = append(res.History, &Record{Client: 1, Node: c.node, Call: at, Return: at + Millisecond, Err: errConnRefused})
+		for _, n := range s.nodes {
+			n.fenced, n.fences, n.damageStops, n.faultDowns = false, nil, nil, nil
+		}
+		s.nodes[1].faultDowns = c.downs
+		if err := s.checkLive(res); (err == nil) != c.excused {
+			t.Errorf("%s: the rule gave %v, want excused %v", c.name, err, c.excused)
 		}
 	}
 }
