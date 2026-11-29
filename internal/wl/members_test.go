@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -475,5 +477,47 @@ func TestAPromoteThroughANodeBehindTheAdd(t *testing.T) {
 	_, err = tc.rawClient(t, tc.endpoints[b]).MemberPromote(ctx, add.Member.ID)
 	if !errors.Is(err, rpctypes.ErrMemberLearnerNotReady) {
 		t.Fatalf("promoting member %x through node %d, which had not applied its add yet: %v, want the leader's %v", add.Member.ID, held, err, rpctypes.ErrMemberLearnerNotReady)
+	}
+}
+
+// TestAFailedPromoteCountsOnTheLeader checks where a failed promotion is
+// counted, as etcd v3.7.2 counts it: a follower forwards it uncounted, and
+// the leader, which runs it (answerPromote), counts the failure with
+// etcd's reason ("while this member is leader", the metric's help).
+func TestAFailedPromoteCountsOnTheLeader(t *testing.T) {
+	tc := newTestCluster(t)
+	c := tc.client(t)
+	waitMembers(t, c, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
+	b := (a + 1) % 3
+	if _, err := tc.rawClient(t, tc.endpoints[b]).MemberPromote(ctx, 0x5eed); !errors.Is(err, rpctypes.ErrMemberNotFound) {
+		t.Fatalf("promoting a member that does not exist through a follower: %v", err)
+	}
+	hc := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: tc.clientTLS()}}
+	scrape := func(i int) string {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+tc.endpoints[i]+"/metrics", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	const failure = `etcd_server_learner_promote_failures{Reason="etcdserver: member not found"} 1`
+	if body := scrape(a); !strings.Contains(body, failure) {
+		t.Errorf("the leader did not count the failed promotion: want %s", failure)
+	}
+	if body := scrape(b); strings.Contains(body, "etcd_server_learner_promote_failures") {
+		t.Error("the follower that forwarded the promotion counted its failure too")
 	}
 }

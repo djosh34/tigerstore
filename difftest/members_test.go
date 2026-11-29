@@ -36,6 +36,16 @@ func (r *run) learners(do string, header *pb.ResponseHeader, members []*pb.Membe
 // errors for the requests it refuses.
 func members(r *run) {
 	c := r.c.cluster
+	// etcd's one node leads, and counts a failed promotion there; a
+	// follower forwards it uncounted. tigerstore's endpoint is made to lead
+	// too, as for move-leader, so the metrics step finds its count (#974).
+	st, err := r.c.maint.Status(r.ctx, &pb.StatusRequest{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if st.Leader != st.Header.MemberId {
+		r.lead(st.Header.MemberId, st.Leader)
+	}
 	list := func(do string) {
 		resp, err := c.MemberList(r.ctx, &pb.MemberListRequest{Linearizable: true})
 		r.learners(do, resp.GetHeader(), resp.GetMembers(), err)
@@ -58,10 +68,6 @@ func members(r *run) {
 	r.learners("update a member that does not exist", upd.GetHeader(), upd.GetMembers(), err)
 	prom, err := c.MemberPromote(r.ctx, &pb.MemberPromoteRequest{ID: id})
 	r.learners("promote the learner that never started", prom.GetHeader(), prom.GetMembers(), err)
-	st, err := r.c.maint.Status(r.ctx, &pb.StatusRequest{})
-	if err != nil {
-		r.t.Fatal(err)
-	}
 	prom, err = c.MemberPromote(r.ctx, &pb.MemberPromoteRequest{ID: st.Header.MemberId})
 	r.learners("promote a voter", prom.GetHeader(), prom.GetMembers(), err)
 	prom, err = c.MemberPromote(r.ctx, &pb.MemberPromoteRequest{ID: id + 1000})
