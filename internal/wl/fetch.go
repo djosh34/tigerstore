@@ -131,7 +131,8 @@ func (n *node) unpin(r *awayRead) {
 		return // a store installed since holds no pins of r
 	}
 	for _, v := range r.pins {
-		if st.pins[v.off]--; st.pins[v.off] == 0 {
+		st.pins[v.off]--
+		if st.pins[v.off] == 0 {
 			delete(st.pins, v.off)
 			st.pinnedBytes -= int64(v.len)
 		}
