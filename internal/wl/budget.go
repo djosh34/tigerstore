@@ -86,8 +86,9 @@ func (z sizes) worst(budget int64, followers int) int64 {
 // it dials to this node (sockBufs). Left out, about 6 MiB a follower went
 // past the budget its least kept (#781).
 func peerSockets() int64 {
-	all := func(b sockBufs) int64 { return int64(b.in + b.pt + b.out) }
-	return int64(sockAppsOut.in+sockAppsOut.pt) + 2*all(sockBeats) + all(sockAppsIn)
+	pt := func(b sockBufs) int64 { return int64(max(b.pt, b.ptMax)) }
+	all := func(b sockBufs) int64 { return int64(b.in+b.out) + pt(b) }
+	return int64(sockAppsOut.in) + pt(sockAppsOut) + 2*all(sockBeats) + all(sockAppsIn)
 }
 
 // keeps reports whether a node with budget bytes keeps it with followers:
@@ -99,7 +100,7 @@ func keeps(budget int64, followers int) bool {
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 116 MiB for a cluster of three. For up to 8 followers
+// with followers: 124 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.

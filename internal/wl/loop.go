@@ -1064,6 +1064,15 @@ func (l *loop) input(idx int, hup bool) {
 			}
 		case *peerIn:
 			err = n.peerFrames(v)
+			// Records left unopened while a whole frame held the room
+			// (ptFit), opened now that it went.
+			for err == nil && s.iw > s.ir {
+				ir := s.ir
+				if err = s.open(); err != nil || s.ir == ir {
+					break
+				}
+				err = n.peerFrames(v)
+			}
 		case *peerOut:
 			// Nothing comes back on an outgoing peer connection but the
 			// notice that this node was removed, which names the member
