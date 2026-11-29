@@ -36,6 +36,10 @@ import (
 // they send on the others changed the trace (acb60125d77f6460 before): their
 // reads and writes take other sizes. With main's buffers, on
 // 5df56ee1, the trace is main's; the history does not change.
+// #781's snapshot streams changed both (trace 420e89f2ec53358e, history
+// f6f2cbf7aa5e1458 before): each end sized to what it carries, the
+// sender flushing its header before the first frame. With the ends as
+// before, on 3e704cc7, the pin is the one before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -49,7 +53,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 420e89f2ec53358e history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace c8c8cbbc02d497f2 history 590bb2f37925964d"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
