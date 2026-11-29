@@ -249,6 +249,7 @@ type handoff struct {
 	alpn   string
 	kind   uint8
 	peer   uint64 // the node an incoming or outgoing peer connection is with
+	to     uint64 // the member an incoming peer connection's hello is for
 	beat   bool   // a peer connection of heartbeats and votes (beatMark)
 	addr   string // the peer address an incoming peer connection's hello names
 	plain  bool   // a client of a listener without TLS: h2c (plainHandoff)
@@ -331,8 +332,8 @@ func (h *hsReader) Read(p []byte) (int, error) {
 // client for kindPeerOut, else as the server. It hands the socket over:
 // the returned fd is a non-blocking duplicate, and nc is closed. A
 // client of the client port that did not choose HTTP/2 keeps crypto/tls's
-// connection instead, in h1.
-func handshake(sys sysEnv, nc net.Conn, cfg *tls.Config, kind uint8) (*handoff, error) {
+// connection instead, in h1. It fails once ctx is done, or after 10 s.
+func handshake(ctx context.Context, sys sysEnv, nc net.Conn, cfg *tls.Config, kind uint8) (*handoff, error) {
 	server := kind != kindPeerOut
 	cfg = cfg.Clone()
 	keys := &keyLog{}
@@ -367,7 +368,7 @@ func handshake(sys sysEnv, nc net.Conn, cfg *tls.Config, kind uint8) (*handoff, 
 	} else {
 		tc = tls.Client(hr, cfg)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := tc.HandshakeContext(ctx); err != nil {
 		_ = nc.Close()

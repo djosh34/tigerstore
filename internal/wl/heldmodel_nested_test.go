@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -39,7 +40,7 @@ func (m *heldModel) nested() {
 		m.fail("marshal nested: %v", err)
 		return
 	}
-	if err := checkRequest(kTxn, wire, 0); err != nil {
+	if err := checkRequest(kTxn, wire, 0, maxRequestBytes); err != nil {
 		m.fail("validate nested: %v", err)
 		return
 	}
@@ -101,7 +102,7 @@ func (m *heldModel) install(step int) {
 		m.fail("snapshot dest: %v", err)
 		return
 	}
-	err = selfContained(src, n.st.log.(durableLog), dst)
+	err = selfContained(context.Background(), src, n.st.log.(durableLog), dst)
 	_ = src.Close()
 	_ = dst.Close()
 	if err != nil {
