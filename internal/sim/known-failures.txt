@@ -12,3 +12,4 @@ TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
 TestScenarios 493 https://github.com/djosh34/tigerstore/issues/851
 TestScenarios 900 https://github.com/djosh34/tigerstore/issues/973
 TestScenarios 1238 https://github.com/djosh34/tigerstore/issues/973
+TestScenarios 492 https://github.com/djosh34/tigerstore/issues/951 # the leader dropped a forwarded batch while it cut checkpoints on a tiny disk: https://github.com/djosh34/tigerstore/issues/740#issuecomment-7249512502
