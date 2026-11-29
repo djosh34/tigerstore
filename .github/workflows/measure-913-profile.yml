@@ -1,0 +1,34 @@
+# A one-off measurement for #913: CPU and off-CPU profiles of a node over
+# the original cold-range cohort (80 serializable ranges of 100 keys of
+# 16 KiB, page cache dropped), on main's code. It runs only on a push to its
+# own branch whose head commit message holds [measure], never on main or a
+# pull request.
+name: measure-913-profile
+
+on:
+  push:
+    branches: [measure/913-profile]
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    if: contains(github.event.head_commit.message, '[measure]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the test binary
+        run: go test -c -o "$RUNNER_TEMP/wl.test" ./internal/wl
+      - name: The cohort, once without and three times with profiles
+        run: .github/measure/913-profile.sh "$RUNNER_TEMP/wl.test" "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: measure-913-profile
+          path: ${{ runner.temp }}/out
+          retention-days: 30
