@@ -13,7 +13,8 @@ import (
 // Each plans within selRoom less what the planned ones hold: at 83 MiB,
 // with client A's Range over three quarters of what fits planned and
 // held unread, client B's over 1,000 keys is planned and sent, and client
-// C's over all of them, past the room left, is refused at once.
+// C's over all of them, past the room left, is refused at once, as is a
+// Txn's range over them all, sorted by mod revision.
 func TestASortedRangeWaitsBehindNoOther(t *testing.T) {
 	n, _ := testNode(t)
 	st, l := newTestStore(t)
@@ -74,6 +75,13 @@ func TestASortedRangeWaitsBehindNoOther(t *testing.T) {
 	c := start(sortedByMod([]byte("/l"), 0))
 	if msg := trailerMessage(t, c); !strings.Contains(msg, "refused past") {
 		t.Fatalf("client C's Range, past the room client A's holds, was answered %q; want refused at once", msg)
+	}
+	// A Txn's sorted range takes the same room: over every key, as A's,
+	// it fits alone but is refused while A's holds three quarters of it.
+	r := rangeReq{key: []byte("/k/"), end: []byte("/l"), limit: 1, keysOnly: true, sortTarget: sortByMod, sortOrder: sortDescend}
+	tr := txnRun{reply: true}
+	if count, _, err := n.txnRange(&tr, &r); err != nil || count != 0 || len(tr.kvs) != 0 || !tr.selFull {
+		t.Fatalf("a Txn's range over %d keys sorted by mod, past the room client A's leaves: %d records, count %d, refused %v, %v; want it refused", keys, len(tr.kvs), count, tr.selFull, err)
 	}
 	if len(n.bigs) != 1 || n.bigs[0].c != a {
 		t.Fatalf("%d large replies left; want client A's alone", len(n.bigs))
