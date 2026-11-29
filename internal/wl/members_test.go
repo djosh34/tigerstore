@@ -122,9 +122,18 @@ func TestMembersChangeThroughRaft(t *testing.T) {
 	}
 
 	// A follower forwards the promotion to the leader, as etcd's does;
-	// then the learner is a voter like the others.
-	if _, err := follower.MemberPromote(ctx, added.Member.ID); err != nil {
-		t.Fatal(err)
+	// then the learner is a voter like the others. The leader may not
+	// have stepped the learner's last acknowledgement yet, as the learner
+	// serves its read once it applies: it answers etcd's "not in sync",
+	// which etcd's clients retry (#972).
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		_, err := follower.MemberPromote(ctx, added.Member.ID)
+		if err == nil {
+			break
+		}
+		if !errors.Is(rpctypes.Error(err), rpctypes.ErrMemberLearnerNotReady) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
 	}
 	r = waitMembers(t, c, 4)
 	if slices.ContainsFunc(r.Members, func(m *etcdMember) bool { return m.IsLearner }) {
@@ -384,5 +393,61 @@ func TestTheMemberListAnswerHoldsNoAuthStore(t *testing.T) {
 	}
 	if n.auth == nil || len(n.auth.users) != 1 {
 		t.Fatal("answering lost the node's own auth store")
+	}
+}
+
+// TestAChangeOfAMemberNotAppliedYetIsProposed is #972: a node that has not
+// applied a committed add yet, as a change of members applies once its
+// commit is durable (#823), must not refuse a removal or an update of the
+// added member. A client that saw the member in another node's
+// linearizable list was told "member not found". As etcd's, the change is
+// checked as it applies, after the add. A voter the node knows is still
+// held to the strict check before its removal.
+func TestAChangeOfAMemberNotAppliedYetIsProposed(t *testing.T) {
+	n := gateNode(t) // voters 1, 2 and 3, none started
+	for _, kind := range []uint8{kMemberRemove, kMemberUpdate} {
+		if err := n.checkChangeOf(kind, 99, []string{"https://127.0.0.1:9"}); err != nil {
+			t.Errorf("a change (kind %d) of member 99, whose add the node has not applied, was refused: %v", kind, err)
+		}
+	}
+	if err := n.checkChangeOf(kMemberRemove, 2, nil); !errors.Is(err, errNotEnoughStarted) {
+		t.Errorf("the removal of voter 2, with no member started, was checked with %v, want etcd's strict check", err)
+	}
+	if err := n.checkChangeOf(kMemberUpdate, 2, []string{"bad"}); !errors.Is(err, errBadURLs) {
+		t.Errorf("an update to bad peer URLs was checked with %v", err)
+	}
+}
+
+// TestARemoveThroughANodeBehindTheAdd is #972 on a cluster: a learner is
+// added through the leader, whose linearizable list shows it, and removed
+// through a follower that has not applied the add yet: its applies are
+// held (testHoldApply), as a node's apply of a change of members waits
+// for its commit to be durable (#823). As etcd's, the follower proposes
+// the removal, which applies after the add; it answered "member not
+// found" before.
+func TestARemoveThroughANodeBehindTheAdd(t *testing.T) {
+	tc := newTestCluster(t)
+	c := tc.client(t)
+	waitMembers(t, c, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
+	b := (a + 1) % 3
+	held := tc.ids[b]
+	hold := func(n *node) bool { return n.id == held }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+
+	lead := tc.rawClient(t, tc.endpoints[a])
+	add, err := lead.MemberAddAsLearner(ctx, []string{"https://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := lead.MemberList(ctx); err != nil || !slices.ContainsFunc(r.Members, func(m *etcdMember) bool { return m.ID == add.Member.ID }) {
+		t.Fatalf("the leader's list after the add: %v, %v", r, err)
+	}
+	time.AfterFunc(time.Second, func() { testHoldApply.Store(nil) })
+	if _, err := tc.rawClient(t, tc.endpoints[b]).MemberRemove(ctx, add.Member.ID); err != nil {
+		t.Fatalf("removing member %x through node %d, which had not applied its add yet: %v", add.Member.ID, held, err)
 	}
 }

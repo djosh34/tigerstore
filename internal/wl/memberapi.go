@@ -82,20 +82,10 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 		}
 	case kMemberUpdate:
 		cc.Type = pb.ConfChangeUpdateNode.Enum()
-		if err = checkURLs(urls); err == nil && n.memberAt(id) < 0 {
-			err = errMemberMissing
-		}
+		err = n.checkChangeOf(s.kind, id, urls)
 	case kMemberRemove:
-		// As etcd's, a member the list does not hold is refused before
-		// anything is proposed: Raft would drop the change while another
-		// is pending, and the client would wait for nothing.
 		cc.Type = pb.ConfChangeRemoveNode.Enum()
-		switch i := n.memberAt(id); {
-		case i < 0:
-			err = errMemberMissing
-		case !n.members[i].learner:
-			err = n.readyToRemove(id)
-		}
+		err = n.checkChangeOf(s.kind, id, urls)
 	case kMemberPromote:
 		cc.Type = pb.ConfChangeAddNode.Enum()
 		err = n.readyToPromote(id)
@@ -133,6 +123,26 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 		n.memberReqs = map[uint64]memberReq{}
 	}
 	n.memberReqs[n.memberSeq] = memberReq{h: mkHandle(c, s.id), kind: s.kind, id: mem.id, at: n.now}
+	return nil
+}
+
+// checkChangeOf checks an update or a removal of member id before it is
+// proposed. As etcd's, it does not refuse a member this node's list lacks:
+// the change is checked as it applies (checkConfChange), in the log's
+// order, after every change committed before it, and its client is
+// answered then. This node may not have applied a committed add yet, as a
+// change of members applies once its commit is durable (#823): a client
+// that saw the member in another node's linearizable list was told
+// "member not found" (#972). A change held while another is pending waits
+// for Raft to take it (confHold). A voter the node knows is held to etcd's
+// strict check before its removal.
+func (n *node) checkChangeOf(kind uint8, id uint64, urls []string) error {
+	if kind == kMemberUpdate {
+		return checkURLs(urls)
+	}
+	if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
+		return n.readyToRemove(id)
+	}
 	return nil
 }
 
