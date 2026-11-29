@@ -98,13 +98,15 @@ func (st *store) trimFetched(since time.Time, max int64) {
 
 // awayRead is a range that waits for values read off the loop: its
 // stream, its request, and the values it pinned in store st (pin).
-// turned is set when other ranges' pins turned it away (awaitValues).
+// turned is set when other ranges' pins turned it away (awaitValues),
+// and need is the bytes it asked to pin then.
 type awayRead struct {
 	h      handle
 	msg    []byte
 	st     *store
 	pins   []logValue
 	turned bool
+	need   int64
 }
 
 // pin keeps the values vs for a range that waits for them: none is let
@@ -122,23 +124,19 @@ func (st *store) pin(vs []logValue) {
 	}
 }
 
-// unpin lets go of the pins of r, a range served or gone, and returns
-// the bytes no range pins any more.
-func (n *node) unpin(r *awayRead) int64 {
+// unpin lets go of the pins of r, a range served or gone.
+func (n *node) unpin(r *awayRead) {
 	st := r.st
 	if st == nil || st != n.st {
-		return 0 // a store installed since holds no pins of r
+		return // a store installed since holds no pins of r
 	}
-	freed := int64(0)
 	for _, v := range r.pins {
 		if st.pins[v.off]--; st.pins[v.off] == 0 {
 			delete(st.pins, v.off)
 			st.pinnedBytes -= int64(v.len)
-			freed += int64(v.len)
 		}
 	}
 	r.pins = nil
-	return freed
 }
 
 // waitsForFetch reports whether a value r pinned is still being fetched:
@@ -194,7 +192,7 @@ func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
 	if st.pinnedBytes > own && st.pinnedBytes+need > fetchedMax(st.budget) {
 		// Not now: the values it found away are not fetched for it.
 		st.away = st.away[:len(st.away)-len(away)]
-		r.turned = true
+		r.turned, r.need = true, need
 	} else {
 		st.pin(add)
 		r.pins = append(r.pins, add...)
@@ -308,9 +306,9 @@ func (n *node) takeFetched(st *store, ckpts [2]ckptFile, vs []logValue, got []fe
 
 // serveAwayReads serves the ranges that waited again, those that can go
 // on (#913): one with a value it pinned still being fetched waits for it,
-// and one that other ranges' pins turned away waits until a range let go
-// of pins, or no fetch is under way, as no fetch's end would serve it
-// then. Served on every fetch's end, a range read its range again, and
+// and one that other ranges' pins turned away waits until the pins leave
+// room for what it asked to pin, or no fetch is under way, as no fetch's
+// end would serve it then. Served on every fetch's end, a range read its range again, and
 // rebuilt its records, only to wait again. One that waits again keeps
 // its pins (awaitValues); the rest were served, or are gone, and let go
 // of theirs. The values they found away are fetched together.
@@ -319,14 +317,13 @@ func (n *node) serveAwayReads() {
 		reads := n.awayReads
 		n.awayReads = nil
 		n.reserving = true
-		freed := int64(0)
 		var turned []awayRead
 		for i := range reads {
 			r := &reads[i]
 			c, s := n.clientOf(r.h)
 			var req rangeReq
 			if c == nil || parseRange(r.msg, &req) != nil {
-				freed += n.unpin(r)
+				n.unpin(r)
 				continue
 			}
 			switch {
@@ -337,7 +334,7 @@ func (n *node) serveAwayReads() {
 				turned = append(turned, *r)
 				continue
 			}
-			freed += n.serveAway(c, s, r, &req)
+			n.serveAway(c, s, r, &req)
 		}
 		for i := range turned {
 			r := &turned[i]
@@ -347,7 +344,7 @@ func (n *node) serveAwayReads() {
 				n.unpin(r)
 				continue
 			}
-			if freed == 0 && len(n.fetching) > 0 {
+			if st := n.st; len(n.fetching) > 0 && r.st == st && st.pinnedBytes+r.need > fetchedMax(st.budget) {
 				n.awayReads = append(n.awayReads, *r)
 				continue
 			}
@@ -361,18 +358,15 @@ func (n *node) serveAwayReads() {
 	}
 }
 
-// serveAway serves r, a range that waited, again, and returns the bytes
-// its pins held that no range pins any more: none if it waits again.
-func (n *node) serveAway(c *client, s *stream, r *awayRead, req *rangeReq) int64 {
+// serveAway serves r, a range that waited, again.
+func (n *node) serveAway(c *client, s *stream, r *awayRead, req *rangeReq) {
 	n.stats.awayServes++
 	n.requeue = r
 	n.serveRange(c, s, req, r.msg)
-	freed := int64(0)
 	if n.requeue != nil {
-		freed = n.unpin(r) // served: it did not wait again
+		n.unpin(r) // served: it did not wait again
 	}
 	n.requeue = nil
-	return freed
 }
 
 // setCkpt makes f the checkpoint file of generation gen, and lets go of
