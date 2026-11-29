@@ -462,7 +462,8 @@ func (n *node) reload(h heldApply) error {
 	if err != nil {
 		return fmt.Errorf("read held entries back: %w", err)
 	}
-	h.m.Entries = append(ents[:h.from:h.from], got...)
+	ents = append(ents[:h.from:h.from], got...)
+	h.m.Entries = ents
 	return nil
 }
 
