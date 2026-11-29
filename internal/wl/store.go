@@ -90,15 +90,14 @@ type store struct {
 	seed    maphash.Seed
 
 	kmem *slab // key bytes and directory paths (arena.go)
-	// arenaSlots and arenaTmp are compactArena's room, kept for the next.
-	arenaSlots, arenaTmp []uint64
-	// arenaCompactions counts the times compactArena moved the arena.
-	arenaCompactions uint64
-	slab             *slab
-	hist             []histEnt
-	nhist            uint32
-	histFree         uint32 // a list of free history slots, through prev
-	nfree            uint32 // the slots in histFree
+	// arenaMoves counts the times the arena was moved down (moveArena),
+	// carried across a snapshot's install.
+	arenaMoves uint64
+	slab       *slab
+	hist       []histEnt
+	nhist      uint32
+	histFree   uint32 // a list of free history slots, through prev
+	nfree      uint32 // the slots in histFree
 	// trimKey is the next key whose history compaction trims, while
 	// trimming.
 	trimKey  uint32

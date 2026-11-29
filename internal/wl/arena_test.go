@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,13 +129,13 @@ func TestTheArenaMovesDownAndGivesItsRoomBack(t *testing.T) {
 		putValue(t, st, l, arenaKey(i), "v")
 	}
 	keep := func(i int) bool { return i%4 == 0 }
-	top, moved := st.kmem.top, st.arenaCompactions
+	top, moved := st.kmem.top, st.arenaMoves
 	if r := resident(t, st.kmem.mem[:top]); r == 0 {
 		t.Fatal("the arena holds no resident page before the deletes")
 	}
 	delAndCompact(t, st, n, keep)
 	st.endApply()
-	if st.arenaCompactions == moved {
+	if st.arenaMoves == moved {
 		t.Fatalf("the arena did not move: %d of its %d bytes in use", st.kmem.used, st.kmem.top)
 	}
 	if st.kmem.top >= top*3/4 {
@@ -163,10 +164,10 @@ func TestTheArenaStaysWhileLittleOfItIsFree(t *testing.T) {
 	for i := range n {
 		putValue(t, st, l, arenaKey(i), "v")
 	}
-	moved := st.arenaCompactions
+	moved := st.arenaMoves
 	delAndCompact(t, st, n, func(i int) bool { return i%8 != 0 })
 	st.endApply()
-	if st.arenaCompactions != moved {
+	if st.arenaMoves != moved {
 		t.Fatalf("the arena moved with an eighth of its keys deleted: %d of %d bytes in use", st.kmem.used, st.kmem.top)
 	}
 }
@@ -228,9 +229,9 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 		got := make(chan [3]uint64, 1)
 		l.post(func() error {
 			st := l.n.st
-			before, moves := st.kmem.top, st.arenaCompactions
+			before, moves := st.kmem.top, st.arenaMoves
 			st.moveArena()
-			got <- [3]uint64{uint64(before), uint64(st.kmem.top), st.arenaCompactions - moves}
+			got <- [3]uint64{uint64(before), uint64(st.kmem.top), st.arenaMoves - moves}
 			return nil
 		})
 		r := <-got
@@ -379,4 +380,94 @@ func TestACheckpointCopiesItsKeysAcrossAnArenaMove(t *testing.T) {
 	if live := scanKeys(loaded, "/hole/", "/hole0"); len(live) != 0 {
 		t.Fatalf("%d deleted keys load from the checkpoint", len(live))
 	}
+}
+
+// TestAnArenaMoveFitsATurn measures, with WL_ARENA_MEASURE set, the turn
+// of an apply that moves the arena, at the key counts of the 171 MiB and
+// 2 GiB caps in #998's design (about 160,000 keys, and twelve times that),
+// with key ids shuffled against offsets: a fill of 40-byte keys, half of
+// them deleted at random (a move), keys of 100 bytes in the freed ids,
+// then random deletes until a quarter of the arena is free. Each apply's
+// end runs its trim and, once enough is free, the move: the slowest must
+// stay under the slow-turn line (slowTurn).
+func TestAnArenaMoveFitsATurn(t *testing.T) {
+	if os.Getenv("WL_ARENA_MEASURE") == "" {
+		t.Skip("a measurement: set WL_ARENA_MEASURE")
+	}
+	for _, c := range []struct {
+		name string
+		keys int
+	}{{"171MiB", 160_000}, {"2GiB", 12 * 160_000}} {
+		t.Run(c.name, func(t *testing.T) {
+			st, l := newTestStore(t)
+			rng := rand.New(rand.NewPCG(998, 0))
+			name := func(i, pad int) string { return fmt.Sprintf("/m/d%02d/%0*d", i%64, pad-8, i) }
+			for i := range c.keys {
+				putValue(t, st, l, name(i, 40), "v")
+			}
+			var live []string
+			for i, p := range rng.Perm(c.keys) {
+				if i < c.keys/2 {
+					del(t, st, name(p, 40))
+				} else {
+					live = append(live, name(p, 40))
+				}
+			}
+			st.compact(st.rev)
+			st.trimSteps(1 << 30)
+			st.endApply()
+			for i := range c.keys / 2 {
+				k := name(c.keys+i, 100)
+				putValue(t, st, l, k, "v")
+				live = append(live, k)
+			}
+			rng.Shuffle(len(live), func(i, j int) { live[i], live[j] = live[j], live[i] })
+			// Free a quarter and a bit of the arena's used extent.
+			want := int64(st.kmem.top-minClass)/arenaFreeShare + 64<<10
+			freed, k := int64(0), 0
+			for ; freed < want; k++ {
+				id, _ := st.find([]byte(live[k]))
+				_, size := classOf(int(st.keys[id].klen))
+				freed += int64(size)
+				del(t, st, live[k])
+			}
+			moves, keys, top := st.arenaMoves, st.nkeys-uint32(len(st.keyFree)), st.kmem.top
+			st.compact(st.rev)
+			var slowest, moveTurn time.Duration
+			for applies := 0; st.arenaMoves == moves; applies++ {
+				if applies > 10_000 {
+					t.Fatal("the arena did not move")
+				}
+				at := time.Now()
+				st.endApply()
+				d := time.Since(at)
+				slowest = max(slowest, d)
+				if st.arenaMoves != moves {
+					moveTurn = d
+				}
+			}
+			// The move alone, again, on the arena as it is now.
+			at := time.Now()
+			st.moveArena()
+			alone := time.Since(at)
+			t.Logf("%s: %d live keys, %d deleted, arena %d MiB to %d MiB: the apply's end that moved took %v (slowest %v), a move alone %v", c.name, keys, k, top>>20, st.kmem.top>>20, moveTurn, slowest, alone)
+			if moveTurn >= slowTurn {
+				t.Errorf("%s: the apply that moved the arena took %v, past the slow-turn line of %v", c.name, moveTurn, slowTurn)
+			}
+		})
+	}
+}
+
+// del deletes key from st at its next revision, as an apply does.
+func del(t *testing.T, st *store, key string) {
+	t.Helper()
+	id, ok := st.find([]byte(key))
+	if !ok {
+		t.Fatalf("%s is not in the store", key)
+	}
+	st.rev++
+	if _, _, err := st.del(id, st.rev, false); err != nil {
+		t.Fatal(err)
+	}
+	st.endApply()
 }

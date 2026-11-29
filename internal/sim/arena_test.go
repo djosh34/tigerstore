@@ -79,22 +79,32 @@ func TestTheKeyArenaMovesOnEveryNode(t *testing.T) {
 		if del.Deleted != n*3/4 {
 			t.Fatalf("the delete took %d keys, want %d", del.Deleted, n*3/4)
 		}
-		s.mu.Lock()
-		moves := s.stats.ArenaMoves
-		s.mu.Unlock()
+		movesOf := func() []uint64 {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			var m []uint64
+			for _, nd := range s.nodes {
+				m = append(m, nd.proc.wl.turn.ArenaMoves)
+			}
+			return m
+		}
+		before := movesOf()
 		// The compaction goes past the delete's revision: the changes at
 		// the compacted revision itself stay, and with them their keys.
 		after := call(leader, &pb.PutRequest{Key: []byte("/after"), Value: []byte("x")}).(*pb.PutResponse)
 		call(leader, &pb.CompactionRequest{Revision: after.Header.Revision})
 		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			s.mu.Lock()
-			got := s.stats.ArenaMoves - moves
-			s.mu.Unlock()
-			if got >= uint64(len(s.nodes)) {
+			now, moved := movesOf(), 0
+			for i := range now {
+				if now[i] > before[i] {
+					moved++
+				}
+			}
+			if moved == len(s.nodes) {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("%d arena moves after the compaction, want one on each of the %d nodes", got, len(s.nodes))
+				t.Fatalf("the nodes' arena moves went from %v to %v after the compaction: want each node's to grow", before, now)
 			}
 		}
 		for _, nd := range s.nodes {

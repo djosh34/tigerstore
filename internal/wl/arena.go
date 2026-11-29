@@ -25,15 +25,12 @@ const arenaFreeShare = 4
 const arenaDir = 1 << 31
 
 // compactArena moves the arena down (moveArena) once a quarter or more of
-// its used extent is free (arenaFreeShare). It reports whether it did.
-func (st *store) compactArena() bool {
+// its used extent is free (arenaFreeShare).
+func (st *store) compactArena() {
 	a := st.kmem
-	extent := int64(a.top - minClass)
-	if extent <= 0 || extent-a.used < extent/arenaFreeShare {
-		return false
+	if extent := int64(a.top - minClass); extent > 0 && extent-a.used >= extent/arenaFreeShare {
+		st.moveArena()
 	}
-	st.moveArena()
-	return true
 }
 
 // moveArena moves the arena's live slots down, in the order they lie,
@@ -45,7 +42,7 @@ func (st *store) moveArena() {
 	// directory's with arenaDir. Offsets and ids fit 32 bits each: the
 	// arena is at most 4 GiB (keyArena), and a key's or directory's id
 	// below 2^31.
-	slots := st.arenaSlots[:0]
+	var slots []uint64
 	for id := range st.keys[:st.nkeys] {
 		if k := &st.keys[id]; k.koff != 0 {
 			slots = append(slots, k.koff<<32|uint64(id))
@@ -56,7 +53,7 @@ func (st *store) moveArena() {
 			slots = append(slots, e.poff<<32|arenaDir|uint64(d))
 		}
 	}
-	st.arenaTmp = sortByHigh32(slots, st.arenaTmp)
+	sortByHigh32(slots)
 	top := minClass
 	for _, s := range slots {
 		off, owner := int(s>>32), uint32(s)
@@ -75,25 +72,22 @@ func (st *store) moveArena() {
 		_, size := classOf(n)
 		top += size
 	}
-	st.arenaSlots = slots[:0]
 	a.heads = [classes]uint64{}
 	a.used = int64(top - minClass)
 	if from := (top + pageSize - 1) &^ (pageSize - 1); from < a.top {
 		dropPages(a.mem[from:a.top])
 	}
 	a.top = top
-	st.arenaCompactions++
+	st.arenaMoves++
 }
 
-// sortByHigh32 sorts s by the high 32 bits of each element, with tmp as
-// room of s's length, which it returns for the next sort: a radix sort of
-// two 16-bit digits, linear in len(s). A comparison sort of the millions of
-// keys a large budget holds took a large part of a turn.
-func sortByHigh32(s, tmp []uint64) []uint64 {
-	if cap(tmp) < len(s) {
-		tmp = make([]uint64, len(s))
-	}
-	tmp = tmp[:len(s)]
+// sortByHigh32 sorts s by the high 32 bits of each element: a radix sort
+// of two 16-bit digits, linear in len(s). A comparison sort of the millions
+// of keys a large budget holds took a large part of a turn. Its room, and
+// the slots', go once the move is done: moves are rare, and kept they held
+// 16 bytes a live slot on Go's heap for good.
+func sortByHigh32(s []uint64) {
+	tmp := make([]uint64, len(s))
 	src, dst := s, tmp
 	for shift := 32; shift < 64; shift += 16 {
 		var count [1<<16 + 1]int
@@ -111,5 +105,4 @@ func sortByHigh32(s, tmp []uint64) []uint64 {
 		src, dst = dst, src
 	}
 	// Two passes leave the sorted slots back in s.
-	return tmp[:0]
 }

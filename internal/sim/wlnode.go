@@ -596,8 +596,6 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 			s.leaseLeaders = append(s.leaseLeaders, s.now())
 		}
 	}
-	// A process's count starts at 0 and only grows.
-	s.stats.ArenaMoves += st.ArenaMoves - p.wl.turn.ArenaMoves
 	p.wl.turn = st
 	if k := len(n.installs) - 1; k >= 0 {
 		if w := &n.installs[k]; w.installed != 0 && w.caughtUp == 0 && st.Applied >= w.target {
