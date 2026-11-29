@@ -494,7 +494,11 @@ func (n *node) resumeApplies() error {
 			return err
 		}
 	}
-	// A removal of our own holds what came after it (storageApply).
+	// A removal of our own holds what came after it: the node leaves
+	// (storageApply).
+	for _, h := range n.notDurable {
+		n.leaveApplied(h.m)
+	}
 	n.notDurable = nil
 	return nil
 }
