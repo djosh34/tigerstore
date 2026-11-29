@@ -207,6 +207,7 @@ func run(ctx context.Context, cfg Config) error {
 	n.sideReqs = map[handle][]byte{}
 	n.carryUntil = map[uint64]time.Time{}
 	n.sizes = sizeFor(cfg.MemoryBudget)
+	n.w.room = n.sizes.replyRoom()
 	n.connOut, n.connIn = n.sizes.connOut(1), n.sizes.connIn(1)
 	if n.ring, err = newRing(n.sizes.ring); err != nil {
 		return err

@@ -207,3 +207,37 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
 	}
 }
+
+// TestTheClientSideIsSizedFromTheRequestLimit is #969's first part: the
+// client side holds whole messages of the request limit, the least budget
+// grows with it, and at etcd's default every size is sizeFor's, so a
+// default node keeps its least budgets (110 MiB for three members). At
+// 8 MiB a node's reserve, its share of requests sent in part and a reply
+// built at once each hold one message of 8 MiB and its overhead, and every
+// budget from the larger least up keeps its buffers.
+func TestTheClientSideIsSizedFromTheRequestLimit(t *testing.T) {
+	const big = 8 << 20
+	for _, budget := range []int64{0, 110 << 20, 3 << 30} {
+		if a, b := sizeOf(budget, maxRequestBytes), sizeFor(budget); a != b || a.msg() != maxMsg || a.replyRoom() != replyRoom {
+			t.Errorf("budget %d MiB at the default limit: sizes %+v, message %d, reply room %d; want sizeFor's %+v, %d and %d", budget>>20, a, a.msg(), a.replyRoom(), b, maxMsg, replyRoom)
+		}
+	}
+	for f := range 7 {
+		if leastBudgetAt(f, maxRequestBytes) != leastBudget(f) {
+			t.Errorf("%d followers at the default limit: a least budget of %d MiB, want %d MiB", f, leastBudgetAt(f, maxRequestBytes)>>20, leastBudget(f)>>20)
+		}
+		least := leastBudgetAt(f, big)
+		if least <= leastBudget(f) || keepsAt(least-1<<20, f, big) {
+			t.Errorf("%d followers at 8 MiB: a least budget of %d MiB, want one above the default's %d MiB, below which the buffers don't fit", f, least>>20, leastBudget(f)>>20)
+		}
+		for _, budget := range []int64{least, least + 64<<20, 3 << 30} {
+			z := sizeOf(budget, big)
+			msg := int64(big + grpcOverhead)
+			if !keepsAt(budget, f, big) || z.msg() != msg || z.reserve() < msg || z.connIn(1) < msg || z.replyRoom() != int(msg)-replyFields {
+				t.Errorf("%d followers, budget %d MiB at 8 MiB: keeps %v, message %d, reserve %d, share in part %d, reply room %d; want each of one message of %d",
+					f, budget>>20, keepsAt(budget, f, big), z.msg(), z.reserve(), z.connIn(1), z.replyRoom(), msg)
+			}
+		}
+	}
+	t.Logf("least budgets at 8 MiB for 1, 2 and 4 followers: %d, %d and %d MiB", leastBudgetAt(1, big)>>20, leastBudgetAt(2, big)>>20, leastBudgetAt(4, big)>>20)
+}

@@ -15,16 +15,20 @@ import (
 // as in etcd, where the refusal comes after the apply. Kubernetes' Txns
 // range over one key, far below it.
 
-// replyRoom is what the records of a reply built at once may take: maxMsg
-// less room for the reply's other fields, its header and each
-// operation's (a Txn has at most etcd's --max-txn-ops of them, 128 by
-// default, a few dozen bytes each).
-const replyRoom = maxMsg - 64<<10
+// replyRoom is what the records of a reply built at once may take at
+// etcd's default request limit: maxMsg less replyFields
+// (sizes.replyRoom).
+const replyRoom = maxMsg - replyFields
 
-// replyTooLarge refuses the reply of stream s, past maxMsg by its
-// records' size alone.
+// replyFields is room for a reply's fields other than its records: its
+// header and each operation's (a Txn has at most etcd's --max-txn-ops of
+// them, 128 by default, a few dozen bytes each).
+const replyFields = 64 << 10
+
+// replyTooLarge refuses the reply of stream s, past the largest message
+// by its records' size alone.
 func (n *node) replyTooLarge(c *client, s *stream, size int) {
-	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("grpc: trying to send message larger than max (%d vs. %d)", size, maxMsg))
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("grpc: trying to send message larger than max (%d vs. %d)", size, n.sizes.msg()))
 }
 
 // recSize is the size of the record field of key id in state s as range

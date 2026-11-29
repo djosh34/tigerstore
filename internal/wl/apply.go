@@ -2,6 +2,7 @@ package wl
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"time"
@@ -432,7 +433,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	// refused past replyRoom, the delete applied (replysize.go).
 	tooLarge := 0
 	if r.prevKV {
-		if size := n.delRecsSize(&r); c == nil || size > replyRoom {
+		if size := n.delRecsSize(&r); c == nil || size > n.sizes.replyRoom() {
 			r.prevKV = false
 			n.gs.rangesN++
 			if c != nil {
@@ -610,6 +611,8 @@ type txnRun struct {
 	reply bool
 	size  int
 	big   bool
+	// room is the node's replyRoom, the default's if 0.
+	room int
 	// byValue is set when a range sorted by value passed one piece: the
 	// reply is refused as a Range's is (txnRange).
 	byValue bool
@@ -619,7 +622,7 @@ type txnRun struct {
 // reply still takes them.
 func (t *txnRun) sized(n int) bool {
 	t.size += n
-	t.big = t.big || t.size > replyRoom
+	t.big = t.big || t.size > cmp.Or(t.room, replyRoom)
 	return !t.big
 }
 
@@ -637,7 +640,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	if err := n.checkTxnOps(ops, ok, &path); err != nil {
 		return err
 	}
-	t := txnRun{req: req, voff: voff, rev: n.st.rev + 1, res: n.txnRes[:0], kvs: n.kvs[:0], reply: c != nil}
+	t := txnRun{req: req, voff: voff, rev: n.st.rev + 1, res: n.txnRes[:0], kvs: n.kvs[:0], reply: c != nil, room: n.sizes.replyRoom()}
 	// etcd's mvcc counts a Txn of more than one operation.
 	before := n.gs.puts + n.gs.deletes + n.gs.rangesN
 	defer func() {

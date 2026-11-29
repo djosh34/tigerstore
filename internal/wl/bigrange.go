@@ -34,7 +34,7 @@ const maxSendMsg = math.MaxInt32
 // oneShot is the most of its records a range reply builds at once: the
 // connection's share of what waits to be sent, and at least a request's
 // worth, as one record of a key may take.
-func (n *node) oneShot() int64 { return max(n.connOut, maxMsg) }
+func (n *node) oneShot() int64 { return max(n.connOut, n.sizes.msg()) }
 
 // errBig is a range whose reply passes oneShot: it is sent in pieces.
 var errBig = errors.New("the range's reply is past what is built at once")
