@@ -221,7 +221,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	// their number, so append never grows past it (#967, #980's review).
 	var held int64
 	scan(func(uint32, *ckptState) { held++ })
-	if room := n.selRoom(); room > 0 && held*selKeySize > room {
+	if room := n.selRoom(); room > 0 && held*selKeySize > room-n.sortsHeld() {
 		t.big, t.selFull = true, true
 		return 0, false, nil
 	}
@@ -297,10 +297,11 @@ func (n *node) selRoom() int64 {
 }
 
 // refuseSortFull refuses the reply of stream s, whose range sorted
-// otherwise than by value has more candidates than selRoom holds.
+// otherwise than by value has more candidates than selRoom holds, less
+// what the sorted Ranges sent in pieces hold (sortsHeld).
 func (n *node) refuseSortFull(c *client, s *stream) {
-	room := n.selRoom()
-	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+	room := n.selRoom() - n.sortsHeld()
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget and the sorted ranges it sends now: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
 }
 
 // delRecsSize is the size of the record fields a DeleteRange with
