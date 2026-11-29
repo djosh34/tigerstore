@@ -124,16 +124,17 @@ func TestMembersChangeThroughRaft(t *testing.T) {
 	// A follower forwards the promotion to the leader, as etcd's does;
 	// then the learner is a voter like the others. The leader may not
 	// have stepped the learner's last acknowledgement yet, as the learner
-	// serves its read once it applies: it answers etcd's "not in sync",
-	// which etcd's clients retry (#972).
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	// serves its read once it applies: it answers etcd's "not in sync".
+	// clientv3 does not retry that; etcd's callers do, as below (#972).
+	for {
 		_, err := follower.MemberPromote(ctx, added.Member.ID)
 		if err == nil {
 			break
 		}
-		if !errors.Is(rpctypes.Error(err), rpctypes.ErrMemberLearnerNotReady) || time.Now().After(deadline) {
-			t.Fatal(err)
+		if ctx.Err() != nil || !errors.Is(err, rpctypes.ErrMemberLearnerNotReady) {
+			t.Fatalf("the learner was not promoted: %v", err)
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	r = waitMembers(t, c, 4)
 	if slices.ContainsFunc(r.Members, func(m *etcdMember) bool { return m.IsLearner }) {
@@ -396,25 +397,22 @@ func TestTheMemberListAnswerHoldsNoAuthStore(t *testing.T) {
 	}
 }
 
-// TestAChangeOfAMemberNotAppliedYetIsProposed is #972: a node that has not
-// applied a committed add yet, as a change of members applies once its
-// commit is durable (#823), must not refuse a removal or an update of the
-// added member. A client that saw the member in another node's
-// linearizable list was told "member not found". As etcd's, the change is
-// checked as it applies, after the add. A voter the node knows is still
-// held to the strict check before its removal.
-func TestAChangeOfAMemberNotAppliedYetIsProposed(t *testing.T) {
-	n := gateNode(t) // voters 1, 2 and 3, none started
-	for _, kind := range []uint8{kMemberRemove, kMemberUpdate} {
-		if err := n.checkChangeOf(kind, 99, []string{"https://127.0.0.1:9"}); err != nil {
-			t.Errorf("a change (kind %d) of member 99, whose add the node has not applied, was refused: %v", kind, err)
-		}
+// TestTheStrictRemoveCheckCountsAsEtcds checks readyToRemove against
+// etcd's IsReadyToRemoveVotingMember: the voters started besides the one
+// removed must make a quorum of those left. A member this node has not
+// applied yet leaves every voter it knows, as etcd counts an ID it does not
+// know (#974's review). Of 4 voters 2 started: a known voter's removal
+// leaves 3, a quorum of 2; an unknown member's leaves 4, a quorum of 3.
+func TestTheStrictRemoveCheckCountsAsEtcds(t *testing.T) {
+	n := gateNode(t)
+	n.members = append(n.members, member{id: 4})
+	n.members[0].name, n.members[1].name = "node1", "node2"
+	n.peersOut = map[uint64]*peerOut{2: {}}
+	if err := n.readyToRemove(3); err != nil {
+		t.Errorf("removing voter 3 with voters 1 and 2 started: %v", err)
 	}
-	if err := n.checkChangeOf(kMemberRemove, 2, nil); !errors.Is(err, errNotEnoughStarted) {
-		t.Errorf("the removal of voter 2, with no member started, was checked with %v, want etcd's strict check", err)
-	}
-	if err := n.checkChangeOf(kMemberUpdate, 2, []string{"bad"}); !errors.Is(err, errBadURLs) {
-		t.Errorf("an update to bad peer URLs was checked with %v", err)
+	if err := n.readyToRemove(99); !errors.Is(err, errNotEnoughStarted) {
+		t.Errorf("removing member 99, which the node has not applied, with 2 of 4 voters started: %v, want %v", err, errNotEnoughStarted)
 	}
 }
 
@@ -449,5 +447,33 @@ func TestARemoveThroughANodeBehindTheAdd(t *testing.T) {
 	time.AfterFunc(time.Second, func() { testHoldApply.Store(nil) })
 	if _, err := tc.rawClient(t, tc.endpoints[b]).MemberRemove(ctx, add.Member.ID); err != nil {
 		t.Fatalf("removing member %x through node %d, which had not applied its add yet: %v", add.Member.ID, held, err)
+	}
+}
+
+// TestAPromoteThroughANodeBehindTheAdd is #974's review: a follower that
+// has not applied a learner's add yet (testHoldApply) forwards its
+// promotion to the leader, as etcd's does, rather than answer "member not
+// found". The learner never started, so the leader answers that it is not
+// in sync.
+func TestAPromoteThroughANodeBehindTheAdd(t *testing.T) {
+	tc := newTestCluster(t)
+	c := tc.client(t)
+	waitMembers(t, c, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
+	b := (a + 1) % 3
+	held := tc.ids[b]
+	hold := func(n *node) bool { return n.id == held }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+
+	add, err := tc.rawClient(t, tc.endpoints[a]).MemberAddAsLearner(ctx, []string{"https://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tc.rawClient(t, tc.endpoints[b]).MemberPromote(ctx, add.Member.ID)
+	if !errors.Is(err, rpctypes.ErrMemberLearnerNotReady) {
+		t.Fatalf("promoting member %x through node %d, which had not applied its add yet: %v, want the leader's %v", add.Member.ID, held, err, rpctypes.ErrMemberLearnerNotReady)
 	}
 }

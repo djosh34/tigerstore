@@ -81,11 +81,19 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 			err = n.budgetKeeps(len(n.members) + 1)
 		}
 	case kMemberUpdate:
+		// As etcd's, a member this node has not applied yet is not
+		// refused here: the change is checked as it applies, in the log's
+		// order (checkConfChange, #972).
 		cc.Type = pb.ConfChangeUpdateNode.Enum()
-		err = n.checkChangeOf(s.kind, id, urls)
+		err = checkURLs(urls)
 	case kMemberRemove:
+		// As etcd's mayRemoveMember: only a learner the node knows skips
+		// the strict check, and a member it has not applied yet is not
+		// refused (#972).
 		cc.Type = pb.ConfChangeRemoveNode.Enum()
-		err = n.checkChangeOf(s.kind, id, urls)
+		if i := n.memberAt(id); i < 0 || !n.members[i].learner {
+			err = n.readyToRemove(id)
+		}
 	case kMemberPromote:
 		cc.Type = pb.ConfChangeAddNode.Enum()
 		err = n.readyToPromote(id)
@@ -123,26 +131,6 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 		n.memberReqs = map[uint64]memberReq{}
 	}
 	n.memberReqs[n.memberSeq] = memberReq{h: mkHandle(c, s.id), kind: s.kind, id: mem.id, at: n.now}
-	return nil
-}
-
-// checkChangeOf checks an update or a removal of member id before it is
-// proposed. As etcd's, it does not refuse a member this node's list lacks:
-// the change is checked as it applies (checkConfChange), in the log's
-// order, after every change committed before it, and its client is
-// answered then. This node may not have applied a committed add yet, as a
-// change of members applies once its commit is durable (#823): a client
-// that saw the member in another node's linearizable list was told
-// "member not found" (#972). A change held while another is pending waits
-// for Raft to take it (confHold). A voter the node knows is held to etcd's
-// strict check before its removal.
-func (n *node) checkChangeOf(kind uint8, id uint64, urls []string) error {
-	if kind == kMemberUpdate {
-		return checkURLs(urls)
-	}
-	if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
-		return n.readyToRemove(id)
-	}
 	return nil
 }
 
@@ -308,10 +296,16 @@ func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
 	return nil
 }
 
-// readyToRemove is etcd's strict check before a voter is removed: the
-// other voters started must make a quorum of those left.
+// readyToRemove is etcd's strict check before a voter is removed
+// (IsReadyToRemoveVotingMember): the other voters started must make a
+// quorum of those left. A member this node has not applied yet leaves
+// every voter it knows.
 func (n *node) readyToRemove(id uint64) error {
-	if n.started(id) < (n.voters()-1)/2+1 {
+	left := n.voters()
+	if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
+		left--
+	}
+	if n.started(id) < left/2+1 {
 		return errNotEnoughStarted
 	}
 	return nil
@@ -321,15 +315,17 @@ func (n *node) readyToRemove(id uint64) error {
 // to the leader's and that one more voter keeps a quorum started. Only
 // the leader knows how far the learner is.
 func (n *node) readyToPromote(id uint64) error {
+	// A follower asks the leader first, as etcd's does: it may not have
+	// applied the learner's add yet (#972).
+	if !n.leading() {
+		return errNotLeader
+	}
 	i := n.memberAt(id)
 	if i < 0 {
 		return errMemberMissing
 	}
 	if !n.members[i].learner {
 		return errNotLearner
-	}
-	if !n.leading() {
-		return errNotLeader
 	}
 	st := n.rn.Status()
 	if float64(st.Progress[id].Match) < learnerReady*float64(st.Progress[n.id].Match) {
