@@ -470,9 +470,13 @@ func (n *node) applyLeaseRevoke(req []byte, c *client, s *stream) error {
 	rev := st.rev + 1
 	deleted := false
 	for _, k := range keys {
+		held := st.keys[k].rec != 0
 		prev, live, err := st.del(k, rev, n.w.wantsPrev(st, k, rev, true))
 		if err != nil {
 			return err
+		}
+		if !held {
+			n.w.readForWatches(prev)
 		}
 		if live {
 			deleted = true

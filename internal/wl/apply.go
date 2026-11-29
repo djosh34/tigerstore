@@ -249,7 +249,8 @@ func (n *node) putKey(r *putReq, req []byte, voff, rev int64) ([]byte, error) {
 	// in memory costs nothing to hand on, and a key not live has none (nor
 	// a place in the tree yet, which wantsPrev looks up).
 	k := &st.keys[id]
-	wantPrev := r.prevKV || k.rec != 0 || k.create != 0 && n.w.wantsPrev(st, id, rev, false)
+	forWatches := !r.prevKV && k.rec == 0 && k.create != 0 && n.w.wantsPrev(st, id, rev, false)
+	wantPrev := r.prevKV || k.rec != 0 || forWatches
 	prev, err := st.put(id, value, r.lease, rev, vo, wantPrev)
 	if err != nil {
 		return nil, err
@@ -261,6 +262,9 @@ func (n *node) putKey(r *putReq, req []byte, voff, rev int64) ([]byte, error) {
 	wprev, err := n.watchPrev(id, rev, before, prev)
 	if err != nil {
 		return nil, err
+	}
+	if forWatches || before == rev && wprev != nil {
+		n.w.readForWatches(wprev)
 	}
 	n.w.record(st, id, false, rev, rec, wprev)
 	return prev, nil
@@ -328,7 +332,7 @@ func (n *node) deleteRange(r *delReq, rev int64, kvs [][]byte) ([][]byte, int64,
 			return nil
 		}
 		rev := n.plantedRev(rev)
-		before := st.keys[id].mod
+		before, held := st.keys[id].mod, st.keys[id].rec != 0
 		watched := n.w.wantsPrev(st, id, rev, true)
 		prev, live, err := st.del(id, rev, r.prevKV || watched)
 		if err != nil || !live {
@@ -339,6 +343,9 @@ func (n *node) deleteRange(r *delReq, rev int64, kvs [][]byte) ([][]byte, int64,
 		if watched {
 			if wprev, err = n.watchPrev(id, rev, before, prev); err != nil {
 				return err
+			}
+			if !r.prevKV && !held || before == rev {
+				n.w.readForWatches(wprev)
 			}
 		}
 		n.w.record(st, id, true, rev, nil, wprev)

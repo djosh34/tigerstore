@@ -58,3 +58,47 @@ func TestADeleteHoldsOneRoomOfValuesBeforeForItsWatches(t *testing.T) {
 		t.Fatalf("the delete holds %d bytes of values before for its watches, past %d, and %d watches catch up", total, replyRoom, len(n.w.unsynced))
 	}
 }
+
+// A watch that asks for values before stays live after updates of keys
+// it does not watch whose records the store holds in memory: those cost
+// the apply nothing more for its watches, and count nothing against their
+// room. Counted, 10 such updates of 256 KiB sent the next watch to catch
+// up for nothing (#986's review).
+func TestUnwatchedUpdatesLeaveAWatchLive(t *testing.T) {
+	n, _ := testNode(t)
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	n.sizes = sizeFor(83 << 20)
+	const updates, size = 10, 256 << 10
+	value := strings.Repeat("v", size)
+	for k := range updates {
+		putValue(t, st, l, fmt.Sprintf("/u/%d", k), value)
+	}
+	putValue(t, st, l, "/w/x", "before")
+	c := newClient(&handoff{fd: -1, plain: true}, n)
+	c.takeBufs()
+	c.idx, c.gen = 0, 1
+	n.socks, n.gens = []any{c}, []uint16{1}
+	n.clients = 1
+	s := c.newStream(1, kWatch)
+	s.watch = true
+	wi := n.w.add(watcher{sock: c.idx, gen: 1, sid: s.id, id: 1, key: []byte("/w/"), end: []byte("/w0"), prefix: true, prevKV: true})
+	s.wids = append(s.wids, wi)
+	n.now = time.Now()
+	put := func(key, v string) {
+		t.Helper()
+		st.rev++
+		req := []byte(v)
+		if _, err := n.putKey(&putReq{key: []byte(key), value: req}, req, l.add(v), st.rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k := range updates {
+		put(fmt.Sprintf("/u/%d", k), value)
+	}
+	put("/w/x", "after")
+	if x := &n.w.ws[wi]; len(n.w.unsynced) != 0 || x.first < 0 || n.w.events[x.first].prev == nil {
+		t.Fatalf("after %d updates in memory of keys it does not watch, the watch catches up (%d unsynced) or lost its value before", updates, len(n.w.unsynced))
+	}
+}

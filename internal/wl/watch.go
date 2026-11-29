@@ -77,9 +77,10 @@ type watches struct {
 	// watch from a revision the store has not reached; the tick asks
 	// again.
 	progressWait []handle
-	// prevHeld is what the apply's events hold of records before their
-	// changes, for the watches that ask for them: past replyRoom the apply
-	// builds no more, and those watches catch up instead (#808).
+	// prevHeld is what the apply read of records before their changes
+	// only because watches ask for them (readForWatches): past replyRoom it
+	// reads no more, and those watches catch up instead (#808). A record in
+	// memory, or one the request asks for itself, is held either way.
 	prevHeld int
 }
 
@@ -171,9 +172,6 @@ func (w *watches) record(st *store, id uint32, del bool, rev int64, kv, prev []b
 	if len(w.ws) == 0 {
 		return
 	}
-	if prev != nil {
-		w.prevHeld += len(prev)
-	}
 	e := w.cover(&st.tree, st.keys[id].dir)
 	klen := int(st.keys[id].klen)
 	for _, i := range e.wfull {
@@ -196,6 +194,10 @@ func (w *watches) record(st *store, id uint32, del bool, rev int64, kv, prev []b
 		}
 	}
 }
+
+// readForWatches counts prev, a record before a change that the apply
+// read only because watches ask for it (prevHeld).
+func (w *watches) readForWatches(prev []byte) { w.prevHeld += len(prev) }
 
 // wantsPrev reports whether a watcher the deletion (del) or the put of
 // key id at rev reaches, as record reaches it, wants the key's previous
