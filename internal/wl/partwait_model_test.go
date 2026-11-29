@@ -243,20 +243,6 @@ func (m *readHalfModel) step(live bool) {
 		m.drain(mc)
 	}
 	m.lineAhead()
-	if w := os.Getenv("DBG739CLI"); w != "" && m.steps%25 == 0 {
-		for _, mc := range m.clients {
-			if fmt.Sprint(mc.c.idx) != w || len(mc.streams) == 0 {
-				continue
-			}
-			c := mc.c
-			inWait := false
-			for _, x := range n.waiting {
-				inWait = inWait || x == c
-			}
-			fmt.Printf("CLI %v streams %d waiting %v inLine %v starved %v in %v reads %v frozen %v cold %v cwin %d connWin %d partial %d init %d turn %v cpool %d/%d outbox %d pt %d\n",
-				n.now.Sub(time.Unix(1_700_000_000, 0)), len(mc.streams), inWait, c.inLine, c.starved, c.in != nil, c.reads(), c.frozen, c.cold, c.cwin, mc.connWin, c.partial, mc.init, n.inTurn != nil, n.cpool, n.sizes.clientInBufs(), len(mc.outbox), c.pw-c.pr)
-		}
-	}
 	if os.Getenv("DBG739GAP") != "" && n.inTurn == nil && len(n.waiting) > 0 && m.steps%25 == 0 {
 		for _, c := range n.waiting {
 			if c == nil {

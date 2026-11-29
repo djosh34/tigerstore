@@ -196,34 +196,14 @@ func (l *loop) takeTurn() {
 	// requests gets its next turn only after every other that waits had
 	// one, so a waiting stream is served within a bound set by the
 	// clients before it, each turn capped at the streams it names.
-	// A client that waits for its buffers to read (starved) is in turn
-	// too: its turn gives it its buffers from the reserve. Served only when
-	// the read half had room for them, which earlier turns' lent room kept
-	// it from under steady load, it waited for good while the turn went
-	// round the clients that read (#741; model seed 952, #735's test).
 	var c *client
 	for _, x := range n.socks {
-		if v, ok := x.(*client); ok && (v.reads() && !v.frozen && v.underWay() || v.starved && v.in == nil && !v.dead && !v.frozen) &&
+		if v, ok := x.(*client); ok && v.reads() && !v.frozen && v.underWay() &&
 			(c == nil || v.lastTurn < c.lastTurn || v.lastTurn == c.lastTurn && v.partAt.Before(c.partAt)) {
 			c = v
 		}
 	}
 	if c == nil {
-		return
-	}
-	if c.starved {
-		over := max(n.cpool-n.sizes.clientInBufs(), 0)
-		need := c.bufNeed()
-		if n.sizes.reserve()-(n.reserved-n.turnRoom)-over < need {
-			return
-		}
-		n.reserved += over + need - n.turnRoom
-		n.inTurn, n.turnRoom, n.turnLoose, n.turnAt, n.turnStart = c, over+need, n.looseGrown, n.now, n.now
-		n.stats.partTurns++
-		c.lastTurn = n.stats.partTurns
-		c.takeBufs()
-		c.starved, c.busy = false, l.tick
-		n.markDirty(&c.sock)
 		return
 	}
 	// need is what its streams under way have yet to send, a request whose
@@ -443,13 +423,10 @@ func (l *loop) endTurn() {
 			}
 			n.reject(c, s, errTooManyRequests)
 		})
-		switch {
-		case late:
+		if late {
 			c.frozen = true
 			n.cool(c)
-		case c.zeroAt != 0:
-			// The turn gave its streams no initial window; a starved
-			// client's turn gave it buffers only, and changed none.
+		} else {
 			c.initialWindow(streamWindow)
 		}
 		n.giveCredit(c)
