@@ -41,15 +41,17 @@ func TestAFollowerFindsTheEntriesAfterItsSnapshot(t *testing.T) {
 }
 
 // TestKeptEntriesLeaveAFullRingAsItWas is #866's fill-up case: the same
-// load on a ring of 512 KiB, which the entries kept while the snapshot
-// streams fill, as two gosim runs of one seed: with them kept, and
-// without, as main ran ($SIM_CONTROL, SetSnapKeepOffForTest). The kept
-// entries go once the ring is low (releaseSnapKeep), so they add no write
-// refused as too many requests, and raise no NOSPACE (#814, #815): kept
-// past it, 184 writes were refused as busy, against 178 without them, and
-// the follower took one snapshot where it took two. A budget of 4 MiB
-// stopped filling the ring on main 28a5a9c9's timing. Two runs in one
-// gosim run do not replay alike, even reseeded: each is a run of its own.
+// load on a ring of 512 KiB, which it fills while the snapshot streams,
+// as two gosim runs of one seed: with the entries kept, and without, as
+// main ran ($SIM_CONTROL, SetSnapKeepOffForTest). The kept entries go
+// once the ring is low (releaseSnapKeep), so they add no write refused as
+// too many requests, and raise no NOSPACE (#814, #815): 178 writes were
+// refused as busy in both runs. The kept run let its entries go once, the
+// control never, as it keeps none. A ring of 2 MiB (a budget of 4 MiB)
+// does not fill on main 28a5a9c9's timing, whatever the writes and the
+// link (#1003): its checkpoints cut it as fast as the writes come. Two
+// runs in one gosim run do not replay alike, even reseeded: each is a run
+// of its own.
 func TestKeptEntriesLeaveAFullRingAsItWas(t *testing.T) {
 	const seed = 867
 	if simrun.Here(t) {
@@ -78,6 +80,10 @@ func TestKeptEntriesLeaveAFullRingAsItWas(t *testing.T) {
 	if off.Busy == 0 {
 		t.Fatal("no write was refused as too many requests without the kept entries: the ring did not fill, and the test shows nothing")
 	}
+	// The kept run held entries and let them go; the control kept none.
+	if kept.Released == 0 || off.Released != 0 {
+		t.Fatalf("the kept entries were let go %d times with them kept and %d times without, want some and none", kept.Released, off.Released)
+	}
 	if kept.Busy > off.Busy || kept.NoSpace > 0 || off.NoSpace > 0 {
 		t.Fatalf("with the entries kept %d writes were refused as too many requests and %d with NOSPACE; without, %d and %d", kept.Busy, kept.NoSpace, off.Busy, off.NoSpace)
 	}
@@ -88,6 +94,9 @@ func TestKeptEntriesLeaveAFullRingAsItWas(t *testing.T) {
 // NOSPACE.
 type snapKeepResult struct {
 	Installs, Busy, NoSpace int
+	// Released counts the times a node let go of the entries it kept
+	// for snapshots because its ring ran low.
+	Released int
 }
 
 // snapKeepRun runs #866's load on a disk budget of budget: a follower
@@ -186,6 +195,13 @@ func snapKeepRun(t *testing.T, seed uint64, budget, bw, during int64) snapKeepRe
 		s.mu.Lock()
 		caughtUp := behind.proc != nil && behind.proc.wl.applied >= leader.proc.wl.applied
 		r.Installs = len(behind.installs)
+		if caughtUp {
+			for _, l := range s.trace {
+				if strings.Contains(l, "let go of the entries kept") {
+					r.Released++
+				}
+			}
+		}
 		s.mu.Unlock()
 		if caughtUp {
 			return r

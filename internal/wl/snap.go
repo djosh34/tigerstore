@@ -86,10 +86,12 @@ func (n *node) sendSnapshot(m *pb.Message) {
 		return
 	}
 	n.stats.snapsSent++
-	if n.snapSent == nil {
-		n.snapSent = map[uint64]time.Time{}
+	if !snapKeepOff.Load() {
+		if n.snapSent == nil {
+			n.snapSent = map[uint64]time.Time{}
+		}
+		n.snapSent[m.GetTo()] = n.now
 	}
-	n.snapSent[m.GetTo()] = n.now
 	n.logf("sending the snapshot at index %d to %d", m.GetSnapshot().GetMetadata().GetIndex(), m.GetTo())
 	n.shell.sendSnapshot(m, f)
 }

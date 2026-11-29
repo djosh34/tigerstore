@@ -3,6 +3,7 @@ package wl
 import (
 	"math"
 	"sync/atomic"
+	"time"
 
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/tracker"
@@ -49,19 +50,12 @@ func (n *node) snapKeep() uint64 {
 			return
 		}
 		members++
-		if pr.RecentActive {
-			seen = n.now
-			n.snapSent[id] = seen
-		}
-		at := pr.Match
-		if pr.State == tracker.StateSnapshot {
-			at = pr.PendingSnapshot
-		}
-		holds := pr.State != tracker.StateSnapshot && pr.Match >= newest
-		if holds || n.now.Sub(seen) > electionTicks*tickEvery {
+		at, seen, still := keepFor(pr, seen, n.now, newest)
+		if !still {
 			delete(n.snapSent, id)
 			return
 		}
+		n.snapSent[id] = seen
 		keep = min(keep, at)
 	})
 	if members < sent {
@@ -75,11 +69,33 @@ func (n *node) snapKeep() uint64 {
 	return keep
 }
 
+// keepFor is what a follower sent a snapshot still needs kept, by its
+// progress pr in Raft's tracker, last seen active at seen: the index from
+// which on (its snapshot's while that is in flight, else its match), when
+// it was last seen now, and whether it needs any. It needs none once it
+// holds the newest checkpoint's index out of StateSnapshot (caught up), or
+// was not seen active for an election timeout.
+func keepFor(pr tracker.Progress, seen, now time.Time, newest uint64) (at uint64, seenNow time.Time, still bool) {
+	if pr.RecentActive {
+		seen = now
+	}
+	at = pr.Match
+	if pr.State == tracker.StateSnapshot {
+		at = pr.PendingSnapshot
+	}
+	caughtUp := pr.State != tracker.StateSnapshot && pr.Match >= newest
+	if caughtUp || now.Sub(seen) > electionTicks*tickEvery {
+		return 0, seen, false
+	}
+	return at, seen, true
+}
+
 // releaseSnapKeep lets the kept entries go once the ring is low, and cuts
 // the log behind them: before a write is refused or NOSPACE raised for a
 // short ring, the ring is as it would be without them.
 func (n *node) releaseSnapKeep() {
 	if len(n.snapSent) > 0 && n.wal.ringLow() {
+		n.logf("the ring is low: let go of the entries kept for %d followers' snapshots", len(n.snapSent))
 		clear(n.snapSent)
 		n.cutLog()
 	}
