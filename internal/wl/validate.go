@@ -7,6 +7,11 @@ import "bytes"
 // it.
 const MaxRequestBytes = 1536 << 10
 
+// requestCap is the most --max-request-bytes wl takes (Config.check): etcd's
+// default until every path is sized from the limit (#969). Tests of those
+// paths raise it.
+var requestCap = MaxRequestBytes
+
 // Requests are checked as they come in, before they are proposed, as
 // etcd's server checks them: a request the apply would reject never
 // reaches the log, and no Txn stops halfway through its apply.

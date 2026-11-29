@@ -151,6 +151,12 @@ func CheckMemberID(id uint64) error {
 	return nil
 }
 
+// leastBudget is the least memory budget a node of c keeps: for its
+// members, a learner more on a node that bootstraps, and its request limit.
+func (c *Config) leastBudget() int64 {
+	return leastBudgetAt(startFollowers(len(c.Members), c.Join), cmp.Or(c.MaxRequestBytes, maxRequestBytes))
+}
+
 func (c *Config) check() error {
 	least := ringMinSegs * segSize
 	switch {
@@ -158,13 +164,6 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: a log ring of %d bytes holds fewer than %d segments of %d bytes", errConfig, c.LogRing, ringMinSegs, segSize)
 	case c.LogRing == 0 && c.DiskBudget > 0 && c.DiskBudget/2 < least:
 		return fmt.Errorf("%w: a disk budget of %d bytes is too small: the log's ring takes half of it, and needs at least %d bytes", errConfig, c.DiskBudget, least)
-	case c.MemoryBudget > 0 && c.MemoryBudget < leastBudget(startFollowers(len(c.Members), c.Join)):
-		learner := ""
-		if !c.Join {
-			learner = " and a learner the cluster may add"
-		}
-		return fmt.Errorf("%w: a memory budget of %d bytes is too small for %d members%s: it needs at least %d bytes (#760)",
-			errConfig, c.MemoryBudget, len(c.Members), learner, leastBudget(startFollowers(len(c.Members), c.Join)))
 	case CheckMemberID(c.ID) != nil:
 		return fmt.Errorf("%w: %w", errConfig, CheckMemberID(c.ID))
 	case c.PeerServerTLS == nil || c.PeerClientTLS == nil:
@@ -175,8 +174,8 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: no client or peer listener", errConfig)
 	case c.Logger == nil:
 		return fmt.Errorf("%w: no logger", errConfig)
-	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > MaxRequestBytes:
-		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, MaxRequestBytes)
+	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > requestCap:
+		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, requestCap)
 	case c.MaxTxnOps < 0:
 		return fmt.Errorf("%w: a Txn limit of %d operations", errConfig, c.MaxTxnOps)
 	}
@@ -184,6 +183,16 @@ func (c *Config) check() error {
 		if err := ringTakes(ringSegs(r)*segSize, cmp.Or(c.MaxRequestBytes, maxRequestBytes)); err != nil {
 			return err
 		}
+	}
+	// The least budget follows the request limit, so it is checked once the
+	// limit is one wl takes and the ring holds it (#969).
+	if c.MemoryBudget > 0 && c.MemoryBudget < c.leastBudget() {
+		learner := ""
+		if !c.Join {
+			learner = " and a learner the cluster may add"
+		}
+		return fmt.Errorf("%w: a memory budget of %d bytes is too small for %d members%s at a request limit of %d bytes: it needs at least %d bytes (#760, #969)",
+			errConfig, c.MemoryBudget, len(c.Members), learner, cmp.Or(c.MaxRequestBytes, maxRequestBytes), c.leastBudget())
 	}
 	for _, m := range c.Members {
 		if err := CheckMemberID(m.ID); err != nil {
