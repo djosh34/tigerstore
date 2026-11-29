@@ -453,7 +453,8 @@ func TestAFaultAtATimeWaitsForTheBulkLoad(t *testing.T) {
 			t.Fatal("no follower was damaged to fence it")
 		}
 		t.Logf("the load ended at %s, and a follower was damaged to fence it at %s", seconds(loaded), seconds(fenced))
-		if fenced < loaded+cfg.FenceAt {
+		// The trace prints its times to the microsecond.
+		if fenced < loaded+cfg.FenceAt-Microsecond {
 			t.Fatalf("a follower was fenced at %s, before %s after the load's end at %s", seconds(fenced), seconds(cfg.FenceAt), seconds(loaded))
 		}
 		return res.Stats
