@@ -66,7 +66,10 @@ type mStream struct {
 	// side call's and took it at its end); refused, that it answered
 	// "too many requests".
 	done, refused, reset bool
-	start, end        time.Time
+	start, end           time.Time
+	// ahead is the most clients that waited in line before its client
+	// while it was open (readHalfModel.lineAhead).
+	ahead int
 }
 
 // mClient is a model client and the node's client of it.
@@ -102,7 +105,11 @@ type readHalfModel struct {
 	stallTime time.Duration
 	lastTurn  *client
 	most      time.Duration
-	steps     int
+	// overBy is how far the call furthest past its bound went past it
+	// (callBound), and overCall that call.
+	overBy   time.Duration
+	overCall string
+	steps    int
 }
 
 func runReadHalfModel(t *testing.T, seed uint64) {
@@ -153,9 +160,8 @@ func runReadHalfModel(t *testing.T, seed uint64) {
 		}
 		m.step(false)
 	}
-	bound := time.Duration(2*m.stallsTotal()+2)*requestTimeout + 2*time.Second
-	if m.most > bound {
-		t.Fatalf("seed %d: a call of a client that never stalled took %v, past the bound %v of %d stalls", seed, m.most, bound, m.stallsTotal())
+	if m.overBy > 0 {
+		t.Fatalf("seed %d: a call of a client that never stalled: %s, of %d stalls", seed, m.overCall, m.stallsTotal())
 	}
 	t.Logf("seed %d: %d clients, budget %d MiB, %d steps; %d stalls, %d turns, %d waits for window; the slowest call of a client that never stalled took %v",
 		seed, k, n.sizes.clientPool<<4>>20, m.steps, m.stallsTotal(), n.stats.partTurns, n.stats.windowsWaited, m.most)
@@ -236,6 +242,7 @@ func (m *readHalfModel) step(live bool) {
 	for _, mc := range m.clients {
 		m.drain(mc)
 	}
+	m.lineAhead()
 	m.check()
 	if os.Getenv("DBG739") != "" && n.inTurn != m.lastTurn {
 		who := -1
@@ -474,6 +481,9 @@ func (m *readHalfModel) finish(mc *mClient, sid uint32, refused bool) {
 		m.t.Fatalf("stream %d (side %v, %d of %d sent) of a client that did not stall was refused", sid, s.side, s.sent, 5+s.msg)
 	}
 	if !refused && !s.reset && mc.stalls == 0 {
+		if d := s.end.Sub(s.start); d > callBound(m.stallsTotal(), s.ahead) && d-callBound(m.stallsTotal(), s.ahead) > m.overBy {
+			m.overBy, m.overCall = d-callBound(m.stallsTotal(), s.ahead), fmt.Sprintf("client %d stream %d took %v with %d clients ahead in line at most, past its bound %v", mc.c.idx, sid, d, s.ahead, callBound(m.stallsTotal(), s.ahead))
+		}
 		if d := s.end.Sub(s.start); d > m.most {
 			m.most = d
 			if os.Getenv("DBG739") != "" {
@@ -549,4 +559,47 @@ func appendFrame(b []byte, typ, flags byte, sid uint32, p []byte) []byte {
 	h := make([]byte, 9)
 	putFrameHeader(h, len(p), typ, flags, sid)
 	return append(append(b, h...), p...)
+}
+
+// callBound is how long a call of a client that never stalled may take:
+// (2*stalls + 2 + ahead) * requestTimeout + 2 s.
+//
+// The derivation, from the scheduler's own rules (partwait.go). A turn
+// lasts requestTimeout at most: it ends once its named streams' requests
+// are whole, once its client sent nothing on them for requestTimeout, and
+// otherwise requestTimeout after it began (endTurn). The turn goes to the
+// client whose last turn was longest ago (takeTurn), so a client that
+// waits in line gets its turn once each client ahead of it had at most
+// one: ahead turns of requestTimeout at most each. Its own turn names its
+// streams under way while they fit the turn's room, the first at least,
+// and serves them within requestTimeout. A stall holds a turn and the
+// stalled client's frozen window at most requestTimeout each, and is
+// counted twice as before, and the 2 s are the model's step and drain
+// time. With no client ahead it is the bound as it was before #739's
+// turn order, (2*stalls + 2) * requestTimeout + 2 s.
+func callBound(stalls, ahead int) time.Duration {
+	return time.Duration(2*stalls+2+ahead)*requestTimeout + 2*time.Second
+}
+
+// lineAhead records, for each open call, the most clients that waited in
+// line before its client: distinct clients ahead of it in node.waiting.
+func (m *readHalfModel) lineAhead() {
+	pos := map[*client]int{}
+	for _, c := range m.n.waiting {
+		if c == nil {
+			continue
+		}
+		if _, ok := pos[c]; !ok {
+			pos[c] = len(pos)
+		}
+	}
+	for _, mc := range m.clients {
+		p, ok := pos[mc.c]
+		if !ok {
+			continue
+		}
+		for _, s := range mc.streams {
+			s.ahead = max(s.ahead, p)
+		}
+	}
 }

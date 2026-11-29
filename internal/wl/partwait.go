@@ -243,7 +243,7 @@ func (l *loop) takeTurn() {
 		c.named++
 	})
 	n.reserved += over + room - n.turnRoom
-	n.inTurn, n.turnRoom, n.turnLoose, n.turnAt = c, over+room, n.looseGrown, n.now
+	n.inTurn, n.turnRoom, n.turnLoose, n.turnAt, n.turnStart = c, over+room, n.looseGrown, n.now, n.now
 	n.stats.partTurns++
 	c.lastTurn = n.stats.partTurns
 	c.initialWindow(0)
@@ -373,8 +373,15 @@ func (l *loop) endTurn() {
 	if c == nil {
 		return
 	}
+	// A turn ends when its named streams' requests are whole; or when its
+	// client sent nothing on them for requestTimeout (late: it stalled,
+	// and they are refused); or, its client sending still, requestTimeout
+	// after it began, so that a turn lasts requestTimeout at most and the
+	// clients in line after it each get theirs within a bound: then its
+	// requests in part go on, at the windows it gave them.
 	late := !c.dead && n.now.Sub(n.turnAt) >= requestTimeout
-	if !c.dead && !late && c.named > 0 {
+	capped := n.now.Sub(n.turnStart) >= requestTimeout
+	if !c.dead && !late && !capped && c.named > 0 {
 		return
 	}
 	n.inTurn = nil

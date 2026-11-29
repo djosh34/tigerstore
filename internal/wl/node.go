@@ -44,13 +44,14 @@ type node struct {
 	// take the buffers past the read half, by turnRoom, the room of the
 	// reserve the read half takes, and by what they took with no check of
 	// their room since then (looseGrown past turnLoose; partwait.go);
-	// turnAt is when it took the turn or last sent on a named stream.
+	// turnAt is when it took the turn or last sent on a named stream, and
+	// turnStart when it took the turn.
 	waiting               []*client
 	waitPass              uint64
 	inTurn                *client
 	turnRoom              int64
 	looseGrown, turnLoose int64
-	turnAt                time.Time
+	turnAt, turnStart     time.Time
 	// sys is the node's handle on the system calls of sys_os.go.
 	sys sysEnv
 	// members is the member list as of the applied index, and removed the
