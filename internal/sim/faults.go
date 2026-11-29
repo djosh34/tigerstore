@@ -1250,7 +1250,9 @@ type diskLog struct {
 // logOn reads the log n's disk holds durably, as its next start would
 // find it. The nodes are frozen.
 func (s *Sim) logOn(n *node) (diskLog, error) {
-	l, err := wl.ReadLog(s.os.NewNode(wlDataDir, n.disk.Durable(), nil), wlDataDir)
+	sys := s.os.NewNode(wlDataDir, n.disk.Durable(), nil)
+	l, err := wl.ReadLog(sys, wlDataDir)
+	sys.Exited()
 	if err != nil {
 		return diskLog{}, err
 	}
