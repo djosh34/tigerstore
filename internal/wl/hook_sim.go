@@ -56,8 +56,12 @@ func (n *node) simAppend(m *pb.Message) {
 }
 
 // simApplied hashes the changes entry e made: those after the revision
-// before it, each key's name and its record at the change's revision, or
-// its deletion.
+// before it, each key's name and its state at the change's revision, or
+// its deletion. A value stands in it by its length and the checksum the
+// apply took of it, as in stateHash: the hash reads nothing back. Read
+// back, a record the budget let go came from the log, and the read took
+// a disk fault the simulator armed for the node, whose code never saw
+// it, and put its error in the hash: a divergence no store had (#1023).
 func (n *node) simApplied(e *pb.Entry) {
 	st := n.st
 	before := n.sys.sim.rev
@@ -69,6 +73,7 @@ func (n *node) simApplied(e *pb.Entry) {
 	sum := fnv.New64a()
 	j := searchChanges(st.changes, before+1)
 	var b [17]byte
+	var v []byte
 	for _, ch := range st.changes[j:] {
 		binary.LittleEndian.PutUint64(b[:], uint64(ch.rev))
 		binary.LittleEndian.PutUint64(b[8:], uint64(len(st.key(ch.key))))
@@ -79,14 +84,15 @@ func (n *node) simApplied(e *pb.Entry) {
 		_, _ = sum.Write(b[:])
 		_, _ = sum.Write(st.key(ch.key))
 		if !ch.del {
-			rec, err := st.at(ch.key, ch.rev)
-			if err != nil {
-				// A record the store cannot read stops the node elsewhere;
-				// the hash says so.
-				_, _ = sum.Write([]byte(err.Error()))
-				continue
-			}
-			_, _ = sum.Write(rec)
+			s, ok := st.stateAt(ch.key, ch.rev)
+			v = binary.AppendUvarint(v[:0], boolUvarint(ok))
+			v = binary.AppendUvarint(v, uint64(s.create))
+			v = binary.AppendUvarint(v, uint64(s.mod))
+			v = binary.AppendUvarint(v, uint64(s.ver))
+			v = binary.AppendUvarint(v, uint64(s.lease))
+			v = binary.AppendUvarint(v, uint64(s.vlen))
+			v = binary.AppendUvarint(v, uint64(s.vsum))
+			_, _ = sum.Write(v)
 		}
 	}
 	h.Applied(e, sum.Sum64(), st.stateHash)
