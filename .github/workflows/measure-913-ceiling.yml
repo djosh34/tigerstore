@@ -1,0 +1,24 @@
+# A one-off measurement for #913: the runner's cold-read ceiling. It runs on
+# a push to its own branch only, never on main or a pull request.
+name: measure-913-ceiling
+
+on:
+  push:
+    branches: [measure/913-ceiling]
+
+permissions:
+  contents: read
+
+jobs:
+  ceiling:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: The disk
+        run: |
+          df -h "$RUNNER_TEMP"
+          lsblk -o NAME,SIZE,TYPE,ROTA,MOUNTPOINT
+          for q in /sys/block/*/queue; do echo "$q: rotational $(cat $q/rotational) read_ahead_kb $(cat $q/read_ahead_kb) nr_requests $(cat $q/nr_requests) scheduler $(cat $q/scheduler)"; done
+      - name: Cold reads of 128 MiB
+        run: python3 .github/measure/913-ceiling.py "$RUNNER_TEMP/ceiling.bin"
