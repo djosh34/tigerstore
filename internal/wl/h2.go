@@ -229,6 +229,7 @@ type client struct {
 	settingsSent, settingsAcked, zeroAt uint32
 	awaits                              int
 	partAt                              time.Time
+	lastTurn                            uint64 // the turn it last took (n.stats.partTurns), 0 for none
 	named                               int
 	seenPass                            uint64
 	// roomHeld is the room of the reserve it holds, and roomWaiters how

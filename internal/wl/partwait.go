@@ -190,9 +190,16 @@ func (l *loop) takeTurn() {
 	if n.inTurn != nil {
 		return
 	}
+	// In turn: the client whose last turn was longest ago, one that never
+	// had one first, and among those the one whose requests in part went
+	// longest without one coming whole. A client that keeps starting
+	// requests gets its next turn only after every other that waits had
+	// one, so a waiting stream is served within a bound set by the
+	// clients before it, each turn capped at the streams it names.
 	var c *client
 	for _, x := range n.socks {
-		if v, ok := x.(*client); ok && v.reads() && !v.frozen && v.underWay() && (c == nil || v.partAt.Before(c.partAt)) {
+		if v, ok := x.(*client); ok && v.reads() && !v.frozen && v.underWay() &&
+			(c == nil || v.lastTurn < c.lastTurn || v.lastTurn == c.lastTurn && v.partAt.Before(c.partAt)) {
 			c = v
 		}
 	}
@@ -215,15 +222,30 @@ func (l *loop) takeTurn() {
 	if room < min(need, maxMsg+5) {
 		return
 	}
+	// The turn's cap: it names its streams under way only while what they
+	// have yet to send fits its room, the first of them at least, so that
+	// a turn lasts as long as that room takes to come, and the clients in
+	// line after it are served in turn within a bound.
+	var named int64
 	c.eachStream(func(s *stream) {
-		if n.underWay(c, s) {
-			s.named = true
-			c.named++
+		if !n.underWay(c, s) {
+			return
 		}
+		k := s.need()
+		if len(s.buf) < 5 && !sideKind(s.kind) {
+			k = maxMsg + 5 - s.counted
+		}
+		if c.named > 0 && named+k > room {
+			return
+		}
+		named += k
+		s.named = true
+		c.named++
 	})
 	n.reserved += over + room - n.turnRoom
 	n.inTurn, n.turnRoom, n.turnLoose, n.turnAt = c, over+room, n.looseGrown, n.now
 	n.stats.partTurns++
+	c.lastTurn = n.stats.partTurns
 	c.initialWindow(0)
 	n.turnWindows(c)
 }
