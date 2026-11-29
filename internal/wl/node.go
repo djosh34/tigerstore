@@ -27,10 +27,13 @@ type node struct {
 	// (sizes.connIn), and clients the client connections the node holds;
 	// cpool is what they hold of the client buffers (sizes.clientBufs) to
 	// read, and cout what waits to be sent to them; active is how many
-	// hold buffers to read.
-	connIn          int64
-	clients, active int
-	cpool, cout     int64
+	// hold buffers to read, streams how many streams they hold open
+	// (sizes.openStreams), and idleLarges how many hold no buffers but
+	// have a large reply under way (node.sending).
+	connIn                   int64
+	clients, active, streams int
+	idleLarges               int
+	cpool, cout              int64
 	// turnCkpt is where the turn's checkpoint step spent its time, and
 	// turnReady where ready() spent it.
 	turnCkpt  ckptTurn
@@ -74,6 +77,8 @@ type node struct {
 	confHold confHold
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
+	// heldApplies are the applies testHoldApply holds, in order.
+	heldApplies []*pb.Message
 	// rm removes files off the loop's thread.
 	rm *remover
 	// stopErr stops the loop at its next turn: the node was removed.
@@ -131,10 +136,12 @@ type node struct {
 	batchOwn    []handle
 	// batchAlarm is the error the alarms up gave the open batch's writes
 	// as they came, nil if they allow them: a batch never holds writes of
-	// both (alarmApart). batchFlags are its ops' alarmFlags, by batchOwn,
-	// taken while an alarm is up, else 0.
-	batchAlarm error
-	batchFlags []uint8
+	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn,
+	// taken while an alarm is up, else 0. batchCaller is whether its last
+	// op is a caller op, whose write comes next, in the same batch.
+	batchAlarm  error
+	batchFlags  []uint8
+	batchCaller bool
 
 	// Linearizable reads wait for a ReadIndex: reads not yet asked about,
 	// and the batches that wait for their index or the apply.
@@ -269,6 +276,10 @@ type node struct {
 	// sideSecret marks the side calls' own client, which names the
 	// client each call is for (side.go).
 	sideSecret string
+	// peerUnchecked is whether the node's peer TLS checks no certificate
+	// of the peers it dials (--peer-auto-tls): it forwards no client's
+	// token over it.
+	peerUnchecked bool
 	// leaseIDs is the suffix of the lease IDs the node gives grants that
 	// ask for none (newLeaseID).
 	leaseIDs uint64
@@ -309,6 +320,9 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// notDurable are Raft's applies that wait for the durable commit, in
+	// order (waitsForDurable).
+	notDurable []heldApply
 	// ringPledged is the log bytes of the writes taken since Raft last
 	// handed the log an append, which the ring's room must hold too
 	// (ringTaken).
@@ -461,6 +475,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.reject(c, s, errLearner)
 		return nil
 	}
+	if rawWrite(s.kind) && raftRequestBytes(len(msg))+len(msg)+c.identityOf(s) > n.requestLimit() {
+		n.reject(c, s, invalid(msgTooLarge))
+		return nil
+	}
 	if sideKind(s.kind) {
 		n.sideRequest(c, s, msg)
 		return nil
@@ -499,7 +517,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		n.queueRead(mkHandle(c, s.id), s.kind, msg)
 	case kTxn:
-		if err := checkRequest(kTxn, msg, c.identityOf(s)); err != nil {
+		if err := checkRequest(kTxn, msg, c.identityOf(s), n.requestLimit()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
@@ -510,14 +528,14 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
-		n.alarmApart(kTxn, msg)
+		n.batchApart(kTxn, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addTxn(mkHandle(c, s.id), s, msg)
 	case kPut, kDel, kCompact, kLeaseGrant, kLeaseRevoke:
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
 		}
-		if err := checkRequest(s.kind, msg, c.identityOf(s)); err != nil {
+		if err := checkRequest(s.kind, msg, c.identityOf(s), n.requestLimit()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
@@ -531,7 +549,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
-		n.alarmApart(s.kind, msg)
+		n.batchApart(s.kind, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addOp(mkHandle(c, s.id), s.kind, msg)
 	case kLeaseKeepAlive:
@@ -570,6 +588,20 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.replyEmpty(c, s)
 	}
 	return nil
+}
+
+// rawWrite reports whether a request of kind goes to the log as its
+// message came, with no checkRequest: so request refuses one past
+// requestLimit as too large before it reaches a batch, as etcd refuses
+// one past --max-request-bytes; it never makes an entry larger than the
+// ring holds (#946's review). Auth requests are refused so in
+// proposeAuth.
+func rawWrite(kind uint8) bool {
+	switch kind {
+	case kAlarm, kDowngrade, kLeaseKeepAlive, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+		return true
+	}
+	return false
 }
 
 // reject answers a request that its check rejected.
