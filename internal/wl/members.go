@@ -106,8 +106,8 @@ func appendBudget(b []byte, m *member) []byte {
 
 // appendAnnouncement appends m's announcement of its name, client URLs,
 // format and run, confirming epoch.
-func appendAnnouncement(b []byte, m *member, epoch uint64) []byte {
-	b = appendMember(b, m)
+func appendAnnouncement(m *member, epoch uint64) []byte {
+	b := appendMember(nil, m)
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
 	b = appendVarintField(b, fieldEpoch, epoch)
@@ -355,7 +355,7 @@ func (n *node) publish() {
 	}
 	n.publishAt = n.now.Add(publishEvery)
 	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.st.budget}
-	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(nil, &self, n.formatEpoch))
+	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(&self, n.formatEpoch))
 }
 
 // encodeMembers appends the member list: a count, then each member's

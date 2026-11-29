@@ -25,7 +25,7 @@ func TestAFloodOfNewKeysStopsAtTheKeyCap(t *testing.T) {
 		t.Skip("fills a node's tables to its key cap: some 50,000 keys")
 	}
 	var seen atomic.Pointer[node]
-	hook := func(n *node, kind uint8, msg []byte) { seen.Store(n) }
+	hook := func(n *node, _ uint8, _ []byte) { seen.Store(n) }
 	testAdmit.Store(&hook)
 	t.Cleanup(func() { testAdmit.Store(nil) })
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = leastBudget(startFollowers(1, false)) })

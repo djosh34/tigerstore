@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"strconv"
 	"testing"
 	"unsafe"
 )
@@ -237,7 +238,7 @@ func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
 	// it is left out. Member 3 alone announces one, smaller than this
 	// node's.
 	a3 := member{id: 3, format: baseFormat, run: 1, budget: 1 << 30}
-	if err := n.applyMemberAttrs(appendAnnouncement(nil, &a3, 0), 10); err != nil {
+	if err := n.applyMemberAttrs(appendAnnouncement(&a3, 0), 10); err != nil {
 		t.Fatal(err)
 	}
 	if n.keyCap() != keyCapOf(1<<30) {
@@ -245,7 +246,7 @@ func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
 	}
 	for id, budget := range map[uint64]int64{1: 2 << 30, 2: 512 << 20, 3: 1 << 30} {
 		a := member{id: id, format: baseFormat, run: 1, budget: budget}
-		if err := n.applyMemberAttrs(appendAnnouncement(nil, &a, 0), 10); err != nil {
+		if err := n.applyMemberAttrs(appendAnnouncement(&a, 0), 10); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -288,7 +289,7 @@ func TestAMembersBudgetFromBeforeTheFieldIsUnknown(t *testing.T) {
 	if m.budget != 0 {
 		t.Fatalf("an announcement without the field reads a budget of %d, want unknown (0)", m.budget)
 	}
-	if b := appendAnnouncement(nil, &member{id: 2, name: "n2", format: baseFormat, run: 3}, 0); len(b) != len(appendVarintField(old, fieldEpoch, 0)) {
+	if b := appendAnnouncement(&member{id: 2, name: "n2", format: baseFormat, run: 3}, 0); len(b) != len(appendVarintField(old, fieldEpoch, 0)) {
 		t.Fatalf("a node with no budget announces %d bytes, want main's %d", len(b), len(appendVarintField(old, fieldEpoch, 0)))
 	}
 	n := gateNode(t)
@@ -371,7 +372,7 @@ func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
 		if updates > 1<<20 {
 			t.Fatal("a million updates did not reach the key cap")
 		}
-		putValue(t, st, l, "/hot", fmt.Sprint(updates))
+		putValue(t, st, l, "/hot", strconv.Itoa(updates))
 	}
 	high := st.nhist
 	st.compact(st.rev)
