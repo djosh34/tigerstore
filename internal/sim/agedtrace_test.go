@@ -32,6 +32,12 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #915 changed both (trace acb60125d77f6460, history f6f2cbf7aa5e1458
+// before): a start reads its log's segments with a seek and in chunks,
+// not whole. The fork's traces are the same up to 4087 ms, where node 3
+// refuses a misread log either way, but the misread's flipped byte, drawn
+// from the run's random stream as the segment is read, lands in another
+// record. The aging's trace is the same.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)

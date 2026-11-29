@@ -298,12 +298,11 @@ func claimsPast(b []byte, at, off int64) bool {
 
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
 // at offset off on, whose first record does not check, read from segment k
-// up to at, where seg goes on (none past b when k is math.MaxInt64-1),
-// read a chunk at a time into chunk. It
+// up to at, where seg goes on (none past b when k is math.MaxInt64-1). It
 // is nil unless a sync's mark further on says the log is durable past
 // off: then a crash cannot have torn it, and the log is damaged (the head
 // of this file). The rest of segment k and the segments after it are read
-// a chunk at a time (#915).
+// a chunk at a time into chunk (#915).
 func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
@@ -349,7 +348,9 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 		}
 		base := k * segSize
 		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
-		_ = next.close()
+		if cerr := next.close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
 			return err
 		}
