@@ -775,13 +775,24 @@ func (st *store) put(id uint32, value []byte, lease int64, rev int64, voff int64
 		create, ver = st.hist[k.hist].create, st.hist[k.hist].ver+1
 	}
 	n := kvSize(len(key), len(value), create, rev, ver, lease)
+	// A full slab keeps no record of the put: a read builds it from its
+	// value in the log (load), as one the budget let go of. With no
+	// budget the slab holds every live record, and the simulator's fixed
+	// slab filled below the quota: the apply failed on errSlabFull and
+	// the node stopped, where etcd goes on (#1008). Writes in flight and
+	// slabs that differ between nodes cannot stop an apply then.
 	off, err := st.slab.alloc(n)
+	if errors.Is(err, errSlabFull) {
+		off, err = 0, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	if !k.inTree {
 		if err := st.tree.insert(id); err != nil {
-			st.slab.free(off, n)
+			if off != 0 {
+				st.slab.free(off, n)
+			}
 			return nil, err
 		}
 		k.inTree = true
@@ -792,7 +803,11 @@ func (st *store) put(id uint32, value []byte, lease int64, rev int64, voff int64
 	if k.rec != 0 {
 		st.freeLater = append(st.freeLater, k.rec, uint64(k.rlen))
 	}
-	appendKV(st.slab.mem[off:off:int(off)+n], key, value, create, rev, ver, lease)
+	if off != 0 {
+		appendKV(st.slab.mem[off:off:int(off)+n], key, value, create, rev, ver, lease)
+	} else {
+		n = 0
+	}
 	old := int64(0)
 	if live {
 		old = k.lease
