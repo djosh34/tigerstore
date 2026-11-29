@@ -40,7 +40,7 @@ type capSample struct {
 // asks, with each node sampled on its loop as a put of /probe/<id> is
 // admitted. Each node's probe key is made first, so a probe is an update
 // the cap always takes.
-func capCluster(t *testing.T) (*testCluster, func(i int) capSample, map[int]*clientv3.Client) {
+func capCluster(t *testing.T) (func(i int) capSample, map[int]*clientv3.Client) {
 	t.Helper()
 	if os.Getenv("REPRO_1037") == "" {
 		t.Skip("set REPRO_1037: #1037's reproduction fills a three-member cluster's key cap")
@@ -87,7 +87,7 @@ func capCluster(t *testing.T) (*testCluster, func(i int) capSample, map[int]*cli
 		return *p
 	}
 	t.Logf("budget %d MiB", budget>>20)
-	return tc, probe, clients
+	return probe, clients
 }
 
 // probes counts the probe puts since the cluster started: each is an
@@ -167,8 +167,7 @@ func floodUntilNoSpace(t *testing.T, cli *clientv3.Client, prefix string, client
 // and its own holds, so the three together pass the cap by what the
 // others admitted within the writes in flight.
 func TestReproFloodThroughEveryMemberPassesTheKeyCap(t *testing.T) {
-	tc, probe, clients := capCluster(t)
-	_ = tc
+	probe, clients := capCluster(t)
 	var taken atomic.Int64
 	var wg sync.WaitGroup
 	for i := range 3 {
@@ -189,7 +188,7 @@ func TestReproFloodThroughEveryMemberPassesTheKeyCap(t *testing.T) {
 // and applies. Once node 3 applies again, every node holds what all of
 // them admitted.
 func TestReproALaggingFollowerPassesTheKeyCap(t *testing.T) {
-	_, probe, clients := capCluster(t)
+	probe, clients := capCluster(t)
 	var holding atomic.Bool
 	hold := func(n *node) bool { return n.id == 3 && holding.Load() }
 	testHoldApply.Store(&hold)
