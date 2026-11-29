@@ -116,7 +116,7 @@ func (n *node) addTxn(h handle, s *stream, msg []byte) {
 	s.fail = slices.Clip(fail)
 	s.failAt = -1
 	if n.side.offset(fail) >= 0 {
-		s.failAt = n.side.commit(s.fail, span{kind: spanFail, st: s}).start
+		s.failAt = n.side.commit(s.fail, span{kind: spanFail, h: h}).start
 	}
 	n.addOp(h, kTxn, kept)
 	n.scratch = kept[:0]
