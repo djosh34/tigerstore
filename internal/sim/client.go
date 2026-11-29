@@ -368,10 +368,27 @@ func ambiguous(err error) bool {
 		errors.Is(err, rpctypes.ErrGRPCDuplicateKey),
 		errors.Is(err, rpctypes.ErrGRPCNoSpace),
 		errors.Is(err, rpctypes.ErrGRPCRequestTooLarge),
-		errors.Is(err, rpctypes.ErrGRPCEmptyKey):
+		errors.Is(err, rpctypes.ErrGRPCEmptyKey),
+		messageTooLarge(err):
 		return false
 	}
 	return true
+}
+
+// messageTooLarge reports whether err is gRPC's refusal of a message past
+// its limit, the request limit and the 512 KiB etcd's server adds
+// (grpcOverhead): "received message larger than max", which the server
+// answers before it reads the request, so that it is never applied (#1015).
+// Its code, ResourceExhausted, is also that of two etcd errors, "too many
+// requests", busy and worth a retry, and NOSPACE: both map to an etcd error
+// (rpctypes.Error), and gRPC's own refusal does not. clientv3 retries
+// neither (isSafeRetryMutableRPC).
+func messageTooLarge(err error) bool {
+	if status.Code(err) != codes.ResourceExhausted {
+		return false
+	}
+	var ee rpctypes.EtcdError
+	return !errors.As(rpctypes.Error(err), &ee)
 }
 
 // learn keeps the revisions the client saw.

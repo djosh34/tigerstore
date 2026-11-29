@@ -34,7 +34,11 @@ func (s *Sim) bulkLoad() error {
 	// that is longer: under a small memory budget it puts about three a
 	// second (TestAgedBulk: 372 of 610 in 120 s, at 137 MiB).
 	limit := max(s.cfg.Duration, int64(n)*Second)
-	for i := 0; i < n; i += bulkPerTxn {
+	perTxn := bulkPerTxn
+	if s.cfg.bulkPerTxn > 0 {
+		perTxn = s.cfg.bulkPerTxn
+	}
+	for i := 0; i < n; i += perTxn {
 		// The bulk client's calls follow one another: the next is called
 		// after the last returned (history.Validate).
 		if i > 0 && !s.sleep(Millisecond) {
@@ -50,7 +54,7 @@ func (s *Sim) bulkLoad() error {
 			// lost may have committed, and the next, whose compare then
 			// fails, must not put the same write in the log again.
 			txn := &pb.TxnRequest{}
-			for k := i; k < min(i+bulkPerTxn, n); k++ {
+			for k := i; k < min(i+perTxn, n); k++ {
 				key := fmt.Appendf(nil, "/bulk/%08d", k)
 				value := fmt.Appendf(make([]byte, 0, bulkValue), "bulk-%d-a%d ", k, attempt)
 				for len(value) < bulkValue {
@@ -74,9 +78,10 @@ func (s *Sim) bulkLoad() error {
 			if err == nil {
 				break
 			}
-			if errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) {
-				// Refused for good: no attempt of it is ever taken.
-				return fmt.Errorf("bulk load: a Txn of %d values of %d bytes: %w", min(bulkPerTxn, n-i), bulkValue, err)
+			if errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) || messageTooLarge(err) {
+				// Refused for good, as too large for the node or for its
+				// gRPC message limit: no attempt of it is ever taken.
+				return fmt.Errorf("bulk load: a Txn of %d values of %d bytes: %w", min(perTxn, n-i), bulkValue, err)
 			}
 			if !s.sleep(100 * Millisecond) {
 				return errBulkEnded
