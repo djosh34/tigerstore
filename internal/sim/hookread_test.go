@@ -2,6 +2,8 @@ package sim
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,13 +14,15 @@ import (
 )
 
 // TestAReadFaultArmedBeforeAnApplyIsNotTheHooks is #1023 in the simulator:
-// a follower's disk is armed with EIO on its next read, and a put applies
-// on it. The hash the run checks each applied entry by read the put's
-// record back, which the budget had let go to the log, so the hook took
-// the fault: its error went into the follower's hash, and the run failed
-// with a divergence no store had, as seed 77 of TestMembershipFaults did
-// on #1017. The hook hashes a value by its checksum now and reads nothing,
-// so the fault stays the node's.
+// a follower's disk is armed with EIO on its next read, and puts of one
+// key at once apply on it, batched into one entry. The hash the run checks
+// each applied entry by read each change's record back: the entry's
+// first state of the key was already in its history, its value only in
+// the log, so the hook read the disk and took the fault. Its error went
+// into the follower's hash, and the run failed with a divergence no store
+// had, as seed 77 of TestMembershipFaults did on #1017. The hook hashes a
+// value by its checksum now and reads nothing, so the fault stays the
+// node's: the apply of puts reads nothing either.
 func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 	if simrun.Drive(t, 1023) {
 		return
@@ -56,7 +60,7 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 			p := s.nodes[lead].proc
 			s.mu.Unlock()
 			if _, err := s.callWL(p, &pb.PutRequest{Key: []byte("k"), Value: []byte(v)}, ctx); err != nil {
-				t.Fatalf("put %s: %v", v, err)
+				t.Errorf("put %s: %v", v, err)
 			}
 		}
 		put("a")
@@ -64,21 +68,37 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 		s.mu.Lock()
 		f := s.nodes[(lead+1)%len(s.nodes)]
 		d := f.disk
+		took := ""
 		d.Fault = func(op simfs.Op, name string) error {
 			if op != simfs.OpRead {
 				return nil
 			}
 			d.Fault = nil
+			took = name
 			return simfs.ErrIO
 		}
 		s.tracef("node %d: disk fault armed: EIO on the next read", f.id)
 		s.mu.Unlock()
-		put("b")
+		// Puts of one key at once, which the leader batches into one
+		// entry: the entry's first state of the key is in its history
+		// before the entry ends, its value in the log.
+		var wg sync.WaitGroup
+		for i := range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				put(fmt.Sprint("b", i))
+			}()
+		}
+		wg.Wait()
 		time.Sleep(2 * time.Second)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.err != nil {
 			t.Fatal(s.err)
+		}
+		if took != "" {
+			t.Fatalf("node %d's armed read went to %s while it applied the puts, which read nothing", f.id, took)
 		}
 	})
 }

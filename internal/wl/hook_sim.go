@@ -59,9 +59,10 @@ func (n *node) simAppend(m *pb.Message) {
 // before it, each key's name and its state at the change's revision, or
 // its deletion. A value stands in it by its length and the checksum the
 // apply took of it, as in stateHash: the hash reads nothing back. Read
-// back, a record the budget let go came from the log, and the read took
-// a disk fault the simulator armed for the node, whose code never saw
-// it, and put its error in the hash: a divergence no store had (#1023).
+// back, a state the entry itself replaced, as a batch that puts a key
+// twice does, came from its history's value in the log: the read took a
+// disk fault the simulator armed for the node, whose code never saw it,
+// and put its error in the hash, a divergence no store had (#1023).
 func (n *node) simApplied(e *pb.Entry) {
 	st := n.st
 	before := n.sys.sim.rev
