@@ -97,20 +97,20 @@ func TestSyncsPerWrite(t *testing.T) {
 				t.Errorf("%s, node %d: %d syncs for entries in %d writes, want about one a write", name, i+1, entries, w)
 			}
 			if i == lead {
-				// A leader's commit that comes while its own entries' sync
-				// runs owes Raft the ack of those entries, and is held, not
-				// skipped: more often the slower its syncs, as in a coverage
-				// build on a loaded runner, where 14 of 20 were skipped
-				// (#956). Before, each of its writes took a sync for the
-				// commit alone, and none was skipped. Half is a margin, not
-				// a law: no count of skipped commits holds at every load, as
-				// on a slow enough disk every commit can come while the
-				// entries' sync runs and be held.
+				// A leader's commit that only moves the commit owes Raft no
+				// response, and its sync is skipped (#802); one that comes
+				// while its own entries' sync runs is held instead. How many
+				// are skipped depends on the load: 14 of 20 in a coverage
+				// build on a loaded runner (#956). Before #802 each of its
+				// writes took a sync for the commit alone and none was
+				// skipped: that is what tells the two apart at any load, so
+				// the test asks for one skipped, not a share (#985's
+				// review).
 				if d.stateOnly*2 > w {
 					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want half at most", name, d.stateOnly, w)
 				}
-				if d.skipped*2 < w {
-					t.Errorf("%s, the leader: %d commits skipped in %d writes, want half at least", name, d.skipped, w)
+				if d.skipped == 0 {
+					t.Errorf("%s, the leader: no commit's sync skipped in %d writes, want at least one", name, w)
 				}
 				continue
 			}
