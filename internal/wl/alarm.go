@@ -186,13 +186,18 @@ func (st *store) quotaSize() int64 {
 
 // arenasFull reports whether the key slab, which holds the keys and the
 // directories' paths, the key table or the history's slots are past
-// seven eighths of their room. A
-// write that fills one fails in the apply, on every node, and again at
-// each start: writes are refused before, whatever the quota, with room
-// left for those in flight.
+// seven eighths of their room, or, with no memory budget, the slab of
+// records, which then holds every live record. A write that fills one
+// fails in the apply, on every node, and again at each start: writes are
+// refused before, whatever the quota, with room left for those in
+// flight. With a budget the records past its limit are built from the
+// log instead (#776). With none, the simulator's fixed slab of 64 MiB
+// filled long before the quota of 2 GiB, and the node stopped on
+// errSlabFull where etcd answers NOSPACE (#1008).
 func (st *store) arenasFull() bool {
 	const of8 = 7
 	return st.kmem.top > len(st.kmem.mem)/8*of8 ||
+		st.budget == 0 && st.slab.top > len(st.slab.mem)/8*of8 ||
 		int64(st.nkeys)-int64(len(st.keyFree)) > maxKeys/8*of8 || int64(st.nhist)-int64(st.nfree) > maxHist/8*of8
 }
 
