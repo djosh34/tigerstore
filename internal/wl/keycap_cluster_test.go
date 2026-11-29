@@ -74,16 +74,27 @@ func TestAFloodOfNewKeysStopsAtTheKeyCap(t *testing.T) {
 // new directory, is taken. Nothing is disarmed: the cap raises no alarm.
 // A refused put never applies, and the compaction's trim, 4,096 keys an
 // apply, went on only as other writes applied: the idle loop now goes on
-// with it (idleTrim). The deletes' history it frees makes the room; the
-// keys deleted at the compacted revision keep their entries and slots
-// until a later compaction. Keys kept, more than one trim step of them,
-// take the lowest ids, so the compaction's own apply frees nothing.
+// with it (idleTrim). Keys kept, more than one trim step of them, take
+// the lowest ids, so the compaction's own apply frees nothing.
+//
+// What comes back: the first compaction frees the deletes' history; the
+// keys deleted at the compacted revision keep their entries and slots.
+// A second compaction, past it, frees them, and the key arena moves down
+// (compactArena).
 func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a node's tables to its key cap: some 30,000 keys")
 	}
 	var seen atomic.Pointer[node]
-	hook := func(n *node, kind uint8, msg []byte) { seen.Store(n) }
+	var sampled atomic.Pointer[storeSample]
+	hook := func(n *node, kind uint8, msg []byte) {
+		seen.Store(n)
+		var r putReq
+		if kind == kPut && parsePut(msg, &r) == nil && string(r.key) == "/keep" {
+			st := n.st
+			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top})
+		}
+	}
 	testAdmit.Store(&hook)
 	t.Cleanup(func() { testAdmit.Store(nil) })
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = leastBudget(startFollowers(1, false)) })
@@ -170,8 +181,66 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	n := seen.Load()
-	tc.stop(t)
-	t.Logf("%d short keys filled the cap; after the delete and the compaction, the key of %d bytes went in at try %d, the arena moved down %d times, tables %d of %d bytes",
-		taken.Load(), len(long), tries, n.st.arenaCompactions, n.st.tableBytes(), n.keyCap())
+	// What the store holds, sampled on the loop as a put of /keep is
+	// admitted.
+	probe := func(v string) storeSample {
+		t.Helper()
+		sampled.Store(nil)
+		if _, err := cli.Put(ctx, "/keep", v); err != nil {
+			t.Fatalf("a probe put: %v", err)
+		}
+		p := sampled.Load()
+		if p == nil {
+			t.Fatal("the probe put was not sampled")
+		}
+		return *p
+	}
+	// Once the trim is done, the deletes' history is free: each probe,
+	// an update, takes one slot back.
+	var after1 storeSample
+	probes := 0
+	for {
+		after1 = probe(fmt.Sprint("after the first compaction ", probes))
+		probes++
+		if !after1.trimming {
+			break
+		}
+		if probes > 200 {
+			t.Fatal("the first compaction's trim never ended")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if after1.histFree+uint32(probes) < uint32(taken.Load()) {
+		t.Fatalf("after the first compaction's trim, %d history slots are free (%d probes since), want the %d the deletes pushed", after1.histFree, probes, taken.Load())
+	}
+	// A second compaction, past the deletes' revision, frees the keys
+	// deleted at the first; the arena then moves down.
+	if _, err := cli.Compact(ctx, after1.rev); err != nil {
+		t.Fatal(err)
+	}
+	var after2 storeSample
+	for i := 0; ; i++ {
+		after2 = probe(fmt.Sprint("after the second compaction ", i))
+		if after2.arenaMoves > after1.arenaMoves {
+			break
+		}
+		if i > 200 {
+			t.Fatalf("the key arena never moved down after the second compaction: top %d bytes", after2.arenaTop)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if after2.arenaTop >= after1.arenaTop {
+		t.Fatalf("the arena's top went from %d to %d bytes, want it down", after1.arenaTop, after2.arenaTop)
+	}
+	t.Logf("%d short keys filled the cap; after the delete and the first compaction, the key of %d bytes went in at try %d, %d history slots free; after the second, the arena moved down from %d to %d bytes",
+		taken.Load(), len(long), tries, after1.histFree, after1.arenaTop, after2.arenaTop)
+}
+
+// storeSample is what a store holds, sampled on its loop.
+type storeSample struct {
+	rev        int64
+	histFree   uint32
+	trimming   bool
+	arenaMoves uint64
+	arenaTop   int
 }

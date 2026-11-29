@@ -70,8 +70,11 @@ func (n *node) keyCap() int64 {
 //     slots take only names of their size, and it moves down once a
 //     quarter of it is free (compactArena).
 //
-// Updates of keys the store has push history too, and are never refused:
-// the count holds them once pushed, until a compaction's trim.
+// So the tables' resident memory stays within the cap, but for the
+// history of updates since the last compaction (#998's ruling (a)):
+// updates of keys the store has push history too and are never refused,
+// and the count holds their entries only once pushed, until a
+// compaction's trim. That gap is #1034's.
 func (st *store) tableBytes() int64 {
 	return int64(st.nkeys-uint32(len(st.keyFree)))*int64(unsafe.Sizeof(keyEnt{})) +
 		(int64(st.nhist-st.nfree)+st.liveKeys)*int64(unsafe.Sizeof(histEnt{})) +
