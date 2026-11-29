@@ -3,10 +3,13 @@ package wl
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
 )
 
 // selfRemoval retains the already-owned LocalApply message until the old
@@ -121,18 +124,90 @@ func (n *node) removalNotice(id uint64) {
 	n.stopOnNotices()
 }
 
+// replayEnd is where a start's replay of its log ends, for the notices it
+// keeps (stopOnNotices): the commit it recovered, or, past it, the node's
+// own removal if the log's tail holds one, with the voters at that
+// removal. A node may crash after it logged its removal and before it
+// synced the commit, which another member may already know (#823's
+// window): stopped on a learner's notice at the recovered commit, it left
+// a survivor waiting for its vote (#992's review). A tail with no removal
+// of its own may never be committed for it, as a voter's that was removed
+// while it was down. The voters are the start's members with each change
+// in the log before the removal taken as it would apply; one the apply
+// would refuse may leave a voter more, which only asks more notices.
+func (n *node) replayEnd() (uint64, []uint64, error) {
+	s := n.storage
+	var voters []uint64
+	for _, m := range n.members {
+		if !m.learner {
+			voters = append(voters, m.id)
+		}
+	}
+	for i := max(n.applied, s.snapIndex) + 1; i <= s.lastIndex(); i++ {
+		e := &s.ents[i-s.snapIndex-1]
+		if e.typ != pb.EntryConfChange {
+			continue
+		}
+		ent, err := s.entry(i, e)
+		if err != nil {
+			return 0, nil, err
+		}
+		var cc pb.ConfChange
+		if err := proto.Unmarshal(ent.GetData(), &cc); err != nil {
+			return 0, nil, fmt.Errorf("read a membership change at %d: %w", i, err)
+		}
+		id := cc.GetNodeId()
+		switch cc.GetType() {
+		case pb.ConfChangeAddNode:
+			if !slices.Contains(voters, id) {
+				voters = append(voters, id)
+			}
+		case pb.ConfChangeRemoveNode:
+			if id == n.id && i > n.commit {
+				return i, voters, nil
+			}
+			voters = slices.DeleteFunc(voters, func(v uint64) bool { return v == id })
+		case pb.ConfChangeAddLearnerNode, pb.ConfChangeUpdateNode:
+		}
+	}
+	return n.commit, nil, nil
+}
+
 // stopOnNotices stops a node that does not lead on the removal notices it
-// kept, once its start replayed what the log held committed. A replay may
-// reach the node's own removal and fence it, with the notices kept from
-// the voters at the removal (deferSelfRemoval); one that ends without
-// stops here. Stopped during the replay on a notice from a learner, or
-// from one voter of several, it left the voters that did not learn the
-// commit waiting for its vote (#935).
+// kept: once its start replayed its log to replayTo (replayEnd), or before,
+// once they make, with its own, a quorum of its voters, the evidence a
+// fenced removal waits for (noticesMakeQuorum). A replay may reach the
+// node's own removal and fence it, with the notices kept from the voters
+// at the removal (deferSelfRemoval). Stopped during the replay on a notice
+// from a learner, or from one voter of several, it left the voters that
+// did not learn the commit waiting for its vote (#935). Waiting for a
+// replay to reach a removal its survivors applied waits for good: they
+// refuse the node and never commit it again for it (#992's review).
 func (n *node) stopOnNotices() {
 	r := &n.selfRemoval
-	if len(r.notices) > 0 && !n.leading() && r.apply == nil && r.drainBy.IsZero() && n.applied >= n.recoveredCommit {
+	if len(r.notices) == 0 || n.leading() || r.apply != nil || !r.drainBy.IsZero() {
+		return
+	}
+	if n.applied >= n.replayTo || n.noticesMakeQuorum() {
 		n.stopErr = ErrRemoved
 	}
+}
+
+// noticesMakeQuorum reports whether the notices a replaying node kept
+// make, with its own, a quorum of the voters at its own logged removal
+// (replayEnd), the evidence a fenced removal waits for. With no removal of
+// its own in its log, it waits for the replay's end.
+func (n *node) noticesMakeQuorum() bool {
+	if len(n.replayVoters) == 0 {
+		return false
+	}
+	acks := 0
+	for _, v := range n.replayVoters {
+		if v == n.id || n.selfRemoval.notices[v] {
+			acks++
+		}
+	}
+	return acks >= len(n.replayVoters)/2+1
 }
 
 // selfRemovalNotice accepts explicit commit knowledge: a peer only

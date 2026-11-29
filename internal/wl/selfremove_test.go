@@ -590,7 +590,7 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members[2].learner = true // voters 1 and 2, learner 3
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast, n.recoveredCommit = 8, 10, 10
+	n.applied, n.recoveredLast, n.replayTo = 8, 10, 10
 	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
 	n.removalNotice(3)
 	if n.stopErr != nil {
@@ -618,7 +618,7 @@ func replayingNode(t *testing.T, members []member, last uint64) *node {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members = members
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast, n.recoveredCommit = 8, last, last
+	n.applied, n.recoveredLast, n.replayTo = 8, last, last
 	n.wal.durableHS = &pb.HardState{Commit: new(last)}
 	return n
 }
@@ -770,5 +770,55 @@ func TestAFencedFollowerCanCampaign(t *testing.T) {
 	}
 	if st := rn.BasicStatus().RaftState; st != raft.StatePreCandidate {
 		t.Fatalf("a fenced follower could not campaign: %v", st)
+	}
+}
+
+// TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval is #992's review of #935:
+// voters 1 and 2 and learner 3. Node 1 logged its own removal at 2 and
+// crashed before its commit of it was durable, so it starts at commit 1.
+// The learner, which applied the removal, tells it so: node 1 must keep
+// the notice until its replay reaches the removal, which voter 2 may not
+// know yet, and fence it there. Stopped at the recovered commit, it left
+// voter 2 waiting for its vote.
+func TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members[2].learner = true // voters 1 and 2, learner 3
+	n.rn = newTestRawNode(t)
+	l := n.storage.log.(*memLog)
+	for _, e := range []*pb.Entry{{Index: new(uint64(1)), Term: new(uint64(2))}, memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)} {
+		if err := n.storage.append([]*pb.Entry{e}, []int64{addRecord(l, e)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.commit, n.applied, n.recoveredLast = 1, 0, 2
+	var err error
+	if n.replayTo, n.replayVoters, err = n.replayEnd(); err != nil || n.replayTo != 2 || !slices.Equal(n.replayVoters, []uint64{1, 2}) {
+		t.Errorf("the replay ends at %d with voters %v (%v), want its own removal at 2 with voters 1 and 2", n.replayTo, n.replayVoters, err)
+	}
+	n.applied = 1
+	n.removalNotice(3)
+	if n.stopErr != nil {
+		t.Fatalf("a learner's notice stopped node 1 at its recovered commit, below its own logged removal: %v", n.stopErr)
+	}
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(2))}
+	if err := n.storageApply(&pb.Message{Entries: []*pb.Entry{memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)}}); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced once its commit came again: %v", err)
+	}
+}
+
+// TestAReplayStopsOnTheNoticesOfAQuorum is #992's TestSelfRemovalOneVoterMembership
+// seed 11: of voters 1 and 2, node 1 logged its own removal at 2 and
+// starts at commit 1. Voter 2 applied the removal, so it refuses node 1
+// and never commits it again for it: voter 2's notice, a quorum with node
+// 1's own, stops node 1 before its replay reaches the removal, as it
+// would release the fence there.
+func TestAReplayStopsOnTheNoticesOfAQuorum(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}}, 1)
+	n.replayTo, n.replayVoters, n.applied = 2, []uint64{1, 2}, 1
+	n.removalNotice(2)
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("the notice of voter 2, which applied node 1's removal, did not stop node 1 before its replay reached it")
 	}
 }
