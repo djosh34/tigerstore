@@ -39,14 +39,15 @@ func TestFetchOriginalMeasurement(t *testing.T) {
 	}
 	l := loopOf(tc.ids[0])
 	type snapshot struct {
-		Owned        int64
-		Values, Jobs int
-		Routing      bool
+		Owned         int64
+		Values, Jobs  int
+		Routing       bool
+		Loads, Unkept uint64
 	}
 	inspect := func() snapshot {
 		got := make(chan snapshot, 1)
 		l.post(func() error {
-			got <- snapshot{fetchMeasureOwned(l.n), l.n.stats.fetched, l.n.stats.fetches, fetchMeasureRouting(l.n)}
+			got <- snapshot{fetchMeasureOwned(l.n), l.n.stats.fetched, l.n.stats.fetches, fetchMeasureRouting(l.n), l.n.st.loads, l.n.st.unkept}
 			return nil
 		})
 		return <-got
@@ -151,9 +152,12 @@ func TestFetchOriginalMeasurement(t *testing.T) {
 		"keys": keys, "value_bytes": (16 << 10) + 4, "ranges": 80,
 		"wall_ms":    float64(wall) / float64(time.Millisecond),
 		"throughput": 80 / wall.Seconds(), "outcomes": results,
-		"latency_ms":       map[string]float64{"p95": latencies[75], "p99": latencies[79], "max": latencies[79]},
-		"refusals":         map[string]int{"total": total, "max_per_range": maximum},
-		"fetch":            map[string]int{"jobs": after.Jobs - before.Jobs, "values": after.Values - before.Values},
+		"latency_ms": map[string]float64{"p95": latencies[75], "p99": latencies[79], "max": latencies[79]},
+		"refusals":   map[string]int{"total": total, "max_per_range": maximum},
+		"fetch":      map[string]int{"jobs": after.Jobs - before.Jobs, "values": after.Values - before.Values},
+		// Records built from a value (store.load), and those built on the
+		// heap, kept nowhere: each re-serve of a range builds its own again.
+		"records":          map[string]uint64{"loads": after.Loads - before.Loads, "unkept": after.Unkept - before.Unkept},
 		"fetch_owned_peak": max(most.Load(), after.Owned), "fetch_owned_limit": fetchedMax(budget),
 		"io": ioAfter.sub(ioBefore), "device_read_bytes": deviceAfter - deviceBefore,
 		"nowait_refused": os.Getenv("FETCH_MEASURE_NOWAIT_REFUSED") == "1",

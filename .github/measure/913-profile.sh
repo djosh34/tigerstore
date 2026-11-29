@@ -18,7 +18,7 @@ run() {
 	env FETCH_MEASURE_NOWAIT_REFUSED=1 GOMEMLIMIT=1536MiB "$@" \
 		"$bin" -test.run '^TestFetchOriginalMeasurement$' -test.v -test.timeout 6m >"$out/$name.log" 2>&1
 	grep -o 'FETCH_MEASURE {.*}' "$out/$name.log" | sed 's/^FETCH_MEASURE //' >"$out/$name.json"
-	python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[1], "p95", d["latency_ms"]["p95"], "wall", d["wall_ms"], "values", d["fetch"]["values"], "jobs", d["fetch"]["jobs"], "refusals", d["refusals"]["total"])' "$out/$name.json"
+	python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sys.argv[1], "p95", d["latency_ms"]["p95"], "wall", d["wall_ms"], "values", d["fetch"]["values"], "jobs", d["fetch"]["jobs"], "refusals", d["refusals"]["total"], "records", d.get("records"))' "$out/$name.json"
 }
 run control
 for i in 1 2 3; do

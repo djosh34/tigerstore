@@ -7,7 +7,7 @@ name: measure-913-profile
 
 on:
   push:
-    branches: [measure/913-profile]
+    branches: [measure/913-profile, measure/913-rebuild]
 
 permissions:
   contents: read
