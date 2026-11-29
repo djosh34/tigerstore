@@ -3,11 +3,19 @@ package wl
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strconv"
 	"testing"
 	"unsafe"
 )
+
+// growthOf is what a put or a Txn of kind grows st's tables by, with no
+// write held.
+func growthOf(st *store, kind uint8, msg []byte) int64 {
+	g, _ := st.putGrowth(kind, msg, 0)
+	return g
+}
 
 // putOf is a PutRequest of key and value.
 func putOf(key, value string) []byte {
@@ -34,7 +42,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	st.setBudget(1<<30, 0)
 	check := func(key string) {
 		t.Helper()
-		want := st.putGrowth(kPut, putOf(key, "v"))
+		want := growthOf(st, kPut, putOf(key, "v"))
 		if got := putKey(t, st, l, key); got != want {
 			t.Fatalf("%s grew the tables by %d bytes, counted %d", key, got, want)
 		}
@@ -43,7 +51,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	// of the arena, by that slot.
 	reuse := func(key string) {
 		t.Helper()
-		want := st.putGrowth(kPut, putOf(key, "v"))
+		want := growthOf(st, kPut, putOf(key, "v"))
 		_, slot := classOf(len(key))
 		if got := putKey(t, st, l, key); got != want-int64(slot) {
 			t.Fatalf("%s, in a freed slot, grew the tables by %d bytes, counted %d less its slot", key, got, want)
@@ -53,7 +61,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	check("/registry/pods/default/a")
 	check("/registry/pods/default/b") // its directory is there
 	check("/registry/pods/kube-system/c")
-	if g := st.putGrowth(kPut, putOf("/registry/pods/default/a", "v2")); g != 0 {
+	if g := growthOf(st, kPut, putOf("/registry/pods/default/a", "v2")); g != 0 {
 		t.Fatalf("an update of a key the store has counts %d bytes, want none", g)
 	}
 	// A key deleted and compacted away leaves its id and its slot free.
@@ -72,15 +80,36 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	}
 	reuse("/registry/pods/default/x") // a freed id and slot, taken again
 	check("/registry/pods/default/a-key-of-another-size-class")
+	// A key deleted, compacted at its delete's revision and trimmed: out
+	// of the tree, its directories gone, its id kept. Put back, it pushes
+	// its tombstone to the history, is live again and makes its
+	// directories again (#1036's review: counted as an update, 0 B).
+	putValue(t, st, l, "/registry/jobs/only-ns/one", "v")
+	id, _ = st.find([]byte("/registry/jobs/only-ns/one"))
+	st.rev++
+	if _, _, err := st.del(id, st.rev, false); err != nil {
+		t.Fatal(err)
+	}
+	st.endApply()
+	st.compact(st.rev)
+	for st.idleTrim() {
+	}
+	if k := &st.keys[id]; k.inTree || k.create != 0 {
+		t.Fatalf("the deleted key is in the tree %v, live %v", k.inTree, k.create != 0)
+	}
+	back := growthOf(st, kPut, putOf("/registry/jobs/only-ns/one", "v"))
+	if got := putKey(t, st, l, "/registry/jobs/only-ns/one"); back < got || back < 2*int64(unsafe.Sizeof(histEnt{})) {
+		t.Fatalf("a deleted key put back grew the tables by %d bytes, counted %d", got, back)
+	}
 	// A Txn: its costlier branch, and a key twice counted once.
 	twice := appendBytesField(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/t/k", "v"))), 2, appendBytesField(nil, 2, putOf("/t/k", "v")))
-	one := st.putGrowth(kPut, putOf("/t/k", "v"))
-	if g := st.putGrowth(kTxn, twice); g != one {
+	one := growthOf(st, kPut, putOf("/t/k", "v"))
+	if g := growthOf(st, kTxn, twice); g != one {
 		t.Fatalf("a Txn that puts one new key twice counts %d bytes, want %d", g, one)
 	}
 	fail := appendBytesField(nil, 3, appendBytesField(nil, 2, putOf("/u/longer-key-in-the-failure-branch", "v")))
 	both := append(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/t/k", "v"))), fail...)
-	if g, f := st.putGrowth(kTxn, both), st.putGrowth(kPut, putOf("/u/longer-key-in-the-failure-branch", "v")); g != max(one, f) {
+	if g, f := growthOf(st, kTxn, both), growthOf(st, kPut, putOf("/u/longer-key-in-the-failure-branch", "v")); g != max(one, f) {
 		t.Fatalf("a Txn counts %d bytes, want its costlier branch's %d", g, max(one, f))
 	}
 }
@@ -108,7 +137,7 @@ func TestTheKeyCapCountsTheHashIndexAtItsDoubling(t *testing.T) {
 	st.endApply()
 	old := int64(len(st.hash)) * 8
 	key := fmt.Sprintf("/k/%07d", half)
-	counted := st.putGrowth(kPut, putOf(key, ""))
+	counted := growthOf(st, kPut, putOf(key, ""))
 	grew := putKey(t, st, l, key)
 	if int64(len(st.hash))*8 != 2*old {
 		t.Fatalf("the hash index is %d bytes, want it doubled from %d", len(st.hash)*8, old)
@@ -161,7 +190,7 @@ func TestTheKeyCapHoldsTheGrowthOfWritesNotYetApplied(t *testing.T) {
 	const room = 1 << 20
 	n, c, l := capNode(t, room)
 	putValue(t, n.st, l, "/old/key", "v")
-	per := n.st.putGrowth(kPut, putOf("/new/k0000001", "v")) // a new directory too
+	per := growthOf(n.st, kPut, putOf("/new/k0000001", "v")) // a new directory too
 	admittedKeys := 0
 	sid := uint32(1)
 	for i := range 2 * room / 64 {
@@ -188,34 +217,41 @@ func TestTheKeyCapHoldsTheGrowthOfWritesNotYetApplied(t *testing.T) {
 	}
 }
 
-// A write's held growth goes when its batch fails, as when it times out
-// before it applies, or when its batch, or a later one of this node's,
-// applies.
+// A write's held growth goes when its batch is refused and never
+// applies, or when its batch, or a later one of this node's, applies. A
+// batch that timed out keeps it: after a leader change it may still
+// apply (#1036's review).
 func TestTheKeyCapLetsGoOfTheGrowthOfAWriteThatFails(t *testing.T) {
 	n, c, _ := capNode(t, 1<<20)
 	if !admitPut(t, n, c, 1, "/a/one") {
 		t.Fatal("a put within the cap was refused")
 	}
 	held := n.capHeld
-	if held == 0 {
-		t.Fatal("an admitted new key holds nothing")
+	if held == 0 || n.capKeys != 1 {
+		t.Fatalf("an admitted new key holds %d bytes and %d keys", held, n.capKeys)
 	}
 	n.proposeCap(7)
 	n.fwd[7&(fwdSlots-1)] = fwdBatch{seq: 7}
 	n.proposed = append(n.proposed, proposal{seq: 7})
 	n.now = n.now.Add(requestTimeout)
 	n.expireProposals()
-	if n.capHeld != 0 || len(n.capHolds) != 0 {
-		t.Fatalf("a batch timed out still holds %d bytes (%d holds)", n.capHeld, len(n.capHolds))
+	if n.capHeld != held || len(n.capHolds) != 1 {
+		t.Fatalf("a batch that timed out holds %d bytes (%d holds), want its %d kept", n.capHeld, len(n.capHolds), held)
+	}
+	refusal := make([]byte, 9)
+	binary.LittleEndian.PutUint64(refusal[1:], 7)
+	n.refused(refusal)
+	if n.capHeld != 0 || n.capKeys != 0 || len(n.capHolds) != 0 {
+		t.Fatalf("a batch the leader refused still holds %d bytes, %d keys (%d holds)", n.capHeld, n.capKeys, len(n.capHolds))
 	}
 	// Two batches; the later applies, and both let go.
 	for seq := uint64(8); seq <= 9; seq++ {
-		n.holdCap(100)
+		n.holdCap(capHold{bytes: 100, keys: 1})
 		n.proposeCap(seq)
 	}
 	n.appliedCap(9)
-	if n.capHeld != 0 || len(n.capHolds) != 0 {
-		t.Fatalf("after a later batch applied, %d bytes held (%d holds)", n.capHeld, len(n.capHolds))
+	if n.capHeld != 0 || n.capKeys != 0 || len(n.capHolds) != 0 {
+		t.Fatalf("after a later batch applied, %d bytes and %d keys held (%d holds)", n.capHeld, n.capKeys, len(n.capHolds))
 	}
 }
 
@@ -385,4 +421,45 @@ func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
 		t.Fatalf("after %d updates, a compaction and its trim, a new key is still refused: %d history slots, %d free", updates, st.nhist, st.nfree)
 	}
 	t.Logf("%d updates reached the cap; compacted and trimmed, %d of %d history slots free, and a new key is taken", updates, st.nfree, st.nhist)
+}
+
+// Writes in flight whose new keys together pass half the hash index
+// count its doubling (#1036's review): each was counted from the applied
+// keys alone, so two keys admitted across half of it held 416 B, and
+// applied, doubled the index past the cap. The second holds the doubling,
+// at its peak; the first, which does not cross, holds none.
+func TestTheKeyCapCountsTheDoublingOfKeysInFlight(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fills the hash index to half: half a million keys")
+	}
+	n, _, l := capNode(t, 1<<30)
+	st := n.st
+	half := len(st.hash) / 2
+	for i := range half - 1 {
+		id, err := st.intern(fmt.Appendf(nil, "/k/%07d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, nil, 0, st.rev, l.add(""), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.endApply()
+	index := int64(len(st.hash)) * 8
+	first, refused := n.keyCapRefuses(kPut, putOf("/k/first", ""))
+	if refused {
+		t.Fatal("the first key was refused")
+	}
+	n.holdCap(first)
+	second, refused := n.keyCapRefuses(kPut, putOf("/k/second", ""))
+	if refused {
+		t.Fatal("the second key was refused")
+	}
+	if first.bytes >= index {
+		t.Fatalf("the first key, short of half the index, holds %d bytes", first.bytes)
+	}
+	if second.bytes < 2*index {
+		t.Fatalf("the second key, past half the index with the first held, holds %d bytes, want its doubling's peak, %d more", second.bytes, 2*index)
+	}
 }

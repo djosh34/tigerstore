@@ -211,10 +211,12 @@ type node struct {
 	// proposed are the batches proposed and not yet timed out, in order.
 	proposed []proposal
 	// capHeld is the tables' growth held for the writes admitted and not
-	// yet applied or failed (keycap.go): capBatch for the open batch's,
-	// capHolds for each batch proposed, in order.
+	// yet applied or failed (keycap.go), and capKeys their new keys:
+	// capBatch for the open batch's, capHolds for each batch proposed, in
+	// order.
 	capHeld  int64
-	capBatch int64
+	capKeys  int64
+	capBatch capHold
 	capHolds []capHold
 
 	// confState is the membership as of the applied index.

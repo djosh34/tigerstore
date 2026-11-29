@@ -227,10 +227,10 @@ func (n *node) expireProposals() {
 		f.handles = f.handles[:0]
 		// A batch lost on the way to the log, as a follower's to its
 		// leader, never comes there: the room its writes were taken for
-		// is free again (ringRefuses), and the tables' growth held for
-		// them (keycap.go).
+		// is free again (ringRefuses). The tables' growth held for them
+		// stays (keycap.go): one that timed out after a leader change may
+		// still apply.
 		n.releasePledge(f)
-		n.failedCap(p.seq)
 	}
 	if k > 0 {
 		n.proposed = append(n.proposed[:0], n.proposed[k:]...)

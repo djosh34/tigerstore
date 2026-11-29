@@ -84,38 +84,51 @@ func (st *store) tableBytes() int64 {
 // keyGrowth adds up what new keys add to the tables as tableBytes counts
 // them.
 type keyGrowth struct {
-	st   *store
-	keys [][]byte // the keys counted, each once
-	dirs [][]byte // the directories they make, each once
-	slab int64    // the key arena's slots
+	st *store
+	// held is the new keys of the writes admitted and not yet applied
+	// (node.capKeys): the hash index doubles as they and these together
+	// pass half of it, which no applied count shows (#1036's review).
+	held  int64
+	keys  [][]byte // the new keys counted, each once
+	back  [][]byte // the keys deleted and not yet trimmed put back, each once
+	dirs  [][]byte // the directories they make, each once
+	extra int64    // the key arena's slots, and the history of keys put back
 }
 
-// add counts key, a key of a put: its slot, and those of the directories
-// it makes.
+// add counts key, a key of a put.
+//   - A key the store has live is an update, which adds nothing.
+//   - A key deleted and not yet trimmed away is put back as etcd creates
+//     it: its tombstone goes to the history, it is live again and counts
+//     its delete's history entry ahead, and if a trim took it out of the
+//     tree, it makes its directories again (#1036's review: counted as
+//     an update, it grew 368 B unseen, 256 B of them directories).
+//   - A new key adds its entry, its slot and its directories'.
 func (g *keyGrowth) add(key []byte) {
 	st := g.st
-	if _, ok := st.find(key); ok {
-		return
-	}
-	for _, k := range g.keys {
-		if string(k) == string(key) {
+	if id, ok := st.find(key); ok {
+		k := &st.keys[id]
+		if k.create != 0 || hasKey(g.back, key) {
 			return
 		}
+		g.back = append(g.back, key)
+		g.extra += 2 * int64(unsafe.Sizeof(histEnt{}))
+		if !k.inTree {
+			g.dirsOf(key)
+		}
+		return
+	}
+	if hasKey(g.keys, key) {
+		return
 	}
 	g.keys = append(g.keys, key)
 	g.slot(len(key))
+	g.dirsOf(key)
+}
+
+// dirsOf counts the directories key's would make: those the tree lacks.
+func (g *keyGrowth) dirsOf(key []byte) {
 	for d := keyDir(key); len(d) > 0; d = dirOf(d[:len(d)-1]) {
-		if _, ok := st.tree.lookup(d); ok {
-			break
-		}
-		seen := false
-		for _, e := range g.dirs {
-			if string(e) == string(d) {
-				seen = true
-				break
-			}
-		}
-		if seen {
+		if _, ok := g.st.tree.lookup(d); ok || hasKey(g.dirs, d) {
 			break
 		}
 		g.dirs = append(g.dirs, d)
@@ -123,53 +136,70 @@ func (g *keyGrowth) add(key []byte) {
 	}
 }
 
+func hasKey(keys [][]byte, key []byte) bool {
+	for _, k := range keys {
+		if string(k) == string(key) {
+			return true
+		}
+	}
+	return false
+}
+
 // slot counts a slot of n bytes in the key arena.
 func (g *keyGrowth) slot(n int) {
 	_, size := classOf(n)
-	g.slab += int64(size)
+	g.extra += int64(size)
 }
 
 // bytes is the growth of the keys counted: their slots, a key entry and
-// the history entry its delete pushes each, and the hash index's
-// doublings, each at its peak with the index before it still mapped. A
-// slot is counted whole even where a freed one of its size is taken
-// again: the count only runs ahead of the arena then.
+// the history entry its delete pushes for each new key, the history of
+// the keys put back, and the hash index's doublings their new keys cause
+// on top of those held, each at its peak with the index before it still
+// mapped. A slot is counted whole even where a freed one of its size is
+// taken again: the count only runs ahead of the arena then.
 func (g *keyGrowth) bytes() int64 {
 	st := g.st
 	n := int64(len(g.keys))
+	grow := g.extra + n*int64(unsafe.Sizeof(keyEnt{})+unsafe.Sizeof(histEnt{}))
 	if n == 0 {
-		return g.slab
+		return grow
 	}
-	grow := g.slab + n*int64(unsafe.Sizeof(keyEnt{})+unsafe.Sizeof(histEnt{}))
-	used := int64(st.nkeys) - int64(len(st.keyFree))
-	for size := int64(len(st.hash)); 2*(used+n) > size; size *= 2 {
+	used := int64(st.nkeys) - int64(len(st.keyFree)) + g.held
+	size := int64(len(st.hash))
+	for 2*used > size {
+		size *= 2 // a doubling a held write counted
+	}
+	for ; 2*(used+n) > size; size *= 2 {
 		grow += 2 * size * 8
 	}
 	return grow
 }
 
-// putGrowth is what a put or a Txn of kind would grow the tables by: a
-// Txn's branch that grows them more, with a nested Txn's either branch.
-func (st *store) putGrowth(kind uint8, msg []byte) int64 {
+// putGrowth is what a put or a Txn of kind would grow the tables by, with
+// held new keys admitted and not yet applied, and its new keys: a Txn's
+// branch that grows them more, with a nested Txn's either branch.
+func (st *store) putGrowth(kind uint8, msg []byte, held int64) (int64, int64) {
 	switch kind {
 	case kPut:
 		var r putReq
 		if parsePut(msg, &r) != nil {
-			return 0
+			return 0, 0
 		}
-		g := keyGrowth{st: st}
+		g := keyGrowth{st: st, held: held}
 		g.add(r.key)
-		return g.bytes()
+		return g.bytes(), int64(len(g.keys))
 	case kTxn:
-		var most int64
+		var most, keys int64
 		for branch := 2; branch <= 3; branch++ {
-			g := keyGrowth{st: st}
+			g := keyGrowth{st: st, held: held}
 			txnPutKeys(msg, branch, &g)
-			most = max(most, g.bytes())
+			if b := g.bytes(); b > most {
+				most, keys = b, int64(len(g.keys))
+			}
 		}
-		return most
+		return most, keys
 	}
-	return 0
+	return 0, 0
 }
 
 // txnPutKeys counts the keys of the puts in branch (2, success; 3,
@@ -204,24 +234,24 @@ func txnPutKeys(txn []byte, branch int, g *keyGrowth) {
 // capHold is the tables' growth held for the writes of this node's batch
 // seq.
 type capHold struct {
-	seq   uint64
-	bytes int64
+	seq         uint64
+	bytes, keys int64
 }
 
 // keyCapRefuses reports whether a put or a Txn of kind would grow the
 // store's tables past the key cap, with the growth held for the writes
-// admitted before it. If not, it returns the request's growth, which
-// holdCap holds once the write is in the batch.
-func (n *node) keyCapRefuses(kind uint8, msg []byte) (int64, bool) {
+// admitted before it. If not, it returns the request's growth and new
+// keys, which holdCap holds once the write is in the batch.
+func (n *node) keyCapRefuses(kind uint8, msg []byte) (capHold, bool) {
 	limit := n.keyCap()
 	if limit == 0 || (kind != kPut && kind != kTxn) {
-		return 0, false
+		return capHold{}, false
 	}
-	grow := n.st.putGrowth(kind, msg)
+	grow, keys := n.st.putGrowth(kind, msg, n.capKeys)
 	if grow == 0 {
-		return 0, false
+		return capHold{}, false
 	}
-	return grow, n.st.tableBytes()+n.capHeld+grow > limit
+	return capHold{bytes: grow, keys: keys}, n.st.tableBytes()+n.capHeld+grow > limit
 }
 
 // refuseKeyCap answers a write the key cap refuses: the one place its
@@ -231,19 +261,23 @@ func (n *node) refuseKeyCap(c *client, s *stream) {
 	n.reject(c, s, requestErr(codeResourceExhausted, msgNoSpace))
 }
 
-// holdCap holds grow for the write just added to the open batch.
-func (n *node) holdCap(grow int64) {
-	n.capBatch += grow
-	n.capHeld += grow
+// holdCap holds h's growth and new keys for the write just added to the
+// open batch.
+func (n *node) holdCap(h capHold) {
+	n.capBatch.bytes += h.bytes
+	n.capBatch.keys += h.keys
+	n.capHeld += h.bytes
+	n.capKeys += h.keys
 }
 
 // proposeCap moves the open batch's held growth to batch seq, proposed.
 func (n *node) proposeCap(seq uint64) {
-	if n.capBatch == 0 {
+	if n.capBatch.bytes == 0 && n.capBatch.keys == 0 {
 		return
 	}
-	n.capHolds = append(n.capHolds, capHold{seq: seq, bytes: n.capBatch})
-	n.capBatch = 0
+	n.capBatch.seq = seq
+	n.capHolds = append(n.capHolds, n.capBatch)
+	n.capBatch = capHold{}
 }
 
 // appliedCap lets go of the growth held for this node's batch seq, which
@@ -253,6 +287,7 @@ func (n *node) appliedCap(seq uint64) {
 	k := 0
 	for ; k < len(n.capHolds) && n.capHolds[k].seq <= seq; k++ {
 		n.capHeld -= n.capHolds[k].bytes
+		n.capKeys -= n.capHolds[k].keys
 	}
 	if k > 0 {
 		n.capHolds = append(n.capHolds[:0], n.capHolds[k:]...)
@@ -260,11 +295,15 @@ func (n *node) appliedCap(seq uint64) {
 }
 
 // failedCap lets go of the growth held for this node's batch seq, which
-// never applies.
+// never applies: Raft rejected it, or the leader refused it. A batch
+// that timed out keeps its hold: after a leader change it may still
+// apply (#1036's review), and appliedCap lets go of it once a later
+// batch of this node's applies.
 func (n *node) failedCap(seq uint64) {
 	for i, h := range n.capHolds {
 		if h.seq == seq {
 			n.capHeld -= h.bytes
+			n.capKeys -= h.keys
 			n.capHolds = append(n.capHolds[:i], n.capHolds[i+1:]...)
 			return
 		}
