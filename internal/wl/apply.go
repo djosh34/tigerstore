@@ -442,6 +442,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	}
 	kvs, deleted, err := n.deleteRange(&r, rev, n.kvs[:0])
 	if err != nil {
+		n.putKVs(kvs)
 		return err
 	}
 	if deleted > 0 {
@@ -646,6 +647,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	t.path = path
 	r0, r1, err := n.runBranch(&t, ops, ok, 0)
 	if err != nil {
+		n.putKVs(t.kvs)
 		return err
 	}
 	if t.changed {
