@@ -1,7 +1,7 @@
 // Tests of scripts/codex-campaign.mjs that need no network:
 //   node --test scripts/codex-campaign.test.mjs
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -167,11 +167,10 @@ test('a failure matches only an issue of its own cause', () => {
   const otherTest = { html_url: 'otherTest', body: 'TestSeeds: ms after healing failed rpc error code' };
   // The issue that holds the signature wins over others the phrase found.
   assert.equal(pickIssue([other, own], f)?.html_url, 'own');
-  // One issue of the test, found by the phrase, is the match.
-  assert.equal(pickIssue([other], f)?.html_url, 'other');
-  // Of another test, or one of several with no signature: no clear match,
-  // filed anew (#930: seed 533 matched #799 by a phrase every liveness
-  // failure shares).
+  // An issue without the signature is no clear match, even the only one
+  // found and of the same test: filed anew (#930: seed 533 matched #799 by
+  // a phrase every liveness failure shares).
+  assert.equal(pickIssue([other], f), null);
   assert.equal(pickIssue([otherTest], f), null);
   assert.equal(pickIssue([other, { ...other, html_url: 'other2' }], f), null);
 });
@@ -199,6 +198,8 @@ test('the report marks the replays it drops past 200', () => {
     assert.equal(r.failures.length, 203);
     assert.match(r.failures[199].replay, /^SIM_TWICE=1 SIM_SEED=200 /);
     for (const f of r.failures.slice(200)) assert.match(f.replay, /^unknown: the report dropped its replay/);
+    // As ranges, as the causes are, to fit the 64 KiB a turn keeps.
+    assert.match(out, /^dropped TestCampaign 201-203$/m);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -217,6 +218,40 @@ test('the lock is the kernel\'s, held while its process lives', () => {
     execFileSync(process.execPath, ['--input-type=module', '-e', `import { lock } from '${mod}'; lock(${JSON.stringify(dir)}); process.exit(0);`]);
     assert.ok(fs.existsSync(path.join(dir, 'lock')));
     lock(dir)();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('of runs that start at once on a dead run\'s lock, one takes it', async () => {
+  // Before, each read the dead pid and removed the file, and two could
+  // then both create it: two holders in about a third of the rounds (#930).
+  const mod = new URL('./codex-campaign.mjs', import.meta.url).href;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-lock-'));
+  const run = (at) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { lock } from '${mod}';
+      while (Date.now() < ${at}) {}
+      try {
+        lock(${JSON.stringify(dir)});
+        console.log('got');
+        setTimeout(() => process.exit(0), 300);
+      } catch {
+        process.exit(0);
+      }`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', reject);
+    child.on('exit', () => resolve(out.trim() === 'got'));
+  });
+  try {
+    for (let round = 0; round < 10; round++) {
+      // A run that died: its pid, which no process has, in the file.
+      fs.writeFileSync(path.join(dir, 'lock'), '2147483646');
+      const at = Date.now() + 1500;
+      const got = await Promise.all(Array.from({ length: 6 }, () => run(at)));
+      assert.equal(got.filter(Boolean).length, 1, `round ${round}: ${got.filter(Boolean).length} runs took the lock`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

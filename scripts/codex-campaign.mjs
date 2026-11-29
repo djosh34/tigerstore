@@ -739,29 +739,29 @@ function gh(args, input) {
   return execFileSync('gh', args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'inherit'] }).trim();
 }
 
-// openIssueFor finds an open `bug` issue that has failure f: one that
-// names its test and quotes its error (pickIssue). Summary comments quote
-// errors too, so other issues do not count.
+// openIssueFor finds an open `bug` issue that has failure f: one whose
+// body holds its signature (pickIssue). The search narrows by its test and
+// error phrase, every page of it, so the issue with the signature cannot
+// fall off a page.
 function openIssueFor(f) {
   const phrase = searchPhrase(f.error);
   if (!phrase) return null;
   const q = `repo:${REPO} is:issue is:open label:bug "${phrase.replaceAll('"', '')}" "${f.test}"`;
-  const found = JSON.parse(gh(['api', '-X', 'GET', 'search/issues', '-f', `q=${q}`, '-f', 'per_page=10']));
-  return pickIssue(found.items ?? [], f)?.html_url ?? null;
+  const lines = gh(['api', '-X', 'GET', 'search/issues', '-f', `q=${q}`, '-f', 'per_page=100', '--paginate', '--jq', '.items[] | {html_url, body} | @json']);
+  const items = lines.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return pickIssue(items, f)?.html_url ?? null;
 }
 
-// pickIssue is the issue of items, found by a failure's test and error
-// phrase, that has failure f: the one issue whose body holds its signature
-// (as this script files them), or, with none, the only one found. Many,
-// none of which holds the signature, are no clear match, and the failure
-// is filed anew: a phrase every liveness failure shares matched a bug of
-// another cause (#930).
+// pickIssue is the issue of items that has failure f: the one whose body
+// holds its signature, as this script files them. Anything else is no
+// clear match, and the failure is filed anew: a phrase every liveness
+// failure shares matched a bug of another cause (#930). A recurrence of a
+// bug filed by hand then gets an issue of its own, which can be seen and
+// linked; a wrong match could not be seen.
 export function pickIssue(items, f) {
   const sig = signature(f);
   const bySig = items.filter((i) => i.body?.includes(sig));
-  if (bySig.length === 1) return bySig[0];
-  if (bySig.length === 0 && items.length === 1 && items[0].body?.includes(f.test)) return items[0];
-  return null;
+  return bySig.length === 1 ? bySig[0] : null;
 }
 
 function knownFailuresEmpty(commit) {
@@ -1030,8 +1030,11 @@ async function main() {
     let code = 130;
     try {
       await archiveAll([...live]);
-      // A start still in flight archives its thread itself; wait for it.
+      // A start still in flight archives its thread itself; wait for it,
+      // then try again any it could not archive, which throws with their
+      // ids: such a thread has no name, and no later run finds it.
       await Promise.allSettled([...starting]);
+      await archiveAll([...live]);
     } catch (e) {
       console.error(e.message);
       code = 1;

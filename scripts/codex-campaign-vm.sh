@@ -182,8 +182,14 @@ report)
 				if (x in replay && replay[x] ~ /SIM_(TWICE|FORK|IMAGE)/) {
 					if (++replays <= 200) {
 						extra[replays] = "replay " test " " x " " replay[x]
+					} else if (dropped != "" && x == dlast + 1) {
+						# As ranges too, which parseReport reads.
+						dtail = "-" x
+						dlast = x
 					} else {
-						dropped = dropped (dropped == "" ? "" : ",") x
+						dropped = dropped (dropped == "" ? "" : dtail ",") x
+						dtail = ""
+						dlast = x
 					}
 				}
 			}
@@ -208,7 +214,7 @@ report)
 					print extra[i]
 				}
 				if (dropped != "") {
-					print "dropped " test " " dropped
+					print "dropped " test " " dropped dtail
 				}
 			}'
 		done
