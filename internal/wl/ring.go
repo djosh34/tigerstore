@@ -57,7 +57,7 @@ type span struct {
 	kind       spanKind
 	at         time.Time // when it was taken
 	ent        *pb.Entry // spanAppend, spanStored
-	st         *stream   // spanFail
+	h          handle    // spanFail: its stream, which may move (client.unslot)
 	// A batch a forward table names by its origin and sequence, which the
 	// table lets go of with the span.
 	fwd    bool
@@ -236,7 +236,8 @@ func (n *node) spanFree(s *span, now time.Time) bool {
 		st.letGo(s.ent)
 		return true
 	case spanFail:
-		return s.st.fail == nil || s.st.failAt != s.start
+		_, st := n.clientOf(s.h)
+		return st == nil || st.fail == nil || st.failAt != s.start
 	}
 	return true
 }

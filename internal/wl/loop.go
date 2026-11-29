@@ -1349,7 +1349,7 @@ func (l *loop) clientTick() {
 		if !ok || c.dead {
 			continue
 		}
-		if c.busy+1 < l.tick && c.idle() && (c.in != nil || cap(c.out) > 0 || c.slots != nil && c.streams == 0) {
+		if c.busy+1 < l.tick && c.idle() && (c.in != nil || cap(c.out) > 0 || c.slots != nil) {
 			c.giveBufs()
 		}
 	}
