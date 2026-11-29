@@ -122,13 +122,14 @@ func TestARemovedLeaderReplaysItsRemovalBehindTheFence(t *testing.T) {
 
 // TestARemovedFollowerOutlivesTheLeadersLostCommit is #950: of two voters,
 // the leader removes the follower while its own log syncs take a second
-// each. The follower learns the commit and makes it durable, so it applies
-// its removal; the leader crashes before its own commit of the removal is
-// durable, and starts
-// again with both voters. The follower must stay, fenced, until the leader
-// knows the commit: the leader then takes a put, and the follower stops.
-// Before, the follower stopped on its apply, as etcd's does, and the
-// leader waited for its vote for good (TestSelfRemovalOneVoterMembership
+// each. The follower makes the removal's commit durable, so it applies the
+// removal, and then logs a put the leader has not synced. The leader
+// crashes before its own commit of the removal is durable, and starts
+// again with both voters and the shorter log, so it cannot win. The
+// follower must stay, fenced, and campaign (leaveApplied): the cluster
+// then takes a put, and the follower stops once the leader knows its
+// removal. Before, the follower stopped on its apply, as etcd's does, and
+// the leader waited for its vote for good (TestSelfRemovalOneVoterMembership
 // seed 6 on #933).
 func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
 	if simrun.Drive(t, 950) {
@@ -188,14 +189,24 @@ func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
 		lead.syncFor = Second
 		s.mu.Unlock()
 		go func() { _, _ = s.callWL(lead.proc, &pb.MemberRemoveRequest{ID: follower.id}, ctx) }()
+		// A put proposed while the leader's sync of the removal runs: the
+		// follower logs it too, and the leader syncs it a second later at
+		// the earliest. The leader then starts again with the shorter log
+		// and cannot win: the fenced follower must campaign (seed 6).
+		time.Sleep(200 * time.Millisecond)
+		go func() { _, _ = s.callWL(lead.proc, &pb.PutRequest{Key: []byte("tail"), Value: []byte("x")}, ctx) }()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 			s.mu.Lock()
 			// The follower applies its removal, or fences it, once its
 			// durable commit covers it (#823).
 			if follower.proc == nil || follower.hs.commit >= removal {
-				if lead.hs.commit >= removal {
+				switch {
+				case lead.hs.commit >= removal:
 					s.mu.Unlock()
 					t.Fatalf("the leader's commit of the removal at %d was durable before the follower's", removal)
+				case follower.durableLast <= removal || lead.durableLast >= follower.durableLast:
+					s.mu.Unlock()
+					t.Fatalf("the follower's log, to %d, holds nothing past the removal at %d that the leader's, to %d, lacks", follower.durableLast, removal, lead.durableLast)
 				}
 				s.crash(lead)
 				lead.syncFor = 0
