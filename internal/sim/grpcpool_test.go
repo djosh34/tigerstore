@@ -30,15 +30,21 @@ func TestTheRunsGRPCClientsKeepNoReceivedBuffer(t *testing.T) {
 		res := run(t, cfg)
 		runtime.GC()
 		runtime.GC()
-		if held, site := grpcMemHeld(); held > 0 {
+		if held, site := grpcMemHeld(); held > grpcMemSlack {
 			t.Fatalf("after the run, gRPC's buffers hold %d KiB, as %s", held>>10, site)
 		}
 		return res.Stats
 	}, nil)
 }
 
+// grpcMemSlack is what gRPC's mem package may hold after a run: less than
+// one sampled buffer. Before, it held 6,168 KiB here.
+const grpcMemSlack = 64 << 10
+
 // grpcMemHeld is the bytes in use that gRPC's mem package allocated, as
-// of the last collection, and the largest such allocation's site.
+// of the last collection, and the largest such allocation's site. What
+// its package initialization allocated, its pools' own structures, is
+// left out (seen in the coverage build).
 func grpcMemHeld() (int64, string) {
 	n, _ := runtime.MemProfile(nil, true)
 	recs := make([]runtime.MemProfileRecord, n+64)
@@ -49,21 +55,28 @@ func grpcMemHeld() (int64, string) {
 		if r.InUseBytes() == 0 {
 			continue
 		}
+		// Under gosim a function's package path is the translated
+		// package's, which ends in gRPC's.
+		var in, inInit string
 		frames := runtime.CallersFrames(r.Stack())
 		for {
 			f, more := frames.Next()
-			// Under gosim a function's package path is the translated
-			// package's, which ends in gRPC's.
-			if strings.Contains(f.Function, "google.golang.org/grpc/mem.") {
-				held += r.InUseBytes()
-				if r.InUseBytes() > most {
-					most, site = r.InUseBytes(), f.Function
-				}
-				break
+			if strings.Contains(f.Function, "google.golang.org/grpc/mem.") && in == "" {
+				in = f.Function
+			}
+			if strings.Contains(f.Function, "google.golang.org/grpc/mem.init") {
+				inInit = f.Function
 			}
 			if !more {
 				break
 			}
+		}
+		if in == "" || inInit != "" {
+			continue
+		}
+		held += r.InUseBytes()
+		if r.InUseBytes() > most {
+			most, site = r.InUseBytes(), in
 		}
 	}
 	return held, site

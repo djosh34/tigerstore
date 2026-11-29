@@ -15,11 +15,8 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
-	"google.golang.org/grpc/experimental"
-	"google.golang.org/grpc/mem"
 	"google.golang.org/grpc/stats"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/protoadapt"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
 )
@@ -68,63 +65,7 @@ func v3Options(dial func(context.Context, string) (net.Conn, error)) []grpc.Dial
 		grpc.WithContextDialer(dial),
 		grpc.WithConnectParams(simConnect),
 		grpc.WithStatsHandler(retryPause{}),
-		heapPool, heapCalls,
 	}
-}
-
-// heapPool and heapCalls have a gRPC client take its messages' buffers from the
-// heap, and leave them there for the collector (#813). Under gosim a
-// sync.Pool never lets go of what it holds (gosim's pool cleanup is a
-// no-op), so gRPC's default pool kept each buffer at its largest for the
-// rest of the process: a 160 MB TestAgedBulk run held its final reads'
-// three answers of the whole keyspace, 458 MiB, to its end. The
-// transport's buffers come from the pool the dial names; the proto
-// codec's from gRPC's default pool whatever the dial names, so the codec
-// is one of the heap's too (heapCodec).
-var (
-	heapPool  = experimental.WithBufferPool(mem.NopBufferPool{})
-	heapCalls = grpc.WithDefaultCallOptions(grpc.ForceCodecV2(heapCodec{}))
-)
-
-// heapCodec is gRPC's proto codec (encoding/proto's codecV2) with the
-// heap in place of gRPC's default buffer pool: the same calls, in the
-// same order, on buffers the collector takes.
-type heapCodec struct{}
-
-func (heapCodec) Marshal(v any) (mem.BufferSlice, error) {
-	m, err := protoOf(v)
-	if err != nil {
-		return nil, err
-	}
-	size := proto.Size(m)
-	b, err := proto.MarshalOptions{UseCachedSize: true}.MarshalAppend(make([]byte, 0, size), m)
-	if err != nil {
-		return nil, err
-	}
-	return mem.BufferSlice{mem.SliceBuffer(b)}, nil
-}
-
-func (heapCodec) Unmarshal(data mem.BufferSlice, v any) error {
-	m, err := protoOf(v)
-	if err != nil {
-		return err
-	}
-	buf := data.MaterializeToBuffer(mem.NopBufferPool{})
-	defer buf.Free()
-	return proto.Unmarshal(buf.ReadOnlyData(), m)
-}
-
-func (heapCodec) Name() string { return "proto" }
-
-// protoOf is v as a message of protobuf's API v2, as gRPC's codec takes it.
-func protoOf(v any) (proto.Message, error) {
-	switch v := v.(type) {
-	case protoadapt.MessageV1:
-		return protoadapt.MessageV2Of(v), nil
-	case protoadapt.MessageV2:
-		return v, nil
-	}
-	return nil, fmt.Errorf("heapCodec: %T is not a protobuf message", v)
 }
 
 // simConnect is how the run's gRPC clients dial again. gRPC's own backoff
