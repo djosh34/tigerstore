@@ -1,0 +1,59 @@
+# A one-off measurement for #913's PR 1 (#1033): #897's five isolated
+# alternating pairs of the original cold-range cohort, main against PR 1,
+# with bench.yml's fetch-original job and #897's fixture, its measure-mode
+# helper adapted to PR 1's code. It runs only on a push to its own branch
+# whose head commit message holds [measure], never on main or a PR.
+name: measure-913-pr1
+
+on:
+  push:
+    branches: [measure/913-pr1]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch-original:
+    if: contains(github.event.head_commit.message, '[measure]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      ETCD_UNSAFE_LOG_RING_BYTES: '536870912'
+      FETCH_MEASURE_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BASELINE: 28a5a9c92d4980bd1d57233cd4df913fdc80015f
+      CANDIDATE: 2544e23563c107782de5f0a5756f435f61de78a7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Record isolated runner and safe disk settings
+        run: |
+          sudo mount -o remount,barrier=1 /
+          test "$(findmnt -T "$RUNNER_TEMP" -n -o FSTYPE)" = ext4
+          if findmnt -T "$RUNNER_TEMP" -n -o OPTIONS | grep -Eq 'nobarrier|barrier=0'; then exit 1; fi
+          { uname -a; lscpu; free -b; go version; findmnt -T "$RUNNER_TEMP"; } > "$RUNNER_TEMP/fetch-runner.txt"
+      - name: Five isolated alternating pairs, main against PR 1
+        run: python3 -B scripts/fetch-original-measure.py --baseline "$BASELINE" --candidate "$CANDIDATE" --sync-delay-ms 0 --out "$RUNNER_TEMP/fetch-original-evidence"
+      - name: Preserve evidence and report the gate state
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/fetch-original-evidence"
+          rm -f "$RUNNER_TEMP/fetch-original-evidence/"*.test
+          cp "$RUNNER_TEMP/fetch-runner.txt" "$RUNNER_TEMP/fetch-original-evidence/runner.txt"
+          python3 -B - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path(os.environ['RUNNER_TEMP']) / 'fetch-original-evidence/manifest.json'
+          report = json.loads(p.read_text()) if p.exists() else {'status':'INCOMPLETE', 'reason':'campaign failed before a manifest existed'}
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('## Original fetch measurement\n\n```json\n' + json.dumps(report, indent=2) + '\n```\n')
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fetch-original-913-pr1
+          path: ${{ runner.temp }}/fetch-original-evidence
+          retention-days: 30
