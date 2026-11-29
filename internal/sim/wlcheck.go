@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/mvcc"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
@@ -285,6 +286,9 @@ func (s *Sim) checkUnavailable(res *Result) error {
 	s.mu.Lock()
 	own := s.lossWrite
 	s.mu.Unlock()
+	if !own.tried && !own.skipped {
+		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms was never made", s.quorumLostAt/Millisecond)
+	}
 	if own.tried && own.err == nil {
 		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms succeeded", s.quorumLostAt/Millisecond)
 	}
@@ -310,7 +314,6 @@ func (s *Sim) checkUnavailable(res *Result) error {
 	return nil
 }
 
-// isWrite reports whether req changes the store, which needs a quorum.
 // lossKey is the key of the run's own write after a quorum loss.
 const lossKey = "/quorum-lost/write"
 
@@ -319,20 +322,23 @@ const lossKey = "/quorum-lost/write"
 // (checkUnavailable), and a run whose clients tried no write after the
 // loss still checks one (#772). With no node left it tries none.
 func (s *Sim) writeAfterLoss() {
-	if !s.sleep(Second) {
-		return
-	}
-	s.mu.Lock()
 	var up *node
-	for _, n := range s.nodes {
-		if !n.out() && n.proc != nil {
-			up = n
-			break
+	for up == nil {
+		if !s.sleep(Second) {
+			// The run ended with no node up to write through.
+			s.mu.Lock()
+			s.lossWrite.skipped = true
+			s.mu.Unlock()
+			return
 		}
-	}
-	s.mu.Unlock()
-	if up == nil {
-		return
+		s.mu.Lock()
+		for _, n := range s.nodes {
+			if !n.out() && n.proc != nil {
+				up = n
+				break
+			}
+		}
+		s.mu.Unlock()
 	}
 	_, err := s.call(up, &pb.PutRequest{Key: []byte(lossKey), Value: []byte("after the loss")}, s.cfg.ClientTimeout)
 	s.mu.Lock()
@@ -342,12 +348,15 @@ func (s *Sim) writeAfterLoss() {
 }
 
 // needsQuorum reports whether a call can succeed only with a quorum: a
-// write, a Txn, whose reads are linearizable, a linearizable read, which
-// a ReadIndex round answers, or a lease renewal, which wl replicates in a
-// batch (#772).
+// write, a Txn that is not serializable (etcd answers one whose ops are
+// all serializable reads from the node's store), a linearizable read,
+// which a ReadIndex round answers, or a lease renewal, which wl
+// replicates in a batch (#772).
 func needsQuorum(req proto.Message) bool {
 	switch r := req.(type) {
-	case *pb.TxnRequest, *pb.LeaseKeepAliveRequest:
+	case *pb.TxnRequest:
+		return !mvcc.IsTxnSerializable(r)
+	case *pb.LeaseKeepAliveRequest:
 		return true
 	case *pb.RangeRequest:
 		return !r.Serializable
@@ -355,6 +364,7 @@ func needsQuorum(req proto.Message) bool {
 	return isWrite(req)
 }
 
+// isWrite reports whether req changes the store, which needs a quorum.
 func isWrite(req proto.Message) bool {
 	switch r := req.(type) {
 	case *pb.PutRequest, *pb.DeleteRangeRequest, *pb.LeaseGrantRequest, *pb.LeaseRevokeRequest, *pb.CompactionRequest:

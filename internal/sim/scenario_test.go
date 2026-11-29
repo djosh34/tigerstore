@@ -313,9 +313,9 @@ func (c Config) kind() string {
 
 // describe is one line of what a scenario drew.
 func (c Config) describe() string {
-	return fmt.Sprintf("%s on %d voters, %d clients (%d clientv3), %s of faults, crashes every %s, waves %v, link delays up to %s, memory budget %d, disk budget %d, catch-up %d entries, checkpoint chunks of %d keys, values of %d bytes",
+	return fmt.Sprintf("%s on %d voters, %d clients (%d clientv3), %s of faults, crashes every %s, waves %v, link delays up to %s, memory budget %d, disk budget %d, catch-up %d entries, checkpoint chunks of %d keys, values of %d bytes, log segments of %d KiB",
 		c.kind(), c.voters(), c.Clients+c.V3Clients, c.V3Clients, seconds(c.Duration), seconds(c.Faults.CrashEvery),
-		c.Waves, seconds(cmp.Or(c.LinkDelay, 2*Millisecond)), c.MemoryBytes, c.Faults.DiskBudget, cmp.Or(c.Catchup, wlCatchup), c.ckptChunkKeys, c.ValueBytes)
+		c.Waves, seconds(cmp.Or(c.LinkDelay, 2*Millisecond)), c.MemoryBytes, c.Faults.DiskBudget, cmp.Or(c.Catchup, wlCatchup), c.ckptChunkKeys, c.ValueBytes, cmp.Or(c.WLSegment, simSegment)>>10)
 }
 
 // TestScenarios runs $SIM_SEEDS fresh scenarios (Scenario) from $SIM_SEED

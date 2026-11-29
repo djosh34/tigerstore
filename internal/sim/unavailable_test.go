@@ -15,6 +15,7 @@ import (
 func TestNoCallThatNeedsAQuorumSucceedsAfterItsLoss(t *testing.T) {
 	check := func(req proto.Message, call int64) error {
 		s := &Sim{t0: time.Now(), quorumLostAt: 10 * Second}
+		s.lossWrite.tried, s.lossWrite.err = true, errClientTimeout
 		return s.checkUnavailable(&Result{History: []*Record{{Client: 1, Call: call, Return: call + Millisecond, req: req}}})
 	}
 	readOnlyTxn := &pb.TxnRequest{Success: []*pb.RequestOp{{Request: &pb.RequestOp_RequestRange{RequestRange: &pb.RangeRequest{Key: []byte("k")}}}}}
@@ -29,6 +30,10 @@ func TestNoCallThatNeedsAQuorumSucceedsAfterItsLoss(t *testing.T) {
 	if err := check(&pb.RangeRequest{Key: []byte("k"), Serializable: true}, 11*Second); err != nil {
 		t.Errorf("a serializable read after the loss failed: %v", err)
 	}
+	serialTxn := &pb.TxnRequest{Success: []*pb.RequestOp{{Request: &pb.RequestOp_RequestRange{RequestRange: &pb.RangeRequest{Key: []byte("k"), Serializable: true}}}}}
+	if err := check(serialTxn, 11*Second); err != nil {
+		t.Errorf("a Txn of serializable reads after the loss failed: %v", err)
+	}
 }
 
 // The run's own write after a quorum loss must fail and stay out of the
@@ -36,7 +41,14 @@ func TestNoCallThatNeedsAQuorumSucceedsAfterItsLoss(t *testing.T) {
 // loss still checks one (#772).
 func TestTheRunsOwnWriteAfterALossMustFail(t *testing.T) {
 	s := &Sim{t0: time.Now(), quorumLostAt: 10 * Second}
-	s.lossWrite.tried = true
+	if s.checkUnavailable(&Result{}) == nil {
+		t.Error("the run's own write after the loss was never made, and the check passed")
+	}
+	s.lossWrite.skipped = true
+	if err := s.checkUnavailable(&Result{}); err != nil {
+		t.Errorf("the run ended with no node up to write through, and the check failed: %v", err)
+	}
+	s.lossWrite.skipped, s.lossWrite.tried = false, true
 	if s.checkUnavailable(&Result{}) == nil {
 		t.Error("the run's own write after the loss succeeded, and the check passed")
 	}

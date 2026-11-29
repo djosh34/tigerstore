@@ -50,7 +50,7 @@ func (s *Sim) replace(n *node) {
 	// The times the old member stalled or started again from its log stay,
 	// for the checks of the calls made to it. From its fence until the new
 	// member caught up with what the cluster applied when it joined, and
-	// then had the time to recover (wlHooks.Applied), the node is excused
+	// then had the time to recover (caughtUpTo), the node is excused
 	// as a stalled one is; the liveness rule holds the other nodes as
 	// before. The end's checks still require it to catch up.
 	stalls := replaceStalls(n.stalls, fencedAt)

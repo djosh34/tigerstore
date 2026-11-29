@@ -708,10 +708,11 @@ type Sim struct {
 	// stays. lastFenceAt is when a node was last fenced for good.
 	quorumLostAt, lastFenceAt int64
 	// lossWrite is the run's own write after the quorum was lost
-	// (writeAfterLoss): whether it was tried, and how it ended.
+	// (writeAfterLoss): whether it was tried, or skipped as the run ended
+	// with no node up, and how it ended.
 	lossWrite struct {
-		tried bool
-		err   error
+		tried, skipped bool
+		err            error
 	}
 	// lagged is LagAtEnd's follower, whose links are down until the end.
 	lagged *node
@@ -1404,6 +1405,11 @@ func (s *Sim) run() error {
 		d := s.now() - begin
 		s.healAt, s.stopAt, s.endAt = s.healAt+d, s.stopAt+d, s.endAt+d
 		s.firstWritten = d
+		// The waves are times of the faults too (atRun).
+		s.cfg.Waves = slices.Clone(s.cfg.Waves)
+		for i := range s.cfg.Waves {
+			s.cfg.Waves[i].At += d
+		}
 		s.mu.Unlock()
 	}
 	s.schedule()
