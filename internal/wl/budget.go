@@ -105,8 +105,9 @@ func keeps(budget int64, followers int) bool {
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.
 // The send buffers' floors, a backlog and a message of each follower's,
-// do not shrink with the budget, so each follower more needs about 28 MiB
-// more (#760).
+// and each follower's connections, a frame of the largest peer message
+// on its appends', do not shrink with the budget, so each follower more
+// needs about 34 MiB more (#760, #781).
 func leastBudget(followers int) int64 {
 	b := int64(1 << 20)
 	for !keeps(b, followers) {

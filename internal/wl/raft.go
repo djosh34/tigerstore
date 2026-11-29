@@ -660,6 +660,11 @@ func (n *node) sendPeer(m *pb.Message) {
 	if n.onBeats(m, p) {
 		if b := n.beatsOut[m.GetTo()]; b != nil && !b.dead {
 			p = b
+			if t := m.GetType(); (t == pb.MsgHeartbeat || t == pb.MsgHeartbeatResp) && len(p.out)-p.ow > sockBeats.out {
+				// Past the send buffer worst counts for it (peerSockets):
+				// Raft sends another at its next tick (#1007's review).
+				return
+			}
 		}
 	}
 	if p == nil || p.dead {

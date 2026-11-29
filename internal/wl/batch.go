@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"time"
 )
@@ -160,16 +161,34 @@ func (n *node) proposeBatch(now time.Time) {
 	if n.putTimings != nil {
 		n.tracePutBatch(data, "propose_begin", 0)
 	}
+	// A leader that takes less than it is sent gets no proposal, as it
+	// gets no batch of its follower's (sendBatch): its proposals piled up
+	// in its connection's send buffer past the backlog sizes.worst counts
+	// for it (#1007's review). The batch is refused as busy, as a write
+	// past the ring's room is.
+	slow := false
 	if n.lead != n.id && n.lead != 0 {
-		n.sendBatch(data)
+		if p := n.peersOut[n.lead]; p != nil && !p.dead && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
+			slow = true
+		} else {
+			n.sendBatch(data)
+		}
 	}
-	if err := n.rn.Propose(data); err != nil {
+	var err error
+	if !slow {
+		err = n.rn.Propose(data)
+	}
+	if slow || err != nil {
 		if n.putTimings != nil {
 			n.tracePutBatch(data, "proposal_rejected", 0)
 		}
-		msg := n.droppedMsg()
+		code, msg := codeUnavailable, n.droppedMsg()
+		var busy *requestError
+		if slow && errors.As(errTooManyRequests, &busy) {
+			code, msg = busy.code, busy.msg
+		}
 		for _, h := range n.batchOwn {
-			n.replyErrorH(h, codeUnavailable, msg)
+			n.replyErrorH(h, code, msg)
 		}
 		f.handles = f.handles[:0]
 		// The batch never comes to the log: the room its writes were
