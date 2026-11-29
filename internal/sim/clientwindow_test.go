@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,6 +70,10 @@ func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
+		// #925's read came 7.5 s after healing: the run has healed.
+		s.mu.Lock()
+		s.healed = true
+		s.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.ClientTimeout))
 		defer cancel()
 		begin := s.now()
@@ -84,19 +89,91 @@ func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 	})
 }
 
-// A client's link holds clientWindow; a peer's holds sendBuffer until the
-// run healed, as its faults need, and clientWindow after it.
+// A link, a client's or a peer's, holds sendBuffer until the run healed,
+// as its faults need, and clientWindow after it.
 func TestTheWindowOfALink(t *testing.T) {
 	s := &Sim{links: make([][]link, 3)}
-	peer, client := &conn{s: s, from: 0, to: 1}, &conn{s: s, from: 3, to: 1}
-	if got := peer.window(); got != sendBuffer {
-		t.Fatalf("a peer link before healing holds %d, want sendBuffer %d", got, sendBuffer)
+	for _, c := range []*conn{{s: s, from: 0, to: 1}, {s: s, from: 3, to: 1}} {
+		s.healed = false
+		if got := c.window(); got != sendBuffer {
+			t.Fatalf("link %d->%d before healing holds %d, want sendBuffer %d", c.from, c.to, got, sendBuffer)
+		}
+		s.healed = true
+		if got := c.window(); got != clientWindow {
+			t.Fatalf("link %d->%d after healing holds %d, want %d", c.from, c.to, got, clientWindow)
+		}
 	}
-	if got := client.window(); got != clientWindow {
-		t.Fatalf("a client link holds %d, want %d", got, clientWindow)
+}
+
+// TestASlowClientLinkLeavesNoBacklogPastHealing: a client link from the
+// leader slowed to 8 KiB/s two seconds before healing, while reads of
+// 32 KiB pile up on it, must not hold a read after healing past the
+// client's timeout. With a client's window of 4 MiB before healing the
+// node queued every reply on the slow link, and the read after healing
+// waited behind them for many seconds (#1004's review): the window is
+// large only once the run healed, so the slow link holds a few KiB.
+func TestASlowClientLinkLeavesNoBacklogPastHealing(t *testing.T) {
+	if simrun.Drive(t, 1004) {
+		return
 	}
-	s.healed = true
-	if got := peer.window(); got != clientWindow {
-		t.Fatalf("a peer link after healing holds %d, want %d", got, clientWindow)
-	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(1004)
+		cfg.Faults = Faults{DiskBudget: 64 << 20}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if t.Failed() {
+				explainSim(t, cfg, s)
+			}
+			s.shutdown()
+		}()
+		for _, n := range s.nodes {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(3 * time.Second)
+		s.mu.Lock()
+		lead := s.leaderIdx()
+		s.mu.Unlock()
+		if lead < 0 {
+			t.Fatal("no leader after 3 s")
+		}
+		leader := s.nodes[lead]
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err = s.callWL(leader.proc, &pb.PutRequest{Key: []byte("k"), Value: make([]byte, 32<<10)}, ctx)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		l := s.link(lead, len(s.links))
+		l.netem, l.bw, l.hits = slow, 8<<10, 0
+		l.netemUntil = s.now() + 2*Second
+		healAt := l.netemUntil
+		s.mu.Unlock()
+		// Reads pile up on the slow link; each gives up after a second.
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				_, _ = s.callWL(leader.proc, &pb.RangeRequest{Key: []byte("k")}, ctx)
+			})
+		}
+		wg.Wait()
+		time.Sleep(time.Duration(healAt - s.now()))
+		s.mu.Lock()
+		s.healed = true
+		s.mu.Unlock()
+		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(cfg.ClientTimeout))
+		defer cancel()
+		begin := s.now()
+		if _, err := s.callWL(leader.proc, &pb.RangeRequest{Key: []byte("k")}, ctx); err != nil {
+			t.Fatalf("a read after healing: %v after %s", err, seconds(s.now()-begin))
+		}
+		t.Logf("a read after healing took %s", seconds(s.now()-begin))
+	})
 }

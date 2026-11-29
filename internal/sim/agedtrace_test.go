@@ -32,11 +32,11 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
-// #851's whole liveness window and #925's realistic window changed both
-// (trace acb60125d77f6460, history f6f2cbf7aa5e1458 before): a node is
-// fenced at healing in this fork, and every client's call, and once
-// healed every peer's, moves its bytes as a window of 4 MiB lets it. With
-// both changes off the run gave the hashes before.
+// #851's whole liveness window and #925's large window once healed
+// changed both (trace acb60125d77f6460, history f6f2cbf7aa5e1458 before):
+// a node is fenced at healing in this fork, and once healed every link moves its
+// bytes as a window of 4 MiB lets it. With both changes off the run gave
+// the hashes before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -50,7 +50,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace a38d7b11741439c7 history 60ce41369cf8912f"
+			const want = "seed 1000: trace 87b4a95a42d139ec history 3227d5b3de2968bd"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

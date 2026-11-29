@@ -337,22 +337,25 @@ func (s *Sim) sendBuffer() int {
 	return sendBuffer * int(max(s.cfg.LinkDelay/Millisecond, 1))
 }
 
-// clientWindow is a connection's buffer each way on a healthy network,
-// about what Linux's autotuned TCP buffers hold (tcp_wmem's 4 MiB). A
-// real network does not move 2 KiB per link delay: a client link of
-// sendBuffer moved a reply of 160 MB in about 5 s after healing, past the
-// client's timeout of 3 s (TestAgedBulk seed 1, #925), and a peer link
-// streamed a snapshot of a few MB for seconds, so that a follower that
-// fell behind after healing installed snapshot after snapshot (#866).
+// clientWindow is a connection's buffer each way once the run healed,
+// what Linux's autotuned TCP buffers hold (tcp_wmem's 4 MiB). A link of
+// sendBuffer moved 2 KiB per link delay: a reply of 160 MB took about 5 s
+// after healing, past the client's timeout of 3 s (TestAgedBulk seed 1,
+// #925), and a peer streamed a snapshot of a few MB for seconds, so that a
+// follower that fell behind after healing installed snapshot after
+// snapshot (#866). With it a healed link moves its bytes in one link
+// delay, faster than any real network: the healed network is not a model
+// of one, it only stops being the bottleneck.
 const clientWindow = 4 << 20
 
-// window is c's buffer each way: clientWindow on a client's link, and on
-// a peer's once the run healed, else sendBuffer. Until healing the peer
-// links keep sendBuffer, which their faults are built on: a stalled link
-// blocks its writer, a slow one holds back its queue, a delayed one is
-// slow too. Those faults end by healing.
+// window is c's buffer each way: clientWindow once the run healed, else
+// sendBuffer. Until healing every link keeps sendBuffer, which its faults
+// are built on: a stalled link blocks its writer, a slow one holds back
+// its queue, a delayed one is slow too. A client's link of 4 MiB before
+// healing let a slow one queue replies that drained for seconds after it
+// (#1004's review). Those faults end by healing.
 func (c *conn) window() int {
-	if c.from == len(c.s.links) || c.to == len(c.s.links) || c.s.healed {
+	if c.s.healed {
 		return max(clientWindow, c.s.sendBuffer())
 	}
 	return c.s.sendBuffer()
