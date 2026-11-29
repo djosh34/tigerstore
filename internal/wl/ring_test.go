@@ -177,11 +177,13 @@ func TestSweepDropsAnUnnamedBatchFromItsForwardTable(t *testing.T) {
 
 func TestSweepKeepsAFailureBranchWhileItsStreamHasIt(t *testing.T) {
 	n, _ := testNode(t)
-	s := &stream{}
+	c := partClient(t, n, 0)
+	n.socks, n.gens = []any{c}, []uint16{1}
+	s := c.newStream(1, kTxn)
 	room := n.side.reserve(4)
 	room = append(room, "fail"...)
 	s.fail = room
-	s.failAt = n.side.commit(s.fail, span{kind: spanFail, st: s}).start
+	s.failAt = n.side.commit(s.fail, span{kind: spanFail, h: mkHandle(c, 1)}).start
 	pushBehind(t, n.side)
 	n.sweepRings(time.Now())
 	if n.side.head != 0 {

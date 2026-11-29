@@ -249,6 +249,7 @@ type handoff struct {
 	alpn   string
 	kind   uint8
 	peer   uint64 // the node an incoming or outgoing peer connection is with
+	to     uint64 // the member an incoming peer connection's hello is for
 	beat   bool   // a peer connection of heartbeats and votes (beatMark)
 	addr   string // the peer address an incoming peer connection's hello names
 	plain  bool   // a client of a listener without TLS: h2c (plainHandoff)
