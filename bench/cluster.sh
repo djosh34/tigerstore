@@ -4,6 +4,7 @@
 #
 #   bench/cluster.sh start <kind> <server binary> <dir> <leader cpus> <cpus> <cpus>
 #   bench/cluster.sh check <dir>
+#   bench/cluster.sh ring <dir>
 #   bench/cluster.sh stop <dir>
 #
 # <kind> is etcd or tigerstore. Both get the same flags, ports, certificates
@@ -14,7 +15,9 @@
 # client endpoint to <dir>/leader, all endpoints to <dir>/endpoints, the
 # node pids (leader first) to <dir>/pids, and the placement to
 # <dir>/placement.json. check fails if the leader or the term changed
-# since start. stop kills the nodes and deletes <dir>.
+# since start. ring fails unless every tigerstore node formatted the log
+# ring the bench means: the quota's 8 GiB, or BENCH_RING_BYTES (#1030).
+# stop kills the nodes and deletes <dir>.
 #
 # CERTS is a directory made by scripts/dev-certs.sh (required). ETCDCTL
 # names the etcdctl (default: etcdctl next to the server binary, then on
@@ -30,6 +33,10 @@
 set -euo pipefail
 
 port=${BENCH_PORT:-20000}
+# quota is every node's --quota-backend-bytes, etcd's suggested maximum,
+# so long write runs do not hit the 2 GiB default. A tigerstore node with
+# no disk budget formats its log's ring at the quota's size.
+quota=$((8 << 30))
 etcdctl=${ETCDCTL:-etcdctl}
 certs=${CERTS:-}
 
@@ -149,10 +156,9 @@ start() {
 	for i in 1 2 3; do
 		local client="https://127.0.0.1:$((port + 10 * i))"
 		local peer="https://127.0.0.1:$((port + 10 * i + 1))"
-		# The quota is etcd's suggested maximum, so long write runs do not
-		# hit the 2 GiB default. etcd-only flags: tigerstore always
-		# verifies peer certificates and logs little.
-		local extra=(--quota-backend-bytes $((8 << 30)))
+		# etcd-only flags: tigerstore always verifies peer certificates and
+		# logs little.
+		local extra=(--quota-backend-bytes "$quota")
 		if [ "$kind" = etcd ]; then
 			extra+=(--log-level warn --peer-client-cert-auth)
 		else
@@ -234,6 +240,24 @@ check() {
 	fi
 }
 
+# ring fails unless every tigerstore node in <dir> formatted the log ring
+# the bench means, BENCH_RING_BYTES, else the quota's (8 GiB), as each
+# node logs it at start. A run on another ring measures that ring, not the
+# node: #897's campaign ran under CI's test ring of 512 MiB
+# (ETCD_UNSAFE_LOG_RING_BYTES), and its cells refused for it (#917). A run
+# that means another ring, as #917's ladder does, sets BENCH_RING_BYTES.
+ring() {
+	local dir=$1 want=${BENCH_RING_BYTES:-$quota} log line segs size
+	for log in "$dir"/n*.log; do
+		line=$(grep -m 1 -o "the log's ring: [0-9]* segments of [0-9]* bytes" "$log") || continue
+		read -r segs size <<<"$(tr -cs '0-9' ' ' <<<"$line")"
+		if [ $((segs * size)) -ne "$want" ]; then
+			echo "$(basename "$log" .log) formatted a log ring of $((segs * size)) bytes ($segs segments of $size), not the bench's $want: an ETCD_UNSAFE_LOG_RING_BYTES, --unsafe-log-ring-bytes or --disk-budget-bytes in its environment or BENCH_FLAGS? A run on another ring sets BENCH_RING_BYTES" >&2
+			return 1
+		fi
+	done
+}
+
 stop() {
 	local dir=$1
 	if [ -f "$dir/pids" ]; then
@@ -267,11 +291,14 @@ start)
 check)
 	check "$2"
 	;;
+ring)
+	ring "$2"
+	;;
 stop)
 	stop "$2"
 	;;
 *)
-	echo "usage: $0 start <kind> <bin> <dir> <leader cpus> <cpus> <cpus> | check <dir> | stop <dir>" >&2
+	echo "usage: $0 start <kind> <bin> <dir> <leader cpus> <cpus> <cpus> | check <dir> | ring <dir> | stop <dir>" >&2
 	exit 2
 	;;
 esac
