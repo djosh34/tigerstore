@@ -235,3 +235,96 @@ func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
 		}
 	})
 }
+
+// TestAFencedRemovalEndsAfterItsOldVotersAreRemoved is #994: of five
+// voters, node 1 is cut off from nodes 3, 4 and 5 and removed through node
+// 2, which leads; the cluster then removes 3, 4 and 5 too. Node 1 fences
+// its removal until a quorum of the five old voters has noticed, and only
+// node 2 is left to tell it: node 2's notice names 3, 4 and 5 as removed,
+// after node 1, and they count. Node 1 must stop. Before, it waited for
+// their own notices for good.
+func TestAFencedRemovalEndsAfterItsOldVotersAreRemoved(t *testing.T) {
+	if simrun.Drive(t, 994) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(994)
+		cfg.Nodes = 5
+		cfg.Membership = true // the removed nodes stop as members do
+		cfg.Faults = Faults{}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if t.Failed() {
+				explainSim(t, cfg, s)
+			}
+			s.shutdown()
+		}()
+		for _, n := range s.nodes[:5] {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		call := func(n *node, req proto.Message) {
+			t.Helper()
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+				cctx, ccancel := context.WithTimeout(ctx, 2*time.Second)
+				_, err := s.callWL(n.proc, req, cctx)
+				ccancel()
+				if err == nil {
+					return
+				}
+				if time.Now().After(deadline) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					t.Fatalf("%T through node %d: %v (run: %v)", req, n.id, err, s.err)
+				}
+			}
+		}
+		time.Sleep(3 * time.Second)
+		one, two := s.nodes[0], s.nodes[1]
+		s.mu.Lock()
+		lead := s.leaderIdx()
+		s.mu.Unlock()
+		if lead < 0 {
+			t.Fatal("no leader after 3 s")
+		}
+		if lead != 1 {
+			call(s.nodes[lead], &pb.MoveLeaderRequest{TargetID: two.id})
+		}
+		s.mu.Lock()
+		mask, k := s.allLinks(), 0
+		for i := range s.links {
+			for j := range s.links[i] {
+				if i == j {
+					continue
+				}
+				if i == 0 && j >= 2 || j == 0 && i >= 2 {
+					mask &^= 1 << k
+				}
+				k++
+			}
+		}
+		s.setLinks(mask)
+		s.mu.Unlock()
+		call(two, &pb.MemberRemoveRequest{ID: one.id})
+		for _, n := range s.nodes[2:5] {
+			call(two, &pb.MemberRemoveRequest{ID: n.id})
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			stopped := one.proc == nil
+			s.mu.Unlock()
+			if stopped {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("node 1 stayed up, fenced, after its old voters 3, 4 and 5 were removed")
+			}
+		}
+	})
+}

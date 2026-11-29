@@ -953,3 +953,21 @@ func TestAnOldReceiverReadsTheExtendedNoticeAsBefore(t *testing.T) {
 		}
 	}
 }
+
+// TestAReplayDoesNotCountANoticesList is #1006's review: voters 1, 2, 3, 4
+// and 7. Node 1 logged its own removal and crashed before replicating it;
+// the cluster then removed 7, and node 1 at another index, under voters 1
+// to 4. Node 1 restarts with replay voters {1, 2, 3, 4, 7} from its
+// logged removal, which never commits. Voter 2's notice lists 1 and 7: 7
+// was removed before node 1 in the committed history, so it proves no
+// consent. Counted, node 1 stopped on 3 of 5, while voter 3, with the
+// longer tail and not the commit, still needed its vote. Only a fenced
+// removal counts a list.
+func TestAReplayDoesNotCountANoticesList(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 7}}, 9)
+	n.replayTo, n.replayVoters = 10, []uint64{1, 2, 3, 4, 7}
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 1, 7).noticeBytes())
+	if n.stopErr != nil {
+		t.Fatalf("a list naming voter 7, removed before node 1 in the committed history, stopped node 1 during its replay: %v", n.stopErr)
+	}
+}

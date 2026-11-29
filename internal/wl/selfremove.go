@@ -211,22 +211,37 @@ func (n *node) noticesMakeQuorum() bool {
 }
 
 // removalConsent takes the IDs a notice names as removed (noticeBytes) as
-// those members' notices: each was removed by a change its sender applied.
-// An old voter at our removal that a committed change removed since was
-// removed after us, by a change a leader that applied our removal
-// proposed (confBlocked), and needs our vote no more. The cluster may have
-// removed the others since, and no quorum of the old voters' own notices
-// would ever come (#994). The sender's removed set is applied state, which
-// since #823 is durable: it may name too few, never one not removed. An ID
-// that was no voter at our removal, or our own, counts for nothing
-// (selfRemovalNotice).
+// those members' notices, once our removal is fenced: only there are the
+// old voters (selfRemoval.notices) the committed configuration at our
+// removal. A start's replay counts against the voters at its own logged
+// removal, which may never commit: a list naming a voter the committed
+// history removed before us would count as consent and prove nothing
+// (#1006's review). The replay reaches a committed removal and fences it,
+// and a survivor answers each redial with a fresh notice.
+//
+// At the fence, an old voter X that a notice names was removed after us:
+// it was a voter at our removal, and a removed ID never comes back. The
+// leader that proposed X's removal had applied ours (confBlocked), so every
+// append that carried that entry carried a commit at or past our removal,
+// and a follower syncs that hard state with the entries (commitMove). X's
+// removal committed, so a quorum of the configuration without us durably
+// knows our removal committed: none of them can restart into a
+// configuration that still holds us, nor can one that later learns X's
+// removal. X's consent cannot leave a survivor waiting for our vote, as
+// #923's quorum guards against. The sender's removed set is applied state,
+// which since #823 is durable: it may name too few, never one not removed.
+// An ID that was no voter at our removal, or our own, counts for nothing
+// (selfRemovalNotice). The cluster may have removed the other old voters
+// since, and no quorum of their own notices would ever come (#994).
 func (n *node) removalConsent(ids []uint64) {
+	if n.selfRemoval.apply == nil {
+		return
+	}
 	for _, id := range ids {
 		if id != n.id {
 			n.selfRemovalNotice(id)
 		}
 	}
-	n.stopOnNotices()
 }
 
 // selfRemovalNotice accepts explicit commit knowledge: a peer only
