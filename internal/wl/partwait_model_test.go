@@ -528,7 +528,8 @@ func (m *readHalfModel) check() {
 			m.dump()
 			m.t.Fatalf("client %d: the node counts a window of %d, the client may send %d", c.idx, c.cwin, mc.connWin)
 		}
-		sum += held + c.partial + int64(cap(c.block))
+		// An open stream in c.over counts its own size (client.unslot, #741).
+		sum += held + c.partial + int64(cap(c.block)) + int64(len(c.over)*streamBytes)
 	}
 	if sum != n.cpool {
 		m.dump()
