@@ -3,6 +3,7 @@ package wl
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"go.etcd.io/etcd/server/v3/etcdserver/api/v3election/v3electionpb"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/v3lock/v3lockpb"
@@ -76,6 +77,22 @@ func TestASideCallWaitsForRoom(t *testing.T) {
 			req, kept := n.sideReqs[mkHandle(a, 1)]
 			if refused() != 0 || a.roomNeed != 0 || !kept || a.partial != int64(len(req)) {
 				t.Fatalf("with room: %d refused, waits for %d, kept %v, %d held in part", refused(), a.roomNeed, kept, a.partial)
+			}
+			// With the reserve spent on replies no turn helps: a side
+			// call that waits requestTimeout is refused as a part is,
+			// and its connection reads on.
+			n.cpool = n.sizes.clientInBufs()
+			n.reserved = n.sizes.reserve()
+			feed(a, sideCall(t, 3, call.path, call.req))
+			n.now = n.now.Add(requestTimeout - time.Millisecond)
+			l.serveWaiting()
+			if refused() != 0 || a.roomNeed == 0 {
+				t.Fatalf("before requestTimeout: %d refused, waits for %d; want it waiting", refused(), a.roomNeed)
+			}
+			n.now = n.now.Add(time.Millisecond)
+			l.serveWaiting()
+			if _, kept := n.sideReqs[mkHandle(a, 3)]; refused() != 1 || a.roomNeed != 0 || kept || a.pr != a.pw {
+				t.Fatalf("at requestTimeout: %d refused, waits for %d, kept %v, %d bytes unread; want it refused", refused(), a.roomNeed, kept, a.pw-a.pr)
 			}
 		})
 	}
