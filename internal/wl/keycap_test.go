@@ -351,3 +351,37 @@ func TestDeletingEveryKeyAtTheCapStaysWithinIt(t *testing.T) {
 	}
 	t.Logf("%d keys: the tables hold %d of the cap's %d bytes once all are deleted", len(keys), residentTables(st), n.keyCap())
 }
+
+// A burst of updates fills the history until the key cap refuses a new
+// key; a compaction's trim frees those slots, and the key is taken
+// again (#998, #1034's review): the cap counts history by the slots in
+// use, nhist less those freed, not by nhist, which a compaction never
+// brings down. Freed slots are taken again before the table grows.
+func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
+	n, _, l := capNode(t, 1<<20)
+	st := n.st
+	putValue(t, st, l, "/hot", "0")
+	newKey := putOf("/a-new-directory/a-new-key", "v")
+	updates := 0
+	for {
+		if _, refused := n.keyCapRefuses(kPut, newKey); refused {
+			break
+		}
+		updates++
+		if updates > 1<<20 {
+			t.Fatal("a million updates did not reach the key cap")
+		}
+		putValue(t, st, l, "/hot", fmt.Sprint(updates))
+	}
+	high := st.nhist
+	st.compact(st.rev)
+	for st.idleTrim() {
+	}
+	if st.nhist != high {
+		t.Fatalf("the history table's high-water mark moved from %d to %d", high, st.nhist)
+	}
+	if _, refused := n.keyCapRefuses(kPut, newKey); refused {
+		t.Fatalf("after %d updates, a compaction and its trim, a new key is still refused: %d history slots, %d free", updates, st.nhist, st.nfree)
+	}
+	t.Logf("%d updates reached the cap; compacted and trimmed, %d of %d history slots free, and a new key is taken", updates, st.nfree, st.nhist)
+}
