@@ -246,6 +246,10 @@ type node struct {
 	ckptDir string
 	// recvSnap is a snapshot received and not installed yet.
 	recvSnap string
+	// snapSent are the followers this leader sent a snapshot whose
+	// entries after it it keeps (snapKeep), with when each was last seen
+	// active.
+	snapSent map[uint64]time.Time
 	// shell does what takes other goroutines: waking the loop, and
 	// sending a snapshot to a follower.
 	shell shell
