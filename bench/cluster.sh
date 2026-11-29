@@ -15,8 +15,9 @@
 # client endpoint to <dir>/leader, all endpoints to <dir>/endpoints, the
 # node pids (leader first) to <dir>/pids, and the placement to
 # <dir>/placement.json. check fails if the leader or the term changed
-# since start. ring fails unless every tigerstore node formatted the log
-# ring the bench means: the quota's 8 GiB, or BENCH_RING_BYTES (#1030).
+# since start. ring fails unless every node of a tigerstore cluster logged
+# the log ring the bench means: the quota's 8 GiB, or BENCH_RING_BYTES
+# (#1030); start writes the cluster's kind to <dir>/kind for it.
 # stop kills the nodes and deletes <dir>.
 #
 # CERTS is a directory made by scripts/dev-certs.sh (required). ETCDCTL
@@ -188,6 +189,7 @@ start() {
 	done
 	echo "$endpoints" >"$dir/endpoints"
 	echo "$pids" >"$dir/pids"
+	echo "$kind" >"$dir/kind"
 
 	etcdctl=${ETCDCTL:-$(dirname "$bin")/etcdctl}
 	if [ ! -x "$etcdctl" ]; then
@@ -247,12 +249,21 @@ check() {
 # (ETCD_UNSAFE_LOG_RING_BYTES), and its cells refused for it (#917). A run
 # that means another ring, as #917's ladder does, sets BENCH_RING_BYTES.
 ring() {
-	local dir=$1 want=${BENCH_RING_BYTES:-$quota} log line segs size
-	for log in "$dir"/n*.log; do
-		line=$(grep -m 1 -o "the log's ring: [0-9]* segments of [0-9]* bytes" "$log") || continue
+	local dir=$1 want=${BENCH_RING_BYTES:-$quota} kind i log line segs size
+	kind=$(cat "$dir/kind") || return 1
+	# etcd has no log ring.
+	if [ "$kind" = etcd ]; then return 0; fi
+	for i in 1 2 3; do
+		log=$dir/n$i.log
+		# A tigerstore node that logged no ring fails too: else a change to
+		# the line, or a log missing, passed every run unchecked.
+		if ! line=$(grep -m 1 -o "the log's ring: [0-9]* segments of [0-9]* bytes" "$log" 2>/dev/null); then
+			echo "n$i logged no log ring (\"the log's ring: N segments of M bytes\") in $log: the ring check cannot pass it" >&2
+			return 1
+		fi
 		read -r segs size <<<"$(tr -cs '0-9' ' ' <<<"$line")"
 		if [ $((segs * size)) -ne "$want" ]; then
-			echo "$(basename "$log" .log) formatted a log ring of $((segs * size)) bytes ($segs segments of $size), not the bench's $want: an ETCD_UNSAFE_LOG_RING_BYTES, --unsafe-log-ring-bytes or --disk-budget-bytes in its environment or BENCH_FLAGS? A run on another ring sets BENCH_RING_BYTES" >&2
+			echo "n$i formatted a log ring of $((segs * size)) bytes ($segs segments of $size), not the bench's $want: an ETCD_UNSAFE_LOG_RING_BYTES, --unsafe-log-ring-bytes or --disk-budget-bytes in its environment or BENCH_FLAGS? A run on another ring sets BENCH_RING_BYTES" >&2
 			return 1
 		fi
 	done
