@@ -8,14 +8,15 @@ import (
 )
 
 // TestLivenessExcusesACallCutOffByAFencedNodesExit checks that the
-// liveness rule excuses a call that was in flight when its node was
-// fenced: it failed because its process ended then, as lost, or as
-// canceled when the simulator closed the process's connection first. A
-// node whose restart was refused on its damaged log did so after healing
-// (TestScenarios seed 1234, #965). It is excused by the time of the
-// fence, so also once an operator replaced the node, which clears its
-// fenced flag; a call that ended before the fence, or to a node never
-// fenced, is not.
+// liveness rule excuses a call that was in flight when a fault cut off
+// its node's process: its fence (#965, TestScenarios seed 1234), or its
+// stop on damage it found, as a value that does not match its checksum
+// (#989, TestScenarios seed 1249). The call failed lost, canceled,
+// unavailable or reset as the process ended. It is excused by the time of
+// the fence or the stop, so also once an operator replaced the node, which
+// clears its fenced flag. A call that ended before it, one cut off by an
+// earlier end, and one to a node that stopped otherwise, as by a crash,
+// still fail.
 func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
 	s, err := newSim(DefaultConfig(1))
 	if err != nil {
@@ -23,15 +24,24 @@ func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
 	}
 	s.cfg.LiveFrom = 1
 	at := int64(200) * Second
-	for _, gone := range []error{status.Error(codes.Canceled, "grpc: the client connection is closing"), errConnLost} {
+	in, after, before := []int64{at + 100*Millisecond}, []int64{at + 200*Millisecond}, []int64{at - Second}
+	for _, gone := range []error{
+		status.Error(codes.Canceled, "grpc: the client connection is closing"),
+		status.Error(codes.Unavailable, "error reading from server: sim: connection reset"),
+		errConnLost,
+		errReset,
+	} {
 		for _, c := range []struct {
-			name    string
-			fences  []int64
-			excused bool
+			name                string
+			fences, damageStops []int64
+			excused             bool
 		}{
-			{"fenced while it was in flight, then replaced", []int64{at + 100*Millisecond}, true},
-			{"fenced after it ended", []int64{at + 200*Millisecond}, false},
-			{"never fenced", nil, false},
+			{"fenced while it was in flight, then replaced", in, nil, true},
+			{"fenced after it ended", after, nil, false},
+			{"stopped on damage while it was in flight", nil, in, true},
+			{"stopped on damage after it ended", nil, after, false},
+			{"stopped on damage before it began, an earlier end", nil, before, false},
+			{"stopped otherwise, never fenced", nil, nil, false},
 		} {
 			res := &Result{}
 			for i := range 100 {
@@ -40,7 +50,8 @@ func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
 			}
 			res.History = append(res.History, &Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: gone, Ambiguous: ambiguous(gone)})
 			// Replaced, or never fenced: the flag is clear either way.
-			s.nodes[1].fenced, s.nodes[1].fences = false, c.fences
+			n := s.nodes[1]
+			n.fenced, n.fences, n.damageStops = false, c.fences, c.damageStops
 			if err := s.checkLive(res); (err == nil) != c.excused {
 				t.Errorf("a call failed with %v, %s: the rule gave %v, want excused %v", gone, c.name, err, c.excused)
 			}

@@ -542,10 +542,12 @@ type node struct {
 	// operator replaces it (replace), after which it joins the cluster
 	// as a new member.
 	corrupted, fenced, joins bool
-	// fences are the times the node was fenced, kept when an operator
-	// replaces it: a call in flight at one was cut off by its process's
-	// end (checkLive, #965).
-	fences []int64
+	// fences are the times the node was fenced, and damageStops those its
+	// process stopped on damage it found (a value or record that does not
+	// check), both kept when an operator replaces it: a call in flight at
+	// one was cut off by the fault, not refused by a sound node (checkLive,
+	// #965, #989).
+	fences, damageStops []int64
 	// catchUp, for a member an operator added in a fenced node's place,
 	// is the entry it must apply before the end of stalls[catchUpWin] is
 	// set, 0 once it did.
@@ -2225,6 +2227,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// end, it stays down, as an operator would replace its disk, and
 		// the checks at the end leave it out.
 		s.stats.RotStops++
+		n.damageStops = append(n.damageStops, s.now())
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
 			s.crash(n)
@@ -2236,6 +2239,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// failed fetch, and recovery found the damage and ended the
 		// process, as a start on this disk refuses it. The restart
 		// fences it.
+		n.damageStops = append(n.damageStops, s.now())
 		s.stopNode(n)
 	case s.cfg.Membership && (core.FailureOf(err) == core.Leave || errors.Is(err, wl.ErrRemoved)):
 		if w := &s.membership; n.id == w.id && errors.Is(err, wl.ErrRemoved) {

@@ -43,10 +43,10 @@ func (s *Sim) checkLive(res *Result) error {
 			// another endpoint.
 			continue
 		}
-		if cutOff(r.Err) && s.nodes[r.Node].fencedDuring(r.Call, r.Return) {
+		if cutOff(r.Err) && s.nodes[r.Node].cutOffDuring(r.Call, r.Return) {
 			// It was in flight when the node's process ended at its
-			// fence, whether an operator replaced the node since or not
-			// (#965).
+			// fence, or stopped on damage it found, whether an operator
+			// replaced the node since or not (#965, #989).
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -490,17 +490,20 @@ const (
 )
 
 // cutOff reports whether err is how a call in flight ends when its
-// node's process does: lost, or canceled, as the simulator cancels the
-// process's calls and closes its connection when Run returns, in either
-// order (#965). The clients cancel none of their own.
+// node's process does: lost, canceled, or unavailable, as the simulator
+// cancels the process's calls, closes its connection and resets its
+// transport when Run returns, in any order (#965, #989). The clients
+// cancel none of their own.
 func cutOff(err error) bool {
-	return errors.Is(err, errConnLost) || status.Code(err) == codes.Canceled
+	return errors.Is(err, errConnLost) || errors.Is(err, errReset) || status.Code(err) == codes.Canceled || status.Code(err) == codes.Unavailable
 }
 
-// fencedDuring reports whether node n was fenced while a call from call
-// to ret was in flight: after it began, and by the time it returned.
-func (n *node) fencedDuring(call, ret int64) bool {
-	return slices.ContainsFunc(n.fences, func(t int64) bool { return call < t && t <= ret })
+// cutOffDuring reports whether node n's process was cut off by a fault
+// while a call from call to ret was in flight: fenced, or stopped on
+// damage it found, after the call began and by the time it returned.
+func (n *node) cutOffDuring(call, ret int64) bool {
+	in := func(t int64) bool { return call < t && t <= ret }
+	return slices.ContainsFunc(n.fences, in) || slices.ContainsFunc(n.damageStops, in)
 }
 
 func isRejection(err error) bool {
