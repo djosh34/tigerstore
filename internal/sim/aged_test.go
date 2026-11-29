@@ -205,7 +205,10 @@ func agedForks(t *testing.T, seed uint64, aging Config, forks int, fork func(Con
 				t.Errorf("seed %d: %v", seed, err)
 			}
 		}
+		memMark("aging: grown recovery checked")
 		checkers(t, res)
+		memMark("aging: checkers done")
+		t.Logf("aging seed %d %s", seed, memReport())
 		res.Stats.ImageLeases = len(img.start.Leases)
 		t.Logf("aging seed %d: %d objects, %s, %d voters, memory budget %d: %d writes to revision %d, %d keys and %d leases at the image; %+v",
 			seed, aging.Objects, seconds(aging.Duration), aging.voters(), aging.MemoryBytes, img.ops, img.start.Rev, len(img.start.KVs), len(img.start.Leases), res.Stats)
@@ -313,6 +316,8 @@ func runForks(t *testing.T, seed uint64, base Config, img *image, forks, only in
 			simrun.Reseed(cfg.Seed)
 			res := run(t, cfg)
 			checkers(t, res)
+			memMark("fork: checkers done")
+			t.Logf("fork %d %s", i, memReport())
 			st := res.Stats
 			t.Logf("fork %d (seed %d) of image %d, %s after it: %d ok, %d failed, %d ambiguous, %d writes after the image, %d fenced, %d replaced, %d cold restarts; imaged leases: %d keepalives, %d client revokes, %d expiry decisions, %d committed removals; hashes %s",
 				i, cfg.Seed, seed, after(i), st.OK, st.Failed, st.Ambiguous, len(res.Log)-res.base, st.Fenced, st.Replaced, st.ColdRestarts, st.ImageKeepAlives, st.ImageRevokes, st.ImageExpiryDecisions, st.ImageRemovals, runHashes(res))

@@ -55,7 +55,9 @@ func (s *Sim) checkWL(res *Result) error {
 			res.Log = append(res.Log, op)
 		}
 	}
+	memMark("committed log decoded")
 	model, log, revs, err := replay(s.synth, res.Log)
+	memMark("log replayed")
 	if err != nil {
 		return err
 	}
@@ -75,6 +77,7 @@ func (s *Sim) checkWL(res *Result) error {
 	} else if err := s.finalReads(live, model.Rev(), want.Kvs); err != nil {
 		return err
 	}
+	memMark("final reads done")
 	for _, r := range res.History {
 		if r.Err != nil {
 			continue
@@ -109,9 +112,11 @@ func (s *Sim) checkWL(res *Result) error {
 	if err := s.checkWatchersFreed(); err != nil {
 		return err
 	}
+	memMark("before the cold restarts")
 	if err := s.checkColdRestarts(res); err != nil {
 		return err
 	}
+	memMark("cold restarts done")
 	if err := s.checkRecoverable(); err != nil {
 		return err
 	}

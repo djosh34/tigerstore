@@ -1107,6 +1107,7 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		res.start, res.base = img.start, img.ops
 	}
 	err = s.run()
+	memMark("the run stopped")
 	// A run that failed before its end keeps what it did so far, for its
 	// report; it has no committed log for the checkers.
 	s.mu.Lock()
@@ -1131,6 +1132,7 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 	var history []*Record
 	var herr error
 	simrun.Aside(func() { history, herr = s.records.records() })
+	memMark("history decoded")
 	if herr != nil && err == nil {
 		err = fmt.Errorf("decoding the history: %w", herr)
 	}
@@ -1151,11 +1153,14 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 	s.mu.Lock()
 	res.cold = s.cold
 	s.mu.Unlock()
+	memMark("checkWL done")
 	if err == nil && inspect != nil {
 		err = inspect(s)
+		memMark("inspect (image capture) done")
 	}
 	res.Report = s.report()
 	s.shutdown()
+	memMark("the run shut down")
 	res.Trace = s.trace
 	if err == nil {
 		err = s.failure()

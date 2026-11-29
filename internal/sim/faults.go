@@ -951,10 +951,12 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 		return err
 	}
 	r.inColdRestart = true
+	defer memMark(fmt.Sprintf("cold restart at %d ms erasing %d, after its shutdown", c.at/Millisecond, erased))
 	// A synthetic image's members keep their IDs (startWL), and its
 	// record starts after its snapshot (entryLog.from).
 	r.synth, r.log.from = s.synth, s.log.from
 	defer r.shutdown()
+	defer memMark(fmt.Sprintf("cold restart at %d ms erasing %d, before its shutdown", c.at/Millisecond, erased))
 	defer func() {
 		if err != nil {
 			// The failure's report shows what the cold restart did, and
