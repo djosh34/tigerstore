@@ -116,8 +116,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
 		LogRing: s.ringSize(),
 		// One request limit for every node, which the run's ring holds two
-		// of (wl's ringTakes, #949): 64 KiB on the fewest segments.
-		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/2)),
+		// of (wl's ringTakes, #949): 64 KiB on the fewest segments. wl
+		// formats whole segments, so a ring asked for in between is
+		// smaller: the limit is half of what it formats.
+		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/wlSegBytes*wlSegBytes/2)),
 		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
 		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
 		Hooks:           &wlHooks{s: s, p: p},
@@ -164,7 +166,11 @@ const wlCatchup = 64
 // tear writes into reused space. With fewer the ring is low from its
 // first write: every cut is forced, and followers catch up only from
 // checkpoints (#751's review).
-const wlRing = 8 * 16 << 10
+const wlRing = 8 * wlSegBytes
+
+// wlSegBytes is the size of a wl log segment in the simulator's build
+// (wl's sys_sim.go).
+const wlSegBytes = 16 << 10
 
 // wlRingFree is the ring of a run with no disk budget, which before the
 // ring never checkpointed: 64 segments, so that it checkpoints every 256
@@ -172,7 +178,7 @@ const wlRing = 8 * 16 << 10
 // past the newest checkpoint for damage to land on. With eight, a run
 // checkpointed every 32 KiB, and planted's damage found no segment it
 // could check (B04a, #751's CI).
-const wlRingFree = 64 * 16 << 10
+const wlRingFree = 64 * wlSegBytes
 
 // ringSize is a node's log ring in this run: as a disk budget sizes it
 // (wl's logRing), half the budget, and at least wlRing. A fixed wlRing

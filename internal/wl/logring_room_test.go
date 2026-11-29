@@ -757,8 +757,9 @@ func aFullLogRingRaisesNOSPACEThroughAFollower(t *testing.T, followerRing int64)
 }
 
 // TestARingTakesRequestsOfHalfItsSize is #797's limit on the fewest
-// segments a ring holds, eight of 16 KiB, as the simulator's: a node takes
-// requests of half its ring at most (requestLimit), so puts of 60 KiB are
+// segments a ring holds, eight of 16 KiB, as the simulator's: the test
+// cluster gives its nodes a request limit of half the ring
+// (--max-request-bytes, cluster_test.go, #949), so puts of 60 KiB are
 // each taken, through the leader and through a follower, as cuts give the
 // ring back, and a put past half the ring is refused at once as too large,
 // as etcd refuses a request past its limit, never as busy for good. So is
@@ -812,7 +813,7 @@ func TestARingTooSmallForTheRequestLimitIsRefused(t *testing.T) {
 	}{{int(ring / 2), false}, {int(ring/2) + 1, true}, {0, true}} {
 		cfg := startConfig([]Member{{ID: 1}}, false, 0)
 		cfg.LogRing, cfg.MaxRequestBytes = ring, c.limit
-		if err := cfg.check(); errors.Is(err, errConfig) != c.bad {
+		if err := cfg.check(); errors.Is(err, ErrRingTooSmall) != c.bad {
 			t.Errorf("a ring of %d bytes with a request limit of %d: %v", ring, c.limit, err)
 		}
 	}
@@ -830,7 +831,7 @@ func TestARingTooSmallForTheRequestLimitIsRefused(t *testing.T) {
 	select {
 	case err := <-tc.stopped[0]:
 		tc.cancels[0] = nil
-		if !errors.Is(err, errConfig) || !strings.Contains(err.Error(), "too small for requests") {
+		if !errors.Is(err, ErrRingTooSmall) {
 			t.Fatalf("a start on a ring of %d bytes formatted before, with etcd's request limit: %v; want it refused", ring, err)
 		}
 	case <-time.After(30 * time.Second):

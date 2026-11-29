@@ -635,12 +635,16 @@ func (n *node) alarmRefusal(kind uint8, msg []byte) error {
 // and the follower stayed behind for good (#949).
 func (n *node) requestLimit() int { return cmp.Or(n.maxRequest, maxRequestBytes) }
 
+// ErrRingTooSmall is a log ring that cannot hold two requests at the
+// request limit (ringTakes).
+var ErrRingTooSmall = errors.New("the log's ring is too small for the request limit")
+
 // ringTakes refuses a log ring of ring bytes too small for two requests of
 // limit bytes, the largest entry and the rest of the ring a cut gives back
 // before it: a node with it would hold no entry its peers take (#949).
 func ringTakes(ring int64, limit int) error {
 	if ring < 2*int64(limit) {
-		return fmt.Errorf("%w: a log ring of %d bytes is too small for requests of up to %d bytes, which it must hold two of; set --max-request-bytes to at most %d, the same on every member", errConfig, ring, limit, ring/2)
+		return fmt.Errorf("%w: %w: a log ring of %d bytes is too small for requests of up to %d bytes, which it must hold two of; set --max-request-bytes to at most %d, the same on every member", errConfig, ErrRingTooSmall, ring, limit, ring/2)
 	}
 	return nil
 }
