@@ -158,6 +158,9 @@ type node struct {
 	// the fetch to the end of the loop.
 	reserving bool
 	requeue   *awayRead
+	// awayAgain: a range that waited for room let go of pins, and the
+	// ranges that wait for values are served again (serveAwayAgain).
+	awayAgain bool
 	fetching  map[int64]bool
 	// bigs are the range replies sent in pieces (bigrange.go).
 	bigs []*bigRange

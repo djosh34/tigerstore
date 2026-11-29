@@ -307,7 +307,22 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 		r := <-got
 		return r[0], int(r[1])
 	}
-	dropPageCache(t, tc.dir)
+	// The page cache holds nothing: what CI's kept served most values on
+	// the loop, and the reads fetched 569 of the 8000 (#1033's race run).
+	testUncached.Store(true)
+	t.Cleanup(func() { testUncached.Store(false) })
+	// Each place fetched is counted, on the loop.
+	fetchedAt := map[int64]int{}
+	again := 0
+	count := func(n *node, off int64) {
+		if n.id == tc.ids[0] {
+			if fetchedAt[off]++; fetchedAt[off] == 2 {
+				again++
+			}
+		}
+	}
+	testFetch.Store(&count)
+	t.Cleanup(func() { testFetch.Store(nil) })
 	_, before := fetched()
 	// All ranges at once, as past-ram's verify reads with eight workers,
 	// while the loop's share is watched.
@@ -382,8 +397,13 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	// waits stays until the range's reply goes out. Let go before, past
 	// fetchedMax, the range that needed it fetched it again, 14 to 19
 	// times each in #913's profile.
-	if after-before > keys {
-		t.Errorf("the reads fetched %d values off the loop for %d keys: some more than once", after-before, keys)
+	places := make(chan [2]int, 1)
+	l.post(func() error {
+		places <- [2]int{again, len(fetchedAt)}
+		return nil
+	})
+	if p := <-places; p[0] > 0 {
+		t.Errorf("the reads fetched %d places more than once, of %d", p[0], p[1])
 	}
 	if m := max(most.Load(), b); m > fetchedMax(budget) {
 		t.Fatalf("the loop kept %d bytes of values fetched, past its share of %d", m, fetchedMax(budget))

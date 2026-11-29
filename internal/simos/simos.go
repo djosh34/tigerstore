@@ -58,8 +58,8 @@ type OS struct {
 	// uncached, if set, says that a PreadNoWait finds its bytes out of
 	// the page cache, which the simulator does not have otherwise.
 	uncached atomic.Pointer[func() bool]
-	// onPread, if set, is told the bytes each Pread reads.
-	onPread atomic.Pointer[func(n int)]
+	// onPread, if set, is told of each Pread (SetOnPread).
+	onPread atomic.Pointer[func(root, name string, off int64, n int)]
 }
 
 // SetUncached makes f say which PreadNoWait calls find their bytes out
@@ -72,9 +72,10 @@ func (o *OS) SetUncached(f func() bool) {
 	o.uncached.Store(&f)
 }
 
-// SetOnPread has f told the bytes each Pread reads, the reads that wait
-// for the disk; nil, none.
-func (o *OS) SetOnPread(f func(n int)) {
+// SetOnPread has f told of each Pread, the reads that wait for the disk:
+// the root of the node that reads, the file's name on its disk and the
+// place, and the bytes it read; nil, none.
+func (o *OS) SetOnPread(f func(root, name string, off int64, n int)) {
 	if f == nil {
 		o.onPread.Store(nil)
 		return
@@ -162,6 +163,7 @@ func (e noSpace) Is(target error) bool { return target == unix.ENOSPC }
 // file is an open file of a node's disk.
 type file struct {
 	n      *Node
+	name   string // on the disk (Node.name)
 	h      wal.File
 	pos    int64
 	direct bool // each write is durable when it returns
@@ -206,7 +208,7 @@ func (n *Node) Open(path string, flags int, _ uint32) (int, error) {
 	if err != nil {
 		return -1, sysErr(err)
 	}
-	return n.add(&file{n: n, h: h}), nil
+	return n.add(&file{n: n, h: h, name: name}), nil
 }
 
 func (n *Node) OpenDirect(path string) (int, error) {
@@ -356,9 +358,13 @@ func (n *Node) Truncate(path string, size int64) error {
 }
 
 func (o *OS) Pread(fd int, p []byte, off int64) (int, error) {
-	k, err := o.pread(fd, p, off)
+	f, err := o.file(fd)
+	if err != nil {
+		return 0, err
+	}
+	k, err := f.readAt(p, off)
 	if count := o.onPread.Load(); count != nil {
-		(*count)(k)
+		(*count)(f.n.root, f.name, off, k)
 	}
 	return k, err
 }
@@ -368,6 +374,10 @@ func (o *OS) pread(fd int, p []byte, off int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return f.readAt(p, off)
+}
+
+func (f *file) readAt(p []byte, off int64) (int, error) {
 	k, err := f.h.ReadAt(p, off)
 	if errors.Is(err, io.EOF) {
 		err = nil

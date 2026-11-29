@@ -106,13 +106,21 @@ type roomRead struct {
 }
 
 // waitRoom keeps range request msg of stream s of client c until the
-// reserve has room for its reply, whose body size excludes the header.
+// reserve has room for its reply, whose body size excludes the header. A
+// range served again (requeue) keeps the values it pinned while it waits:
+// let go of, they were fetched again once it had room (#913, CI's race
+// run of #1033).
 func (n *node) waitRoom(c *client, s *stream, msg []byte, body int) {
 	c.roomWaiters++
 	// Its request, kept, counts in the client's pool (B9).
 	c.growOut(len(msg))
 	c.heldCounted += int64(len(msg))
-	r := roomRead{h: mkHandle(c, s.id), msg: bytes.Clone(msg), c: c, share: n.connOut, body: body}
+	r := roomRead{c: c, share: n.connOut, body: body}
+	r.h, r.msg = mkHandle(c, s.id), bytes.Clone(msg)
+	if q := n.requeue; q != nil {
+		r.st, r.pins, q.pins = q.st, q.pins, nil
+		n.requeue = nil
+	}
 	if n.st != nil {
 		r.tag, r.rev, r.compactRev = n.st.tag, n.st.rev, n.st.compactRev
 	}
@@ -130,6 +138,7 @@ func (n *node) dropClientWaits(c *client) {
 	k := 0
 	for _, r := range n.roomWait {
 		if idx, gen, _ := r.h.parts(); idx == c.idx && gen == c.gen {
+			n.unpinRoom(&r.awayRead)
 			c.growOut(-len(r.msg))
 			c.heldCounted -= int64(len(r.msg))
 			c.roomWaiters--
@@ -149,6 +158,7 @@ func (n *node) dropWaits(c *client, sid uint32) {
 	k := 0
 	for _, r := range n.roomWait {
 		if r.h == h {
+			n.unpinRoom(&r.awayRead)
 			c.roomWaiters--
 			c.growOut(-len(r.msg))
 			c.heldCounted -= int64(len(r.msg))
@@ -175,6 +185,7 @@ func (n *node) dropWaits(c *client, sid uint32) {
 // serveRoomWait serves again the ranges that waited for room, once some
 // came back; one that finds none waits again.
 func (n *node) serveRoomWait() {
+	defer n.serveAwayAgain()
 	all := n.roomFreed
 	if !all && len(n.roomClients) == 0 {
 		return
@@ -197,6 +208,7 @@ func (n *node) serveRoomWait() {
 	for _, r := range reads {
 		c, s := n.clientOf(r.h)
 		if c == nil {
+			n.unpinRoom(&r.awayRead)
 			if r.c != nil {
 				r.c.growOut(-len(r.msg))
 				r.c.heldCounted -= int64(len(r.msg))
@@ -229,9 +241,38 @@ func (n *node) serveRoomWait() {
 		c.growOut(-len(r.msg))
 		c.heldCounted -= int64(len(r.msg))
 		if err != nil {
+			n.unpinRoom(&r.awayRead)
 			continue
 		}
+		// Its pins go with it if it waits again (awaitValues, waitRoom).
+		n.requeue = &r.awayRead
 		n.serveRange(c, s, &req, r.msg)
+		if n.requeue != nil {
+			n.unpinRoom(&r.awayRead) // built: it did not wait again
+		}
+		n.requeue = nil
+	}
+}
+
+// unpinRoom lets go of the pins of r, a range that waited for room, built
+// or gone. The ranges turned away while it held them are served again
+// (serveAwayAgain): no fetch's end may come to serve them.
+func (n *node) unpinRoom(r *awayRead) {
+	if len(r.pins) > 0 && len(n.awayReads) > 0 {
+		n.awayAgain = true
+	}
+	n.unpin(r)
+}
+
+// serveAwayAgain serves again the ranges that wait for values, once a
+// range that waited for room let go of its pins, if no fetch is under way.
+func (n *node) serveAwayAgain() {
+	if !n.awayAgain {
+		return
+	}
+	n.awayAgain = false
+	if len(n.fetching) == 0 && len(n.awayReads) > 0 {
+		n.serveAwayReads()
 	}
 }
 

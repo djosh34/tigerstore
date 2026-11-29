@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -295,8 +296,8 @@ func TestAWatchCatchesUpWithAPageCacheThatHoldsNothing(t *testing.T) {
 // holds nothing. A value fetched for a range that waited was let go of
 // past fetchedMax before the range was served, and the range fetched it
 // again; #913's profile has each value fetched 14 to 19 times. Each is
-// read from the disk once now: the bytes the reads that wait take are at
-// most the values' own.
+// read from the disk once now: the serving node reads no place twice, and
+// the bytes the reads that wait take are at most the values' own.
 func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
 	c := newSimCluster(t)
 	c.budget = 144 << 20
@@ -331,10 +332,33 @@ func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = cli1.Close() }()
-	// The reads that wait for the disk are counted, once the nodes'
-	// checkpoints of the puts, which read the log too, are done.
-	var read atomic.Int64
-	c.os.SetOnPread(func(n int) { read.Add(int64(n)) })
+	// The reads that wait for the disk are counted, by node and place,
+	// once the nodes' checkpoints of the puts, which read the log too, are
+	// done.
+	type at struct {
+		root, name string
+		off        int64
+	}
+	var (
+		read    atomic.Int64
+		mu      sync.Mutex
+		byNode  = map[string]int64{}
+		seen    = map[at]bool{}
+		again   = map[string]int{}
+		example at
+	)
+	c.os.SetOnPread(func(root, name string, off int64, n int) {
+		read.Add(int64(n))
+		mu.Lock()
+		defer mu.Unlock()
+		byNode[root] += int64(n)
+		if p := (at{root, name, off}); seen[p] {
+			again[root]++
+			example = p
+		} else {
+			seen[p] = true
+		}
+	})
 	t.Cleanup(func() { c.os.SetOnPread(nil) })
 	for quiet := 0; quiet < 3; {
 		read.Store(0)
@@ -347,6 +371,11 @@ func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
 		}
 	}
 	read.Store(0)
+	mu.Lock()
+	clear(byNode)
+	clear(seen)
+	clear(again)
+	mu.Unlock()
 	// No read that must not wait finds its bytes in the page cache.
 	c.os.SetUncached(func() bool { return true })
 	t.Cleanup(func() { c.os.SetUncached(nil) })
@@ -375,7 +404,15 @@ func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
 		}
 	}
 	values := int64(keys * len(value(0)))
-	t.Logf("the ranges read %d bytes from the disk for %d bytes of values", read.Load(), values)
+	mu.Lock()
+	defer mu.Unlock()
+	t.Logf("the ranges read %d bytes from the disk for %d bytes of values, by node %v", read.Load(), values, byNode)
+	// Each place the serving node reads, it reads once: a value fetched
+	// again is a place read twice, which a bound on the bytes would let
+	// some values be.
+	if k := again["/data/n1"]; k > 0 {
+		t.Errorf("the serving node read %d places again, as %s at %d", k, example.name, example.off)
+	}
 	if got := read.Load(); got > values {
 		t.Errorf("the ranges read %d bytes from the disk for %d bytes of values: %.1f times each", got, values, float64(got)/float64(values))
 	}

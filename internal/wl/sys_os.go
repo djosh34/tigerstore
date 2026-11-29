@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -261,8 +262,18 @@ func sysWrite(fd int, p []byte) (int, error)            { return unix.Write(fd, 
 func sysPread(fd int, p []byte, off int64) (int, error) { return unix.Pread(fd, p, off) }
 
 func sysPreadNoWait(fd int, p []byte, off int64) (int, error) {
+	if testUncached.Load() {
+		return 0, unix.EAGAIN
+	}
 	return unix.Preadv2(fd, [][]byte{p}, off, unix.RWF_NOWAIT)
 }
+
+// testUncached set, a test's page cache holds nothing: every read that
+// must not wait is refused, as RWF_NOWAIT refuses a page not in it, and
+// the loop reads its values off the loop. A test that measures that path
+// then does not depend on what the host's page cache kept.
+var testUncached atomic.Bool
+
 func sysPwrite(fd int, p []byte, off int64) (int, error) { return unix.Pwrite(fd, p, off) }
 func sysFsync(fd int) error                              { return unix.Fsync(fd) }
 func sysClose(fd int) error                              { return unix.Close(fd) }
