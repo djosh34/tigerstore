@@ -276,7 +276,7 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 		}
 	}
 	impl := m.impl(l.side)
-	go func() {
+	l.goes.Go(func() {
 		var reply []byte
 		var err error
 		if m.unary != nil {
@@ -291,7 +291,7 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 			}})
 		}
 		l.post(func() error { l.n.sideEnd(h, m.unary != nil, reply, err); return nil })
-	}()
+	})
 	return cancel
 }
 
@@ -330,10 +330,10 @@ func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte) co
 		token = s.token
 	}
 	ctx, cancel := context.WithTimeout(l.ctx, forwardTimeout)
-	go func() {
+	l.goes.Go(func() {
 		reply, err := l.askPromote(ctx, lead, addr, []byte(token), req)
 		l.post(func() error { l.n.sideEnd(h, true, reply, err); return nil })
-	}()
+	})
 	return cancel
 }
 

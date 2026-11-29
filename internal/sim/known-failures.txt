@@ -9,8 +9,7 @@
 # Under the race detector a seed does not replay, so a bug that a run
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
-TestScenarios 38 https://github.com/djosh34/tigerstore/issues/770 # came in with #955's shifted draws: https://github.com/djosh34/tigerstore/pull/955#issuecomment-7246903921
-TestScenarios 459 https://github.com/djosh34/tigerstore/issues/770 # came in with #955's shifted draws: https://github.com/djosh34/tigerstore/pull/955#issuecomment-7247655330
-TestScenarios 894 https://github.com/djosh34/tigerstore/issues/770 # came in with #955's shifted draws: https://github.com/djosh34/tigerstore/pull/955#issuecomment-7247655330
-TestScenarios 483 https://github.com/djosh34/tigerstore/issues/866
-TestScenarios 1237 https://github.com/djosh34/tigerstore/issues/851
+TestScenarios 493 https://github.com/djosh34/tigerstore/issues/851
+TestScenarios 900 https://github.com/djosh34/tigerstore/issues/973
+TestScenarios 1238 https://github.com/djosh34/tigerstore/issues/973
+TestScenarios 492 https://github.com/djosh34/tigerstore/issues/951 # the leader dropped a forwarded batch while it cut checkpoints on a tiny disk: https://github.com/djosh34/tigerstore/issues/740#issuecomment-7249512502
