@@ -32,6 +32,12 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #940 and #942 changed both again (trace acb60125d77f6460, history
+// f6f2cbf7aa5e1458 before). A node's stop shuts down the sockets a peer's
+// hello or a snapshot stream blocks on (#940): arming that registers with
+// the node's context, whose select yields under gosim. The goroutines a
+// node starts take a context of their own (#942), so a leader that stops
+// serves through its leave, and their contexts select at other points.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +51,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace 9d896075e8d005b7 history 621bb3a21d1f01a1"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
