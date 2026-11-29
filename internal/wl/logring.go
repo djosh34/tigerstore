@@ -384,8 +384,21 @@ func (w *wal) ringFree() int64 {
 // is due (ringDue), and its cut takes in what the store names before it,
 // so that the segments go back to the pool (cutPoint). Only the loop
 // calls it; a node with no log, as checkpoint tests make, has no ring.
+//
+// It is low while the free segments past the reserve are an eighth of the
+// ring or fewer, or can't take one more of the largest appends (a batch
+// of the request limit, requestLimit). On a small ring an append may be
+// half the ring, more than its eighth: the ring went from not low to
+// short in one append, its forced checkpoint started only then, and the
+// writes of that moment were refused as busy (#951). On a ring of real
+// segments an eighth is the larger.
 func (w *wal) ringLow() bool {
-	return w != nil && w.ring != nil && (w.ringFree() <= ringReserve(w.ring.segs)+max(1, w.ring.segs/8) || w.wanted > w.ringRoom())
+	if w == nil || w.ring == nil {
+		return false
+	}
+	r := w.ring
+	largest := (min(maxRequestBytes, r.segs*r.segSize/2) + r.segSize - 1) / r.segSize
+	return w.ringFree() <= ringReserve(r.segs)+max(1, r.segs/8, largest) || w.wanted > w.ringRoom()
 }
 
 // ringRoom is how many bytes the log can take before it waits for a
