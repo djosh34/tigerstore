@@ -14,17 +14,18 @@ import (
 // quorum has them, so appends can outrun applies. The append that leaves
 // the ring low, with a checkpoint due that would free it (ringDue), must
 // find a forced checkpoint under way: one it starts, or the one already
-// running, forced. On main the checkpoint is started only after an apply
+// running, forced, unless it has placed its cut already, which force no
+// longer changes. On main the checkpoint is started only after an apply
 // or on the tick (maybeCkpt), and a running one stays unforced, so the
 // ring went from low to short with no checkpoint to free it, and the
 // writes of that moment were refused as busy (refusal.go).
 func TestAnAppendThatLeavesTheRingLowForcesACheckpoint(t *testing.T) {
-	for _, running := range []bool{false, true} {
-		name := "no checkpoint running"
-		if running {
-			name = "an unforced checkpoint running"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		running, cut bool
+	}{{"no checkpoint running", false, false}, {"an unforced checkpoint running", true, false}, {"an unforced checkpoint past its cut", true, true}} {
+		running := c.running
+		t.Run(c.name, func(t *testing.T) {
 			was := segSize
 			segSize = 16 << 10
 			t.Cleanup(func() { segSize = was })
@@ -88,6 +89,17 @@ func TestAnAppendThatLeavesTheRingLowForcesACheckpoint(t *testing.T) {
 				if n.ckpt.force {
 					t.Fatal("setup: the checkpoint started while the ring had room is forced")
 				}
+				// Past its cut, one step at a time, a key a step: it stops
+				// with keys still to encode (next < end).
+				n.ckptKeys = 1
+				for c.cut && n.ckpt.phase == ckptScanning {
+					if err := n.ckptStep(false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if c.cut && n.ckpt.next >= n.ckpt.end {
+					t.Fatalf("setup: the checkpoint past its cut has no key left (%d of %d)", n.ckpt.next, n.ckpt.end)
+				}
 			}
 			// Appends no apply follows.
 			for !w.ringLow() {
@@ -98,6 +110,14 @@ func TestAnAppendThatLeavesTheRingLowForcesACheckpoint(t *testing.T) {
 			}
 			if !n.ringDue() {
 				t.Fatalf("setup: the ring is low with %d free segments and no checkpoint is due", w.ringFree())
+			}
+			if c.cut {
+				// Its cut is placed: forcing it now would change nothing
+				// but the flag, which would then say what the cut is not.
+				if n.ckpt == nil || n.ckpt.force {
+					t.Fatalf("the checkpoint past its cut: under way %v, forced %v; want it under way, unforced", n.ckpt != nil, n.ckpt != nil && n.ckpt.force)
+				}
+				return
 			}
 			if n.ckpt == nil || !n.ckpt.force {
 				t.Fatalf("the append of entry %d left the ring low, %d of 68 segments free, with a checkpoint due: checkpoint under way %v, forced %v; want a forced one",

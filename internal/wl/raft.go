@@ -207,15 +207,16 @@ func (n *node) unwait() error {
 // proposes and applies only once a quorum has the entries, so appends
 // outrun applies: started only after an apply or on the tick, the forced
 // checkpoint came once the ring was already short, and the writes of that
-// moment were refused as busy (#951). A running checkpoint's cut is placed
-// once it has gone through every key (ckptStep), and only then does force
-// matter.
+// moment were refused as busy (#951). A running checkpoint places its cut
+// as its scan of the keys ends (ckptScanning), and force matters only
+// then: one past it is left as it is, and the next append after it ends
+// starts the forced one.
 func (n *node) ckptForRing() error {
 	if !n.wal.ringLow() {
 		return nil
 	}
 	if r := n.ckpt; r != nil {
-		if !r.force && r.next < r.end {
+		if !r.force && r.phase == ckptScanning {
 			r.force = true
 		}
 		return nil
