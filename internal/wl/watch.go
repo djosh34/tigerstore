@@ -64,6 +64,8 @@ type event struct {
 }
 
 type watches struct {
+	// room is the node's replyRoom, the default's if 0.
+	room    int
 	ws      []watcher
 	gen     uint32
 	other   []int32 // watchers whose range is not a prefix
@@ -235,7 +237,7 @@ func (w *watches) push(i int32, id uint32, del bool, rev int64, kv, prev []byte,
 	// Past one message's room, the apply's events go out in pieces from
 	// the change index: the watcher catches up to them, and the apply
 	// reads it no more values before (wantsPrev; #728).
-	if x.liveBytes += len(kv) + len(prev) + klen + 32; x.liveBytes > replyRoom {
+	if x.liveBytes += len(kv) + len(prev) + klen + 32; x.liveBytes > cmp.Or(w.room, replyRoom) {
 		x.syncRev = rev
 		if x.first >= 0 {
 			x.syncRev = w.events[x.first].rev
@@ -794,7 +796,7 @@ func (n *node) catchUp(x *watcher, b *syncBudget, emit func([]event) bool) (bool
 			if err != nil {
 				return false, err
 			}
-			if size > replyRoom {
+			if size > n.sizes.replyRoom() {
 				if away || len(evs) > 0 && !emit(evs) {
 					return false, nil
 				}

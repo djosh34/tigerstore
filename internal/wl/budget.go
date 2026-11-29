@@ -1,6 +1,9 @@
 package wl
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+)
 
 // The node's buffers outside the store are sized from its memory budget
 // (Config.MemoryBudget), so that their worst case and the store's share
@@ -40,10 +43,19 @@ type sizes struct {
 	// keeps for the next, each of at most keptBufMax (node.putBuf): 64
 	// at the bench's 3 GiB, and fewer at smaller budgets, from 4 up.
 	kept int
+	// limit is the request limit the client side is sized for
+	// (--max-request-bytes); 0 for etcd's default (msg).
+	limit int
 }
 
-// sizeFor sizes the buffers of a node with budget bytes, 0 for none.
-func sizeFor(budget int64) sizes {
+// sizeFor sizes the buffers of a node with budget bytes, 0 for none, at
+// etcd's default request limit.
+func sizeFor(budget int64) sizes { return sizeOf(budget, maxRequestBytes) }
+
+// sizeOf sizes the buffers of a node with budget bytes, 0 for none, for
+// requests of up to limit bytes (#969). At etcd's default every size is
+// sizeFor's.
+func sizeOf(budget int64, limit int) sizes {
 	if budget <= 0 {
 		budget = unbudgeted
 	}
@@ -61,8 +73,17 @@ func sizeFor(budget int64) sizes {
 		uncommitted: uint64(budget / 16),
 		clientPool:  budget / 16,
 		kept:        int(min(max(budget/(48<<20), 4), 64)),
+		limit:       limit,
 	}
 }
+
+// msg is the largest gRPC message a client may send: the request limit
+// and etcd's gRPC overhead over it, maxMsg at the default.
+func (z sizes) msg() int64 { return int64(cmp.Or(z.limit, maxRequestBytes) + grpcOverhead) }
+
+// replyRoom is what the records of a reply built at once may take: msg
+// less room for the reply's other fields (replysize.go).
+func (z sizes) replyRoom() int { return int(z.msg()) - replyFields }
 
 // worst is the most the node's bounded buffers take together, each at its
 // worst, with followers: the rings and the stage mapped outside Go's
@@ -84,8 +105,11 @@ func (z sizes) worst(budget int64, followers int) int64 {
 // its buffers at their worst leave the store at least a quarter of the
 // budget, for its tables and its slab, which takes what the tables leave
 // (store.relimit).
-func keeps(budget int64, followers int) bool {
-	return budget-sizeFor(budget).worst(budget, followers) >= budget/4
+func keeps(budget int64, followers int) bool { return keepsAt(budget, followers, maxRequestBytes) }
+
+// keepsAt is keeps for requests of up to limit bytes.
+func keepsAt(budget int64, followers, limit int) bool {
+	return budget-sizeOf(budget, limit).worst(budget, followers) >= budget/4
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
@@ -96,9 +120,12 @@ func keeps(budget int64, followers int) bool {
 // The send buffers' floors, a backlog and a message of each follower's,
 // do not shrink with the budget, so each follower more needs about 28 MiB
 // more (#760).
-func leastBudget(followers int) int64 {
+func leastBudget(followers int) int64 { return leastBudgetAt(followers, maxRequestBytes) }
+
+// leastBudgetAt is leastBudget for requests of up to limit bytes (#969).
+func leastBudgetAt(followers, limit int) int64 {
 	b := int64(1 << 20)
-	for !keeps(b, followers) {
+	for !keepsAt(b, followers, limit) {
 		b += 1 << 20
 	}
 	return b
@@ -132,10 +159,11 @@ func startFollowers(members int, join bool) int {
 // not keep the cluster says so as it applies the add
 // (node.applyConfChange).
 func (n *node) budgetKeeps(members int) error {
-	if n.st.budget <= 0 || n.st.budget >= leastBudget(members-1) {
+	least := leastBudgetAt(members-1, n.sizes.limit)
+	if n.st.budget <= 0 || n.st.budget >= least {
 		return nil
 	}
-	return requestErr(codeFailedPrecondition, fmt.Sprintf("etcdserver: re-configuration failed: a memory budget of %d bytes does not keep a cluster of %d members, which needs at least %d bytes", n.st.budget, members, leastBudget(members-1)))
+	return requestErr(codeFailedPrecondition, fmt.Sprintf("etcdserver: re-configuration failed: a memory budget of %d bytes does not keep a cluster of %d members, which needs at least %d bytes", n.st.budget, members, least))
 }
 
 // maxMsg is the largest gRPC message a client may send: etcd's request
@@ -178,7 +206,7 @@ func (z sizes) openStreams() int {
 // part that waits for room finds it; at the floor, as at small budgets,
 // the turn finds it (partwait.go).
 func (z sizes) connIn(active int) int64 {
-	return max(z.clientInBufs()/int64(max(active, 1))-int64(clientInBuf+clientPtBuf+slotBytes), maxMsg)
+	return max(z.clientInBufs()/int64(max(active, 1))-int64(clientInBuf+clientPtBuf+slotBytes), z.msg())
 }
 
 // minConnOut is the least a client's share of what waits to be sent may
@@ -201,7 +229,7 @@ func (z sizes) connOut(active int) int64 {
 // whole message, and a thirty-second of the client pool. Taken out of the
 // send half, it cut a lone client's share by an eighth, and crd-heavy,
 // one client of the bench, by a fifth at 2 and 10 ms (#689).
-func (z sizes) reserve() int64 { return max(maxMsg, z.clientPool/32) }
+func (z sizes) reserve() int64 { return max(z.msg(), z.clientPool/32) }
 
 // mapped is what the rings and the stage map outside Go's heap.
 func (z sizes) mapped() int64 { return int64(2*z.ring + z.side + z.stage) }
