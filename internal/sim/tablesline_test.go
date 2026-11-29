@@ -34,7 +34,10 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 		cfg := DefaultConfig(1034)
 		cfg.Faults = Faults{}
 		cfg.MemoryBytes = 256 << 20
-		cfg.tablesLine = 512 << 10
+		// An empty store's tables are its hash index's first 8 MiB: the
+		// line leaves some 37,000 updates' history past them, short of
+		// the simulator's own room for history (maxHist).
+		cfg.tablesLine = 10 << 20
 		s, err := newSim(cfg)
 		if err != nil {
 			t.Fatal(err)
