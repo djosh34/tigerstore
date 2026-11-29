@@ -1,0 +1,51 @@
+# A one-off measurement for #913's PR 2: the cold-range cohort on PR 1's
+# head (work/740-913-hold) and on PR 2's head (work/740-913-complete), each
+# with this branch's measurement overlay, five alternating pairs on one
+# runner. It runs only on a push to its own branch whose head commit
+# message holds [measure], never on main or a pull request.
+name: measure-913-pr2
+
+on:
+  push:
+    branches: [measure/913-pr2]
+
+permissions:
+  contents: read
+
+env:
+  PR1: 2544e23563c107782de5f0a5756f435f61de78a7
+  PR2: 9a5b888e24a2a4e69b607b22a822aa71dac16006
+
+jobs:
+  pairs:
+    if: contains(github.event.head_commit.message, '[measure]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build both heads with the overlay
+        run: |
+          for side in pr1 pr2; do
+            ref=$PR1; [ "$side" = pr2 ] && ref=$PR2
+            git fetch -q origin "$ref"
+            git worktree add --detach "$RUNNER_TEMP/$side" FETCH_HEAD
+            cp internal/wl/fetch_measure_io.go internal/wl/fetch_measure_mode.go internal/wl/fetch_measure_original_test.go "$RUNNER_TEMP/$side/internal/wl/"
+            cp internal/wl/sys_os.go "$RUNNER_TEMP/$side/internal/wl/sys_os.go"
+            (cd "$RUNNER_TEMP/$side" && git diff --stat && go test -c -o "$RUNNER_TEMP/$side.test" ./internal/wl)
+            echo "$side $(git -C "$RUNNER_TEMP/$side" rev-parse HEAD)" | tee -a "$RUNNER_TEMP/refs.txt"
+          done
+      - name: Five alternating pairs
+        run: .github/measure/913-pr2.sh "$RUNNER_TEMP/pr1.test" "$RUNNER_TEMP/pr2.test" "$RUNNER_TEMP/out"
+      - if: always()
+        run: cp "$RUNNER_TEMP/refs.txt" "$RUNNER_TEMP/out/" || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: measure-913-pr2
+          path: ${{ runner.temp }}/out
+          retention-days: 30
