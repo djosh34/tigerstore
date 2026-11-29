@@ -147,6 +147,12 @@ if [ "$workload" = list ]; then
 	# below the 1,536 at which etcd lost its leader. No list bench has
 	# shown where its max lies yet.
 fi
+# FIXED_STREAMS (#917's ladder): a fixed load of 6 connections x that many
+# streams, no ramp.
+if [ -n "${FIXED_STREAMS:-}" ]; then
+	concurrency=(-conns 6 -streams "$FIXED_STREAMS")
+	ramp=()
+fi
 if [ "$workload" = delete ]; then
 	if [ "$size" = 1024 ]; then
 		keys=600000 warmup=0.5s duration=3.5s
