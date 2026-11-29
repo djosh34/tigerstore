@@ -33,9 +33,11 @@ var errUnsupported = &history.Error{Code: "Unimplemented", Message: "check: hist
 var errReplayStopped = &history.Error{Code: "Canceled", Message: "check: witness replay stopped"}
 
 // errRevisionLimit is the model's answer to a write that would take the
-// store's revision past the int64 limit (#768), or a key's version (#801):
-// a start may hold one at MaxInt64, as a synthetic image near the limits
-// can, which etcd's puts cannot reach. No server answers so: a history
+// store's revision past the int64 limit (#768), or a key's version (#801).
+// A key at version MaxInt64 took MaxInt64 writes, so a consistent start
+// that holds one is at the revision limit already; only an inconsistent
+// start reaches the version check, which keeps the model from wrapping
+// there. No server answers so: a history
 // whose write succeeded there is convicted, and an unanswered one cannot
 // have taken effect.
 var errRevisionLimit = &history.Error{Code: "Internal", Message: "check: the write would take a revision or a version past the int64 limit"}
