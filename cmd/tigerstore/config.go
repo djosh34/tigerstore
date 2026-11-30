@@ -89,6 +89,9 @@ type ownFlags struct {
 	// take (#742).
 	UnsafeSegment int64 `json:"unsafe-segment-bytes"`
 	UnsafeLogRing int64 `json:"unsafe-log-ring-bytes"`
+	// UnsafeLogArchive keeps every segment the ring lets go of, so that a
+	// test reads the whole log back, as chaos does (#948).
+	UnsafeLogArchive string `json:"unsafe-log-archive-dir"`
 }
 
 func newConfig(stderr io.Writer) *config {
@@ -116,6 +119,7 @@ func newConfig(stderr io.Writer) *config {
 	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 137 MiB for three members, more for more; a member add checks the budget of the node asked alone, so give every member the same")
 	fs.Int64Var(&c.own.UnsafeSegment, "unsafe-segment-bytes", 0, "for tests only: the bytes of a segment of the log, a multiple of 4 KiB, which a data directory keeps from when it is made (0 means 64 MiB)")
 	fs.Int64Var(&c.own.UnsafeLogRing, "unsafe-log-ring-bytes", 0, "for tests only: bytes of the log's ring, formatted when the data directory is made; the node checkpoints at least every quarter of it, and takes requests of at most half of it, so give every member the same (0 means half the disk budget, else the quota)")
+	fs.StringVar(&c.own.UnsafeLogArchive, "unsafe-log-archive-dir", "", "for tests only: a directory, off the member's disk, into which the log's ring copies each segment before it reuses its space, so that a test reads the whole log back; a copy that fails stops the node (empty means none)")
 	return c
 }
 

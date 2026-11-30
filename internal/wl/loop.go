@@ -227,7 +227,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if n.wal, err = openWALRing(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.storage.restore); err != nil {
+	if n.wal, err = openWALArchived(n.sys, filepath.Join(cfg.DataDir, "wal"), cfg.LogArchive, n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.storage.restore); err != nil {
 		return err
 	}
 	if r := n.wal.ring; r != nil {
