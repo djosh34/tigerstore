@@ -1110,6 +1110,9 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 		return fmt.Errorf("cold restart did not converge: node %d applied %d, members %v, removed %v; node %d applied %d, members %v, removed %v; checkpoint applied %d, inactive %v",
 			a.id, a.proc.applied(), ma, ra, b.id, b.proc.applied(), mb, rb, c.applied, c.inactive)
 	}
+	if err := sameStates(r.nodes); err != nil {
+		return fmt.Errorf("cold restart: %w", err)
+	}
 	for _, n := range r.nodes {
 		if n.out() || n.proc == nil {
 			continue

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
@@ -152,9 +153,14 @@ func wlOps(data []byte) ([]proto.Message, error) {
 }
 
 // convergedWL checks that every live node is up and applied the same
-// entries, which record checked entry by entry, and returns them. A
-// cluster that lost its quorum cannot bring a node that is behind up to
-// date: it returns every live node, whatever it applied.
+// entries, which record checked entry by entry, to the same state, and
+// returns them. record compares each entry's bytes and the key changes it
+// made, and the whole state only where another node took a checkpoint: a
+// lease or a compaction applied otherwise between two went unseen, and so
+// did one past the last (#1042's review). So the frozen nodes that applied
+// the log to the same index must hold the same state (sameStates), with or
+// without a quorum. A cluster that lost its quorum cannot bring a node that
+// is behind up to date: it returns every live node, whatever it applied.
 func (s *Sim) convergedWL() ([]*node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,6 +169,9 @@ func (s *Sim) convergedWL() ([]*node, error) {
 		if n.proc == nil {
 			return nil, fmt.Errorf("node %d is down at the end", n.id)
 		}
+	}
+	if err := sameStates(live); err != nil {
+		return nil, err
 	}
 	if s.quorumLostAt > 0 {
 		return live, nil
@@ -180,6 +189,48 @@ func (s *Sim) convergedWL() ([]*node, error) {
 		return nil, fmt.Errorf("the record of committed entries has only the hash of entry %d", first.Applied)
 	}
 	return live, nil
+}
+
+// sameStates checks that the running nodes, frozen, that applied the log
+// to the same index hold the same state (wl.TurnState.State). A running
+// node that applied an entry publishes its store at every turn's end,
+// one a snapshot installed included, so one with none is an error, not a
+// node to skip.
+func sameStates(nodes []*node) error {
+	var running []*node
+	for _, n := range nodes {
+		if n.out() || n.proc == nil {
+			continue
+		}
+		if t := n.proc.wl.turn; t.Applied > 0 && t.State == nil {
+			return fmt.Errorf("node %d applied %d entries and published no state", n.id, t.Applied)
+		}
+		running = append(running, n)
+	}
+	var err error
+	// Aside: the state hash ranges over the store's maps, which in gosim
+	// draw from the run's random stream; drawn here, every later choice of
+	// the run, and its trace, would change.
+	simrun.Aside(func() {
+		for i, a := range running {
+			ta := a.proc.wl.turn
+			if ta.Applied == 0 {
+				continue
+			}
+			for _, b := range running[:i] {
+				if tb := b.proc.wl.turn; tb.Applied == ta.Applied {
+					if ta.State() != tb.State() {
+						err = fmt.Errorf("node %d and node %d applied the log to index %d and hold different states", a.id, b.id, ta.Applied)
+					}
+					break
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	return err
 }
 
 // finalReads reads every key of each live node at revision rev, which
