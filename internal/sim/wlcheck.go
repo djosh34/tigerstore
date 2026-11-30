@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
@@ -152,9 +153,14 @@ func wlOps(data []byte) ([]proto.Message, error) {
 }
 
 // convergedWL checks that every live node is up and applied the same
-// entries, which record checked entry by entry, and returns them. A
-// cluster that lost its quorum cannot bring a node that is behind up to
-// date: it returns every live node, whatever it applied.
+// entries, which record checked entry by entry, to the same state, and
+// returns them. record compares each entry's bytes and the key changes it
+// made, and the whole state only where another node took a checkpoint: a
+// lease or a compaction applied otherwise between two went unseen, and so
+// did one past the last (#1042's review). So the frozen nodes, at the same
+// applied index, must hold the same state (wl.TurnState.State). A cluster
+// that lost its quorum cannot bring a node that is behind up to date: it
+// returns every live node, whatever it applied.
 func (s *Sim) convergedWL() ([]*node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -172,6 +178,24 @@ func (s *Sim) convergedWL() ([]*node, error) {
 		if t := n.proc.wl.turn; t.Applied != first.Applied || t.Rev != first.Rev {
 			return nil, fmt.Errorf("node %d applied %d entries to revision %d, node %d applied %d to revision %d",
 				n.id, t.Applied, t.Rev, live[0].id, first.Applied, first.Rev)
+		}
+	}
+	if first.State != nil {
+		// Aside: the state hash ranges over the store's maps, which in
+		// gosim draw from the run's random stream; drawn here, every later
+		// choice of the run, and its trace, would change.
+		var differs *node
+		simrun.Aside(func() {
+			want := first.State()
+			for _, n := range live[1:] {
+				if st := n.proc.wl.turn.State; st != nil && st() != want {
+					differs = n
+					return
+				}
+			}
+		})
+		if differs != nil {
+			return nil, fmt.Errorf("node %d and node %d applied the log to index %d and hold different states", differs.id, live[0].id, first.Applied)
 		}
 	}
 	if r, ok := s.log.get(first.Applied); first.Applied > 0 && !ok {

@@ -244,11 +244,13 @@ func (tc *testCluster) stop(t testing.TB) {
 func init() { testNodes = &sync.Map{} }
 
 // checkStates fails t if two members, stopped, applied the log to the same
-// index and hold different states: the same log gives every member the
-// same store (store.stateHash, which the simulator takes of every apply
-// too). A test hook held a member's applies as they were, the ring wrote
-// over them, and the member skipped them as no batch: 876 Txns fewer than
-// its peers at the same applied index, which no check saw (#1042).
+// index and hold different states (store.stateHash): the same log gives
+// every member the same store, its keys and their history, its leases
+// and its compaction. A test hook held a member's applies as they were,
+// the ring wrote over them, and the member skipped them as no batch: 876
+// Txns fewer than its peers at the same applied index, which no check saw
+// (#1042). The simulator's runs check the same at their end
+// (Sim.convergedWL).
 func (tc *testCluster) checkStates(t testing.TB) {
 	t.Helper()
 	type state struct {
@@ -259,12 +261,12 @@ func (tc *testCluster) checkStates(t testing.TB) {
 	at := map[uint64]state{}
 	for i := range tc.ids {
 		v, ok := testNodes.Load(tc.dataDir(i))
-		if !ok || tc.cancels[i] != nil {
+		if !ok {
 			continue
 		}
 		testNodes.Delete(tc.dataDir(i))
 		n := v.(*node)
-		if n.st == nil || n.applied == 0 {
+		if n.applied == 0 {
 			continue
 		}
 		h := n.st.stateHash()
