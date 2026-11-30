@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
@@ -40,8 +41,15 @@ const maxApplyGap = 5000
 // the history of its committed entries not yet applied, may each hold:
 // tablesMargin over the voters and one more.
 func (n *node) tablesShare() int64 {
+	if s := testShare.Load(); s > 0 {
+		return s
+	}
 	return tablesMargin / int64(max(n.voters(), 1)+1)
 }
+
+// testShare, if set, is a test's share in place of tablesShare's: a
+// smaller one, for floods of fewer clients under -race.
+var testShare atomic.Int64
 
 // tooManyInFlight reports whether a write growing the tables by grow is
 // refused as too many requests: the growth this node holds for its writes
