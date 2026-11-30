@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
@@ -199,10 +200,12 @@ func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
 			break
 		}
 	}
-	before := w.off
+	// What was durable before the kick: the helper may make more durable
+	// before the check below reads it (#977's review).
+	before, done := w.off, w.done.Load()
 	w.kick()
-	if w.off != before+markLen || w.claimed != w.done.Load() {
-		t.Fatalf("the sync of a full stage wrote %d bytes after the records, claimed %d of %d durable; want its mark, %d bytes", w.off-before, w.claimed, w.done.Load(), markLen)
+	if w.off != before+markLen || w.claimed != done {
+		t.Fatalf("the sync of a full stage wrote %d bytes after the records, claimed %d of %d durable; want its mark, %d bytes", w.off-before, w.claimed, done, markLen)
 	}
 	syncWAL(t, w)
 }
@@ -251,11 +254,18 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 		}
 	}
 	syncWAL(t, w)
-	w.close()
-	files, err := filepath.Glob(filepath.Join(dir, "*.seg"))
-	if err != nil {
-		t.Fatal(err)
+	// The segments ahead are made off the helper: wait for them before
+	// the close stops it (#977's review).
+	var files []string
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if files, err = filepath.Glob(filepath.Join(dir, "*.seg")); err != nil {
+			t.Fatal(err)
+		}
+		if len(files) >= 3 || time.Now().After(deadline) {
+			break
+		}
 	}
+	w.close()
 	if len(files) < 3 {
 		t.Fatalf("the ring has %d segments made, want the one written and the two made ahead", len(files))
 	}
@@ -346,7 +356,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	}
 	w.close()
 	markRoom = markLen
-	if got := readMarked(sysEnv{}, dir, 2); got != 0 {
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != 0 {
 		t.Fatalf("the marked file says this binary wrote from %d, want 0, run 1's", got)
 	}
 	read, write := segs(t, dir)
@@ -436,7 +446,7 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	}
 	syncWAL(t, w)
 	w.close()
-	if got := readMarked(sysEnv{}, dir, 2); got != from {
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != from {
 		t.Fatalf("the marked file says this binary wrote from %d, want %d", got, from)
 	}
 	read, write := segs(t, dir)
@@ -449,6 +459,95 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	for _, run := range []uint64{2, 9} {
 		if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil); !errors.Is(err, ErrCorruptLog) {
 			t.Fatalf("start %d: %v, want %v", run, err, ErrCorruptLog)
+		}
+	}
+}
+
+// A crash that loses the mark of a run's last sync leaves that run's last
+// records claimed by no mark. The next run's first mark is the first to
+// claim them, and may lie more than two stages past one of them. So a
+// start's bound is its own recovered end: a record before it that does
+// not check is read to the ring's end, and found claimed, as main's is.
+// Bounded from the first run's start, the damage read as a torn tail, and
+// the start cut the log there, with entries a mark had claimed (#977's
+// review).
+func TestARunWhoseLastMarkACrashLostIsReadToItsEnd(t *testing.T) {
+	// A stage of many blocks, so that three syncs' records lie past two
+	// stages from the first of them.
+	const stage = 64 << 10
+	wasSeg, wasStage, wasChunk := segSize, maxStage, segChunk
+	segSize, maxStage, segChunk = 256<<10, func() int64 { return stage }, 1<<10
+	t.Cleanup(func() { segSize, maxStage, segChunk = wasSeg, wasStage, wasChunk })
+	dir := t.TempDir()
+	// Run 1: a full stage, synced, whose mark claims only what was durable
+	// before it; then another, whose sync's mark the crash loses.
+	w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.write([]*pb.Entry{testEntry(1, 1, strings.Repeat("a", 100))}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := w.offs[0] - walEntHdr
+	fullStage(t, w, 2)
+	syncWAL(t, w)
+	fullStage(t, w, 3)
+	lost := w.off
+	syncWAL(t, w)
+	if w.off-lost != markLen {
+		t.Fatalf("run 1's last sync wrote %d bytes after its records, want its mark, %d", w.off-lost, markLen)
+	}
+	w.close()
+	read, write := segs(t, dir)
+	bs := read()
+	for o := lost; o < lost+markLen; o++ {
+		bs[o/segSize][o%segSize] = 0
+	}
+	write(bs)
+	// Run 2 recovers to where the lost mark began, and writes a stage more:
+	// its first mark is the first to claim record a.
+	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.off != lost {
+		t.Fatalf("run 2 recovered to %d, want %d, where run 1's lost mark began", w.off, lost)
+	}
+	fullStage(t, w, 4)
+	syncWAL(t, w)
+	if w.claimed <= a || w.off-a <= 2*maxStage()+markLen {
+		t.Fatalf("the first mark that claims the record at %d ends at %d, claiming to %d: not past two stages", a, w.off, w.claimed)
+	}
+	w.close()
+	if got, err := readMarked(sysEnv{}, dir, 3); err != nil || got != lost {
+		t.Errorf("the marked file bounds start 3 from %d, %v; want run 2's start, %d", got, err, lost)
+	}
+	bs = read()
+	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
+	write(bs)
+	if _, err := scanWAL(sysEnv{}, dir, 0, nil); !errors.Is(err, ErrCorruptLog) {
+		t.Fatalf("the whole ring read: %v, want %v", err, ErrCorruptLog)
+	}
+	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 3, nil)
+	if err == nil {
+		w.close()
+	}
+	if !errors.Is(err, ErrCorruptLog) {
+		t.Fatalf("start 3: %v, want %v: the damaged record, which run 2's mark claims, was cut as a torn tail", err, ErrCorruptLog)
+	}
+}
+
+// fullStage writes entries of a block into w's stage until it takes no
+// more, with the room for a sync's mark this binary keeps.
+func fullStage(t *testing.T, w *wal, index uint64) {
+	t.Helper()
+	for n := 0; ; n++ {
+		err := w.write([]*pb.Entry{testEntry(index, 1, strings.Repeat("f", block-walEntHdr))}, nil)
+		if errors.Is(err, errStageFull) && n > 0 {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -318,7 +318,9 @@ var markRoom int64 = markLen
 // next sync's mark, within two stages (#915's write order, on the issue).
 // Before bounded, a binary before #915's may have written the log, whose
 // syncs left out their marks in a stage too full for them, any number in
-// a row: they are read to the ring's end (marked).
+// a row; and a run before the last start may have lost its last sync's
+// mark in a crash, so that the next run's first mark claims its last
+// records from further on: they are read to the ring's end (marked).
 func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
@@ -354,7 +356,7 @@ func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *s
 		return !found
 	}
 	base := k * segSize
-	if err := seg.chunks(at, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
+	if err := seg.chunksTo(at, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
 		if found {
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 		}
@@ -369,7 +371,7 @@ func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *s
 			return err
 		}
 		base := k * segSize
-		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
+		err = next.chunksTo(0, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
 		if cerr := next.close(); err == nil {
 			err = cerr
 		}
@@ -733,23 +735,33 @@ func (n *node) ckptEvery() int64 {
 // ring's end, as before #915.
 const markedFile = "marked"
 
-// readMarked returns from where on the log in dir was written by this
-// binary, for start run, or math.MaxInt64 if the marked file is not the
-// run before's, or is missing or does not check.
-func readMarked(sys sysEnv, dir string, run uint64) int64 {
+// readMarked returns where the start before run began to write the log in
+// dir, its recovered end, past which every record a crash left whole is
+// claimed by a mark within two stages; or math.MaxInt64 if the marked file
+// is missing, does not check, or is not the run before's. A file it cannot
+// read is an error.
+func readMarked(sys sysEnv, dir string, run uint64) (int64, error) {
 	b, err := sys.readFile(filepath.Join(dir, markedFile))
-	if err != nil || len(b) != 2*8+4 || crc32.Checksum(b[:16], castagnoli) != binary.LittleEndian.Uint32(b[16:]) {
-		return math.MaxInt64
+	if errors.Is(err, os.ErrNotExist) {
+		return math.MaxInt64, nil
+	}
+	if err != nil {
+		// Not an absence: the start fails, as readRing's does (#977's
+		// review), and does not write over a file it could not read.
+		return 0, err
+	}
+	if len(b) != 2*8+4 || crc32.Checksum(b[:16], castagnoli) != binary.LittleEndian.Uint32(b[16:]) {
+		return math.MaxInt64, nil
 	}
 	from, was := int64(binary.LittleEndian.Uint64(b)), binary.LittleEndian.Uint64(b[8:])
 	if was+1 != run || from < 0 {
-		return math.MaxInt64
+		return math.MaxInt64, nil
 	}
-	return from
+	return from, nil
 }
 
-// writeMarked writes the marked file of the log in dir: from from on, run
-// run and those before it since wrote it. It is renamed into place, and
+// writeMarked writes the marked file of the log in dir: start run, of this
+// binary, begins to write the log at from. It is renamed into place, and
 // the directory synced.
 func writeMarked(sys sysEnv, dir string, from int64, run uint64) error {
 	b := binary.LittleEndian.AppendUint64(nil, uint64(from))

@@ -284,15 +284,22 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	}
 	bounded := int64(math.MaxInt64)
 	if info != nil && run > 0 {
-		bounded = readMarked(sys, dir, run)
+		if bounded, err = readMarked(sys, dir, run); err != nil {
+			return nil, fmt.Errorf("read the log's marked file: %w", err)
+		}
 	}
 	end, err := scanWALBounded(sys, dir, from, bounded, fn)
 	if err != nil {
 		return nil, err
 	}
 	if info != nil && run > 0 {
-		// Durably before this run writes the log.
-		if err := writeMarked(sys, dir, min(bounded, end), run); err != nil {
+		// Durably before this run writes the log. The bound is this
+		// start's end, not the earliest of this binary's: a crash may have
+		// lost the mark of the last run's last sync, and then this run's
+		// first mark is the first to claim that run's last records. It may
+		// lie more than two stages past one of them, so before this end the
+		// check reads to the ring's end (#977's review).
+		if err := writeMarked(sys, dir, end, run); err != nil {
 			return nil, fmt.Errorf("write the log's marked file: %w", err)
 		}
 	}
@@ -1288,9 +1295,16 @@ func openSeg(sys sysEnv, dir string, k int64) (*segFile, error) {
 // in buf, which it reuses, each with where it starts in the segment, until
 // fn returns false or the segment ends.
 func (s *segFile) chunks(at int64, buf []byte, fn func(p []byte, at int64) bool) error {
-	p := buf[:min(int64(len(buf)), max(s.size-at, 0))]
-	for at < s.size {
-		n := min(int64(len(p)), s.size-at)
+	return s.chunksTo(at, s.size, buf, fn)
+}
+
+// chunksTo is chunks, reading nothing at or past stop: a read past what
+// its caller checks could only fail it (#977's review).
+func (s *segFile) chunksTo(at, stop int64, buf []byte, fn func(p []byte, at int64) bool) error {
+	stop = min(stop, s.size)
+	p := buf[:min(int64(len(buf)), max(stop-at, 0))]
+	for at < stop {
+		n := min(int64(len(p)), stop-at)
 		if _, err := s.f.ReadAt(p[:n], at); err != nil {
 			return fmt.Errorf("read the log at %d: %w", at, err)
 		}
