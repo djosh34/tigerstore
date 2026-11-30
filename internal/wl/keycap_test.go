@@ -688,7 +688,9 @@ func TestADeleteThenAPutOfALiveKeyGrowsTwoHistoryEntries(t *testing.T) {
 	st, l := newTestStore(t)
 	t.Cleanup(func() { _ = st.close() })
 	putValue(t, st, l, "/registry/pods/default/a", "v")
-	putValue(t, st, l, "/registry/pods/default/b", "v")
+	// Another key, in a directory of its own: the key's directory holds
+	// the key alone, so a put that made it again would show.
+	putValue(t, st, l, "/registry/configmaps/kube-system/b", "v")
 	if g := growthOf(st, kPut, putOf("/registry/pods/default/a", "w")); g != 0 {
 		t.Fatalf("a put of the live key, admitted behind its delete, counts %d bytes, want 0 as an update", g)
 	}
