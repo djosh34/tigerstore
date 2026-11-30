@@ -1903,6 +1903,9 @@ const traceLines, diskLines = 3000, 4000
 // n.diskLog. Disk calls run with the lock held.
 func (s *Sim) traceDisk(n *node) {
 	n.disk.Trace = func(format string, args ...any) {
+		if s.now() < 500*Millisecond {
+			simrun.Diagnostic740("DISK %.6f node=%d %s\n", float64(s.now())/float64(Millisecond), n.id, fmt.Sprintf(format, args...))
+		}
 		if len(n.diskLog) == diskLines {
 			n.diskLog = slices.Delete(n.diskLog, 0, diskLines/4)
 		}

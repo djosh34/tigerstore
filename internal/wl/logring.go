@@ -346,6 +346,7 @@ func (w *wal) markIdle(now time.Time) {
 	}
 	w.stats.syncs++
 	w.stats.marks++
+	simrun.Diagnostic740("WALIDLE dir=%s t=%d off=%d dataEnd=%d claimed=%d done=%d\n", w.dir, now.UnixNano(), w.off, w.dataEnd, w.claimed, w.done.Load())
 	w.want.Store(w.off)
 	// The mark's sync takes what a sync deferred waited for, a leader's
 	// commits skipped (kick): that one ends here, or the loop would wake
