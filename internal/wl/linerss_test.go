@@ -18,6 +18,7 @@ import (
 	"unsafe"
 
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	clientv3 "go.etcd.io/etcd/client/v3"
 	"golang.org/x/sys/unix"
 )
 
@@ -81,7 +82,7 @@ func TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget(t *testing.T) {
 }
 
 func lineRSSChild(t *testing.T) {
-	var tables, line, slabTop, slabLimit, goLive atomic.Int64
+	var tables, line, alarmLine, slabTop, slabLimit, goLive atomic.Int64
 	var rings atomic.Pointer[[][]byte]
 	hook := func(n *node, _ uint8, _ []byte) {
 		if rings.Load() == nil {
@@ -89,6 +90,7 @@ func lineRSSChild(t *testing.T) {
 		}
 		tables.Store(n.st.tableBytes())
 		line.Store(tablesLineOf(n.st.budget, n.lineFollowers()))
+		alarmLine.Store(n.tablesLine())
 		slabTop.Store(int64(n.st.slab.top))
 		slabLimit.Store(n.st.limit)
 		goLive.Store(n.st.goLive)
@@ -124,17 +126,23 @@ func lineRSSChild(t *testing.T) {
 		return
 	}
 	atCap := tables.Load()
-	// Updates take the tables past the cap, to the line: each keeps the
-	// state it replaced in the history.
+	// Updates take the tables past the cap, to the alarm's line (#1038):
+	// each keeps the state it replaced in the history. The alarm, raised
+	// there, refuses them with NOSPACE, which ends the fill.
 	var updates atomic.Int64
 	for g := range 32 {
 		wg.Go(func() {
-			for i := 0; ctx.Err() == nil && tables.Load() < line.Load(); i++ {
-				if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", g, i%1000), value); err != nil {
+			for i := 0; ctx.Err() == nil && tables.Load() < alarmLine.Load(); i++ {
+				_, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", g, i%1000), value)
+				switch {
+				case err == nil:
+					updates.Add(1)
+				case errors.Is(err, rpctypes.ErrGRPCNoSpace), strings.Contains(err.Error(), "database space exceeded"):
+					return
+				default:
 					t.Errorf("client %d's update %d: %v", g, i, err)
 					return
 				}
-				updates.Add(1)
 			}
 		})
 	}
@@ -179,18 +187,14 @@ func lineRSSChild(t *testing.T) {
 		ballast, held = append(ballast, b), held+step
 		runtime.GC()
 		for i := range 8 {
-			if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", i%32, i), value); err != nil {
-				t.Fatal(err)
-			}
+			putOrRead(ctx, t, cli, fmt.Sprintf("/line/%02d/%08d", i%32, i), value)
 		}
 		time.Sleep(120 * time.Millisecond)
 	}
 	var most, anon, file, goMapped, goObjects int64
 	deadline := time.Now().Add(20 * time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
-		if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", i%32, i%1000), value); err != nil {
-			t.Fatal(err)
-		}
+		putOrRead(ctx, t, cli, fmt.Sprintf("/line/%02d/%08d", i%32, i%1000), value)
 		if a, f := rssParts(t); time.Until(deadline) < 10*time.Second && a > anon {
 			anon, file, most = a, f, residentBytes()
 			s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}}
@@ -200,10 +204,10 @@ func lineRSSChild(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	runtime.KeepAlive(ballast)
-	t.Logf("budget %d MiB: %d keys to the cap (tables %d MiB), %d updates to the line, tables %d of %d MiB; buffers at their worst: %d MiB mapped (the rings and stage resident %d MiB, the test's %d MiB), %d MiB more on Go's heap; Go's live heap %d MiB, the slab's top %d MiB and limit %d MiB; the most anonymous resident %d KiB (%+d KiB from the budget), of it Go's runtime %d MiB (objects %d MiB); file-backed resident %d MiB, %d MiB resident in all",
-		lineRSSBudget>>20, keys.Load(), atCap>>20, updates.Load(), tables.Load()>>20, line.Load()>>20, mapped>>20, ringsResident>>20, int64(len(mem))>>20, heap>>20, goLive.Load()>>20, slabTop.Load()>>20, slabLimit.Load()>>20, anon>>10, (anon-lineRSSBudget)>>10, goMapped>>20, goObjects>>20, file>>20, most>>20)
-	if tables.Load() < line.Load() {
-		t.Fatalf("the tables reached %d bytes, short of the line %d", tables.Load(), line.Load())
+	t.Logf("budget %d MiB: %d keys to the cap (tables %d MiB), %d updates to the alarm's line, tables %d bytes against the alarm's line %d and the line %d; buffers at their worst: %d MiB mapped (the rings and stage resident %d MiB, the test's %d MiB), %d MiB more on Go's heap; Go's live heap %d MiB, the slab's top %d MiB and limit %d MiB; the most anonymous resident %d KiB (%+d KiB from the budget), of it Go's runtime %d MiB (objects %d MiB); file-backed resident %d MiB, %d MiB resident in all",
+		lineRSSBudget>>20, keys.Load(), atCap>>20, updates.Load(), tables.Load(), alarmLine.Load(), line.Load(), mapped>>20, ringsResident>>20, int64(len(mem))>>20, heap>>20, goLive.Load()>>20, slabTop.Load()>>20, slabLimit.Load()>>20, anon>>10, (anon-lineRSSBudget)>>10, goMapped>>20, goObjects>>20, file>>20, most>>20)
+	if tables.Load() < alarmLine.Load() {
+		t.Fatalf("the tables reached %d bytes, short of the alarm's line %d", tables.Load(), alarmLine.Load())
 	}
 	// The budget counts what the node maps and allocates, not its
 	// binary's pages: the file-backed part is left out.
@@ -254,4 +258,18 @@ func rssParts(t *testing.T) (anon, file int64) {
 		}
 	}
 	return anon, file
+}
+
+// putOrRead puts key, or, once the tables' alarm refuses puts with
+// NOSPACE (#1038), reads it, which builds its record in the slab as the
+// put kept it there: the node keeps working its slab at its worst.
+func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, value string) {
+	t.Helper()
+	_, err := cli.Put(ctx, key, value)
+	if err != nil && (errors.Is(err, rpctypes.ErrGRPCNoSpace) || strings.Contains(err.Error(), "database space exceeded")) {
+		_, err = cli.Get(ctx, key)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
