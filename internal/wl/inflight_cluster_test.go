@@ -17,9 +17,9 @@ func shortKey(i int) string { return fmt.Sprintf("h%03d", i%histKeys) }
 
 // slowFlood has clients, spread over clis, each keep a Txn of ops updates
 // of the short keys, with empty values, in flight until each is refused
-// NOSPACE. A refusal as too many requests is waited out. It returns the
-// updates taken, the clients refused NOSPACE, and the refusals as too
-// many requests.
+// NOSPACE. A refusal as too many requests, or a write timed out, is
+// waited out. It returns the updates taken, the clients refused NOSPACE,
+// and the refusals as too many requests and timeouts.
 func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients, ops int) (taken, refused, busy int64) {
 	t.Helper()
 	var tk, rf, bs atomic.Int64
@@ -43,6 +43,11 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				case strings.Contains(err.Error(), "too many requests"):
 					bs.Add(1)
 					time.Sleep(10 * time.Millisecond)
+				case strings.Contains(err.Error(), msgTimeout):
+					// Admitted and not applied in time, as under -race
+					// in CI with the lagging member's applies held: it may
+					// still apply, which the tables measured count.
+					bs.Add(1)
 				default:
 					t.Errorf("client %d's Txn %d: %v", g, i, err)
 					return

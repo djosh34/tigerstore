@@ -3,6 +3,7 @@ package wl
 import (
 	"encoding/binary"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
@@ -95,20 +96,33 @@ func TestTheBacklogCountsTheCommittedPutsNotYetApplied(t *testing.T) {
 }
 
 // A member refuses a write as too many requests once the growth it holds
-// for its writes in flight would pass its share of the margin, but takes
-// a write alone whatever its growth, and one that grows nothing.
+// for its writes in flight would pass what it may hold: far from its line,
+// its share of the room left; near it, its share of the margin. It takes a
+// write alone whatever its growth, and one that grows nothing.
 func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
-	n, _, _ := capNode(t, 0)
+	n, _, _ := capNode(t, 64<<20)
 	share := n.tablesShare()
-	if n.tooManyInFlight(10 * share) {
+	room := n.tablesLine() - n.st.tableBytes()
+	if got := n.inFlightAllowance(); got != room || room <= share {
+		t.Fatalf("far from the line (%d bytes of room, a share of %d), %d may be in flight, want the room", room, share, got)
+	}
+	if n.tooManyInFlight(10 * room) {
 		t.Fatal("a write alone, with nothing held, was refused")
 	}
-	n.capHeld = share - 10
+	n.holdCap(capHold{bytes: room - 10}) // the open batch's
 	if !n.tooManyInFlight(20) {
-		t.Fatalf("a write past the share with %d bytes held was taken", n.capHeld)
+		t.Fatalf("a write past the room with %d bytes in flight was taken", n.heldInFlight())
 	}
 	if n.tooManyInFlight(10) || n.tooManyInFlight(0) {
-		t.Fatal("a write within the share, or growing nothing, was refused")
+		t.Fatal("a write within the room, or growing nothing, was refused")
+	}
+	// Near the line, the share.
+	n.linePinned = n.st.tableBytes() + share/2
+	if got := n.inFlightAllowance(); got != share {
+		t.Fatalf("near the line, %d may be in flight, want the share %d", got, share)
+	}
+	if !n.tooManyInFlight(share) {
+		t.Fatal("near the line, a write past the share was taken")
 	}
 }
 
@@ -126,7 +140,7 @@ func TestAnApplyLagRefusesWrites(t *testing.T) {
 		t.Fatalf("a gap of %d entries took writes", maxApplyGap+1)
 	}
 	n.applied, n.commit = 0, 1
-	puts := int(n.tablesShare()/histEntSize) + 1
+	puts := int(n.inFlightAllowance()/histEntSize) + 1
 	var ops []testOp
 	for range puts {
 		ops = append(ops, testOp{kPut, putOf("/k", "v")})
@@ -134,5 +148,31 @@ func TestAnApplyLagRefusesWrites(t *testing.T) {
 	n.noteBacklog([]*pb.Entry{{Index: new(uint64(1)), Type: pb.EntryNormal.Enum(), Data: testBatch(ops...)}})
 	if !n.applyLags() {
 		t.Fatalf("one entry of %d puts committed and not applied took writes", puts)
+	}
+}
+
+// A refusal as too many requests clears once the batches it waits on time
+// out, whether they apply or not (#1039's ci): a batch whose hold fills the
+// share is proposed and times out without applying. Its hold stays for the
+// key cap, but the share takes the next write. Counted in the share, the
+// hold refused every write after it, and with them the later batch whose
+// apply would have let it go.
+func TestARefusalInFlightClearsOnceItsBatchesTimeOut(t *testing.T) {
+	n, _, _ := capNode(t, 0)
+	n.now = time.Now()
+	share := n.inFlightAllowance()
+	n.holdCap(capHold{bytes: share})
+	n.proposeCap(7)
+	n.proposed = append(n.proposed, proposal{seq: 7, at: n.now})
+	if !n.tooManyInFlight(histEntSize) {
+		t.Fatal("a write past the share held by a batch in flight was taken")
+	}
+	n.now = n.now.Add(requestTimeout)
+	n.expireProposals()
+	if n.capHeld != share {
+		t.Fatalf("the timed-out batch's hold is %d bytes, want %d kept for the key cap", n.capHeld, share)
+	}
+	if n.tooManyInFlight(histEntSize) {
+		t.Fatal("a write was refused for a batch that timed out")
 	}
 }

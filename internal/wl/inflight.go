@@ -26,8 +26,10 @@ import (
 //     a member that lags in applying raises its alarm as the crossing is
 //     committed, not once it applies it: the alarm's entry then lands
 //     past only the writes in flight, which the others' shares hold.
-// With v voters, the others hold at most (v-1) shares and the backlog one
-// more: v shares of tablesMargin/(v+1), within the margin.
+// With v voters, near the line the others hold at most (v-1) shares and
+// the backlog one more: v shares of tablesMargin/(v+1), within the margin.
+// Far from it a member may hold its share of the room left instead
+// (inFlightAllowance), so that bulk loads go on.
 
 // maxApplyGap is etcd v3.7.2's maxGapBetweenApplyAndCommitIndex: how
 // many entries a node's commit index may run ahead of its applied one
@@ -43,20 +45,62 @@ func (n *node) tablesShare() int64 {
 
 // tooManyInFlight reports whether a write growing the tables by grow is
 // refused as too many requests: the growth this node holds for its writes
-// admitted and not yet applied, with grow, would pass its share. With
-// nothing held, a write is taken whatever its growth.
+// in flight (heldInFlight), with grow, would pass what it may hold
+// (inFlightAllowance). With nothing in flight, a write is taken whatever
+// its growth.
 func (n *node) tooManyInFlight(grow int64) bool {
-	return n.tablesLine() != 0 && grow > 0 && n.capHeld > 0 && n.capHeld+grow > n.tablesShare()
+	if n.tablesLine() == 0 || grow <= 0 {
+		return false
+	}
+	held := n.heldInFlight()
+	return held > 0 && held+grow > n.inFlightAllowance()
+}
+
+// inFlightAllowance is the growth this node's writes in flight may hold:
+// its share of the margin, or, far from its line, its share of the room
+// left there, the line less the tables with the history committed and
+// not yet applied, whichever is more. Far from the line the members
+// together hold at most the room; near it, v shares of the margin. The
+// share alone, 1 MiB with three voters, refused the k8s bench's bulk load
+// as too many requests (#1039's quick bench).
+func (n *node) inFlightAllowance() int64 {
+	room := n.tablesLine() - n.st.tablesAfter(0, n.backlogPushes(), 0)
+	return max(n.tablesShare(), room/int64(max(n.voters(), 1)))
+}
+
+// heldInFlight is the growth this node holds for its writes in flight: the
+// open batch's, and that of each batch proposed and not yet applied,
+// failed or timed out. A batch that timed out keeps its hold in capHeld,
+// for the key cap, as it may still apply after a leader change; it leaves
+// the share. Counted there, it held the share until a later batch of this
+// node applied, which the share it held refused: under -race in CI, a
+// follower's first batches timed out, and every client of it after was
+// refused for good (#1039's ci). So a refusal here clears within
+// requestTimeout of the batches it waits on, whether they apply or not.
+func (n *node) heldInFlight() int64 {
+	held := n.capBatch.bytes
+	i := 0
+	for _, h := range n.capHolds {
+		for i < len(n.proposed) && n.proposed[i].seq < h.seq {
+			i++
+		}
+		if i < len(n.proposed) && n.proposed[i].seq == h.seq {
+			held += h.bytes
+		}
+	}
+	return held
 }
 
 // applyLags reports whether this node's applies lag so far behind its
 // commit that it refuses writes as too many requests: by maxApplyGap
-// entries, as etcd does, or, with a line, by history past its share.
+// entries, as etcd does, or, with a line, by history past what it may
+// hold in flight (inFlightAllowance): near the line its share, far from
+// it its share of the room left, so that a bulk load's backlog goes on.
 func (n *node) applyLags() bool {
 	if n.commit > n.applied+maxApplyGap {
 		return true
 	}
-	return n.tablesLine() != 0 && n.backlogPushes()*histEntSize > n.tablesShare()
+	return n.tablesLine() != 0 && n.backlogPushes()*histEntSize > n.inFlightAllowance()
 }
 
 // histEntSize is a history entry's size.
