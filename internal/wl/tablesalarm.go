@@ -21,10 +21,14 @@ import (
 // The alarm refuses puts, lease grants and Txns that put on every node
 // from its entry in the log on (noSpaceForbids), so a member with a
 // smaller budget than the others stops the writes they admit. Deletes and
-// compactions go on: a compaction's trim frees history entries, the
-// count, of entries in use, comes down, and a disarm clears the alarm. A
-// node still past the line raises it again at its next check, as etcd
-// raises it at its next write over the quota.
+// compactions go on. The tables stay resident at their high-water marks,
+// which tableBytes counts, so a compaction does not bring the count down:
+// its trim frees history entries, which updates take again before the
+// history grows. So the alarm is raised only past the line with no freed
+// history entry left, and a compaction and a disarm clear it; once
+// updates took every freed entry with the tables still past the line, it
+// is raised again, as etcd raises it at its next write over the quota
+// (#1038's ruling).
 //
 // A node checks after each apply and at the start of its loop, but not
 // while it replays the log it recovered, whose own alarm, if any, is
@@ -75,14 +79,14 @@ func (n *node) admitLine() (int64, uint64) {
 }
 
 // checkTables raises this member's NOSPACE alarm if the store's tables
-// passed its line.
+// passed its line and no freed history entry is left to take.
 func (n *node) checkTables() {
 	st := n.st
 	line := n.tablesLine()
 	if line == 0 || n.applied < n.recoveredCommit || st.trimming {
 		return
 	}
-	if st.tableBytes() > line {
+	if st.tableBytes() > line && st.nfree == 0 {
 		n.raiseNoSpace()
 	}
 }
