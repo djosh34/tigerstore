@@ -822,8 +822,9 @@ func (n *node) ckptEvery() int64 {
 // within a stage from where this binary wrote it on, two where #977's did
 // (ringBound): once this binary has written a lap of the ring, a stage
 // everywhere. Keeping the earliest offsets is safe only because each run's
-// first sync opens with a mark that claims the log its start read: a crash
-// that lost the mark claiming a run's last records leaves the next start's
+// first sync opens with a mark that claims the log its start read: a stop
+// before the sync that writes the mark claiming a run's last records,
+// a crash or a clean close, leaves the next start's
 // log ending at that mark's place, and the next run's first mark goes
 // there, within a stage of them. With the mark last in the sync, as in
 // #977's binary, it could lie further on, and #977 bounded each start from

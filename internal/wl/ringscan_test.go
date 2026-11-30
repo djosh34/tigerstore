@@ -196,7 +196,7 @@ func TestARingScanHoldsAChunkNotASegment(t *testing.T) {
 // A sync always carries its mark: the stage keeps room for it after the
 // records. A write that left less room in the stage than a mark's had
 // the sync after it skip its mark, and a ring's end could then lie past
-// the two stages ringDamaged reads (#915).
+// the bound ringDamaged reads, a stage where marks go first (#915).
 func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
 	was := segSize
 	segSize = 64 << 10
