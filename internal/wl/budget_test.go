@@ -1,9 +1,11 @@
 package wl
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -15,6 +17,7 @@ import (
 
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // The node's bounded buffers, each at its worst (sizes.worst), fit
@@ -90,24 +93,26 @@ func TestTheBuffersFitTheBudget(t *testing.T) {
 	}
 }
 
-// The least budgets of #760's table: a cluster of three keeps 110 MiB,
-// and its members that bootstrap it start with at least 137 MiB, room for
-// a learner as well (startFollowers); a learner that joins them starts at
-// the same 137 MiB. A cluster of seven needs 220 MiB.
+// The least budgets of #760's table, with every peer connection's buffers
+// counted, a frame of the largest peer message on each and a snapshot
+// stream to each (#781): a cluster of three keeps 133 MiB, and its members
+// that bootstrap it start with at least 171 MiB, room for a learner as
+// well (startFollowers); a learner that joins them starts at the same
+// 171 MiB. A cluster of seven needs 293 MiB.
 func TestTheLeastBudgetsAreTheTables(t *testing.T) {
 	for _, c := range []struct {
 		followers int
 		mib       int64
-	}{{1, 83}, {2, 110}, {3, 137}, {4, 164}, {5, 191}, {6, 220}} {
+	}{{1, 94}, {2, 133}, {3, 171}, {4, 211}, {5, 252}, {6, 293}} {
 		if got := leastBudget(c.followers); got != c.mib<<20 {
 			t.Errorf("%d followers: a least budget of %d MiB, want %d MiB", c.followers, got>>20, c.mib)
 		}
 	}
-	if got := leastBudget(startFollowers(3, false)); got != 137<<20 {
-		t.Errorf("three voters start with a least budget of %d MiB, want 137 MiB", got>>20)
+	if got := leastBudget(startFollowers(3, false)); got != 171<<20 {
+		t.Errorf("three voters start with a least budget of %d MiB, want 171 MiB", got>>20)
 	}
-	if got := leastBudget(startFollowers(4, true)); got != 137<<20 {
-		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 137 MiB", got>>20)
+	if got := leastBudget(startFollowers(4, true)); got != 171<<20 {
+		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 171 MiB", got>>20)
 	}
 }
 
@@ -205,5 +210,62 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 	}
 	if r, err := c.MemberList(ctx); err != nil || len(r.Members) != 4 {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
+	}
+}
+
+// A member whose budget does not keep the cluster says so as it applies
+// an add, once: a start replays the entries up to its hard state's
+// commit, which it applied, and logged, before (#781).
+func TestAnAddPastTheBudgetIsLoggedOnceNotAtEachStart(t *testing.T) {
+	n := gateNode(t)
+	n.rn = newTestRawNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	st.setBudget(leastBudget(2), 0) // three members, not four
+	var logged bytes.Buffer
+	n.shell = &logShell{putTimingShell{logger: log.New(&logged, "", 0)}}
+	n.startCommit = 20
+	add := func(id, index uint64) {
+		t.Helper()
+		cc := &pb.ConfChange{Type: pb.ConfChangeAddNode.Enum(), NodeId: new(id), Context: ccContext(0, 0, &member{id: id, peerURLs: []string{fmt.Sprintf("https://10.0.0.%d:2380", id)}})}
+		if err := n.applyConfChange(cc, index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(4, 15) // replayed at the start
+	if logged.Len() != 0 {
+		t.Fatalf("a replayed add logged: %s", logged.String())
+	}
+	add(5, 21) // past the start's commit
+	if !strings.Contains(logged.String(), "does not keep the cluster's 5 members") {
+		t.Fatalf("an add past the budget logged %q", logged.String())
+	}
+}
+
+// logShell is a shell that logs, and has no members to dial.
+type logShell struct{ putTimingShell }
+
+func (s *logShell) membersChanged() {}
+
+// A follower's connections, made as the loop makes them, take no more
+// than worst counts for them (peerSockets) beside the send buffer of its
+// appends: the connection of appends this node dials, the connection of
+// heartbeats, and the two the follower dials, read past their hellos.
+// Each took 1.75 MiB, and worst counted none of the 6 MiB (#781).
+func TestAFollowersConnectionsAreCounted(t *testing.T) {
+	h := &handoff{fd: -1, plain: true}
+	dialed := func(b sockBufs) *sock { return newSockOf(h, &counters{}, b) }
+	accepted := func(b sockBufs) *sock {
+		s := newSock(h, &counters{}) // its hello is read at full size
+		s.resize(b)
+		return s
+	}
+	bufs := func(s *sock) int64 { return int64(cap(s.in) + cap(s.pt) + cap(s.out)) }
+	appends := dialed(sockAppsOut)
+	got := int64(cap(appends.in)+cap(appends.pt)) + bufs(dialed(sockBeats)) + bufs(accepted(sockAppsIn)) + bufs(accepted(sockBeats))
+	t.Logf("a follower's connections take %d bytes beside its appends' send buffer; worst counts %d", got, peerSockets())
+	if got > peerSockets() {
+		t.Fatalf("a follower's connections take %d bytes beside its appends' send buffer, past the %d worst counts", got, peerSockets())
 	}
 }

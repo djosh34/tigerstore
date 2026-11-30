@@ -306,6 +306,7 @@ type node struct {
 	txnWrote     bool       // the Txn applied last put or deleted
 	plantedSubs  int64      // planted bug B09a: the keys the request changed so far
 	plantedSkip  uint64     // planted bug B23: the entry a start's replay skips
+	startCommit  uint64     // its hard state's commit at its start, to which the start replays
 	silent       bool       // a leader on a stalled disk sends its peers nothing (silent.go)
 	extensive    bool
 	quotaBytes   int64

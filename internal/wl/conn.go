@@ -28,6 +28,10 @@ type sock struct {
 	ir, iw int
 	pt     []byte // opened plaintext not yet taken
 	pr, pw int
+	// ptMax is the most a peer's connection lets pt grow to, which
+	// sizes.worst counts (peerSockets), 0 for a client's, which its pool
+	// counts as it grows (ptFit).
+	ptMax int
 
 	out     []byte // sealed records, then the open record
 	ow      int    // bytes of out written already
@@ -62,13 +66,63 @@ const (
 	clientOutBuf = 64 << 10
 )
 
-func newSock(h *handoff, stats *counters) *sock {
+// sockBufs are the sizes a socket's buffers start at: the ciphertext
+// read, the plaintext opened and the send buffer; and the most its
+// plaintext grows to, 0 for no bound (ptFit).
+type sockBufs struct{ in, pt, out, ptMax int }
+
+// framePt is what a peer connection's plaintext holds at most: a frame of
+// the largest peer message, and one TLS record more, which may come
+// before the frame is taken (ptFit).
+const framePt = 4 + maxPeerMsg + maxCipher
+
+// The buffers of a peer's connections, by what each carries, which
+// sizes.worst counts (peerSockets). Heartbeats, votes and the answers to
+// appends are small: a direction that carries only them takes a 64 KiB
+// buffer, which holds a whole TLS record, where every connection took
+// 1.75 MiB and worst counted none (#781).
+var (
+	sockDefault = sockBufs{inBuf, ptBuf, outBuf, 0}
+	sockBeats   = sockBufs{64 << 10, 32 << 10, 64 << 10, 32 << 10} // heartbeats and votes, either way
+	sockAppsOut = sockBufs{64 << 10, 32 << 10, outBuf, 32 << 10}   // sends appends, reads their answers
+	sockAppsIn  = sockBufs{inBuf, ptBuf, 64 << 10, framePt}        // reads appends, sends their answers
+	// A snapshot stream's two ends (#1007's review): the sender's reads
+	// only its ack, and it sends one frame at a time, flushed; the
+	// receiver's sends only its ack, and reads a frame at a time.
+	sockSnapOut = sockBufs{32 << 10, 32 << 10, snapOutBuf, 32 << 10}
+	sockSnapIn  = sockBufs{64 << 10, 32 << 10, 64 << 10, 4 + snapFrame + maxCipher}
+)
+
+// snapOutBuf is what a snapshot stream's sender sends at once: a frame of
+// snapFrame bytes, its TLS records' overhead, and the room the next
+// record asks before it opens (sock.openRec).
+const snapOutBuf = 4 + snapFrame + (snapFrame/maxPlain+2)*(recOverhead+8) + maxPlain + recOverhead + 8
+
+func newSock(h *handoff, stats *counters) *sock { return newSockOf(h, stats, sockDefault) }
+
+// newSockOf makes the socket of h with buffers of sizes b.
+func newSockOf(h *handoff, stats *counters, b sockBufs) *sock {
 	s := &sock{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: stats,
-		in: make([]byte, max(inBuf, len(h.left))), pt: make([]byte, ptBuf), out: make([]byte, 0, outBuf), outBase: outBuf,
+		in: make([]byte, max(b.in, len(h.left))), pt: make([]byte, b.pt), out: make([]byte, 0, b.out), outBase: b.out,
+		ptMax: b.ptMax,
 	}
 	s.iw = copy(s.in, h.left)
 	return s
+}
+
+// resize gives the socket buffers of sizes b, with what they hold read
+// and not yet taken, and a send buffer of b.out from its next flush.
+func (s *sock) resize(b sockBufs) {
+	in := make([]byte, max(b.in, s.iw-s.ir))
+	s.iw, s.ir, s.in = copy(in, s.in[s.ir:s.iw]), 0, in
+	pt := make([]byte, max(b.pt, s.pw-s.pr))
+	s.pw, s.pr, s.pt = copy(pt, s.pt[s.pr:s.pw]), 0, pt
+	s.ptMax = b.ptMax
+	s.outBase = b.out
+	if len(s.out) == s.ow && cap(s.out) > b.out {
+		s.out, s.ow = make([]byte, 0, b.out), 0
+	}
 }
 
 // grow counts n more bytes of what the socket reads in its pool, and
@@ -171,18 +225,8 @@ func (s *sock) open() error {
 			}
 			return errRecord
 		}
-		if len(s.pt)-s.pw < n {
-			if s.pr > 0 {
-				s.pw = copy(s.pt, s.pt[s.pr:s.pw])
-				s.pr = 0
-			}
-			if len(s.pt)-s.pw < n {
-				np := make([]byte, 2*len(s.pt))
-				s.growLoose(len(np) - len(s.pt))
-				s.pw = copy(np, s.pt[s.pr:s.pw])
-				s.pr = 0
-				s.pt = np
-			}
+		if ok, err := s.ptFit(n); err != nil || !ok {
+			return err
 		}
 		body := s.in[s.ir+recHdr : s.ir+recHdr+n]
 		if s.rd.tls12 {
@@ -239,25 +283,63 @@ func postHandshake(m []byte) error {
 	return nil
 }
 
-// takePlain moves what a plain socket read into pt.
+// takePlain moves what a plain socket read into pt: a peer's a record's
+// worth at a time, as its TLS records would come (ptFit).
 func (s *sock) takePlain() error {
-	n := s.iw - s.ir
-	if len(s.pt)-s.pw < n {
-		if s.pr > 0 {
-			s.pw = copy(s.pt, s.pt[s.pr:s.pw])
-			s.pr = 0
+	for s.ir < s.iw {
+		n := s.iw - s.ir
+		if s.ptMax > 0 {
+			n = min(n, maxCipher)
 		}
-		if len(s.pt)-s.pw < n {
-			np := make([]byte, max(2*len(s.pt), s.pw+n))
-			s.growLoose(len(np) - len(s.pt))
-			s.pw = copy(np, s.pt[s.pr:s.pw])
-			s.pr = 0
-			s.pt = np
+		if ok, err := s.ptFit(n); err != nil || !ok {
+			return err
+		}
+		s.pw += copy(s.pt[s.pw:], s.in[s.ir:s.ir+n])
+		s.ir += n
+	}
+	return nil
+}
+
+// errPeerFrame is a peer frame past what its connection holds (ptMax).
+var errPeerFrame = errors.New("a peer frame past what its connection holds")
+
+// ptFit makes room in pt for n more bytes. A client's pt doubles, counted
+// in its pool as it grows. A peer's grows to the frame at its head and a
+// TLS record more, at most ptMax, which sizes.worst counts: doubled, it
+// grew to 4 MiB for a frame of 2 MiB, counted nowhere, and kept it for
+// good (#781's ruling, option B). It reports false while a whole frame
+// holds the room, which the peer's frames take first (peerFrames): the
+// rest is opened then.
+func (s *sock) ptFit(n int) (bool, error) {
+	if len(s.pt)-s.pw >= n {
+		return true, nil
+	}
+	if s.pr > 0 {
+		s.pw = copy(s.pt, s.pt[s.pr:s.pw])
+		s.pr = 0
+	}
+	if len(s.pt)-s.pw >= n {
+		return true, nil
+	}
+	want := max(2*len(s.pt), s.pw+n)
+	if s.ptMax > 0 {
+		want = s.pw + n
+		if s.pw >= 4 {
+			frame := 4 + int(binary.LittleEndian.Uint32(s.pt))
+			if s.pw >= frame {
+				return false, nil
+			}
+			want = max(want, frame+maxCipher)
+		}
+		if want > s.ptMax {
+			return false, errPeerFrame
 		}
 	}
-	s.pw += copy(s.pt[s.pw:], s.in[s.ir:s.iw])
-	s.ir = s.iw
-	return nil
+	np := make([]byte, want)
+	s.growLoose(len(np) - len(s.pt))
+	s.pw = copy(np, s.pt[:s.pw])
+	s.pt = np
+	return true, nil
 }
 
 // room is the plaintext bytes the open record still takes.

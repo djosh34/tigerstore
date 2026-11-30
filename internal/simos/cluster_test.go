@@ -218,17 +218,20 @@ func TestAClusterRunsOnTheSeam(t *testing.T) {
 	}
 }
 
-// A watch catches up through values read off the loop when one turn's
-// catch-up needs more of them than the loop keeps (fetchedMax, a
-// thirty-second of the budget), with a page cache that never holds them,
-// as one under pressure: here 300 values of history, 9.4 MiB, past the
-// 4.5 MiB a budget of 144 MiB keeps, above the least three nodes start
-// with (#760). Trimmed before the watch caught up, the
-// values it needed went, it fetched them again, and the trim took them
-// again, turn after turn, for good (#689's area-3 review).
+// A watch catches up through values read off the loop, with a page cache
+// that never holds them, as one under pressure: here 300 values of
+// history, 9.4 MiB, past the 5.5 MiB a budget of 176 MiB keeps of them
+// (fetchedMax), above the 171 MiB three nodes start with (#760, #781). One turn
+// of a lone watch's catch-up reads at most syncBytes, within what the
+// loop keeps, so no fetch here passes fetchedMax (#781): one that does,
+// of several readers' values, is wl's
+// TestAFetchPastWhatTheLoopKeepsMovesAWatchOn. Trimmed before the watch
+// caught up, the values it needed went, it fetched them again, and the
+// trim took them again, turn after turn, for good (#689's area-3
+// review).
 func TestAWatchCatchesUpWithAPageCacheThatHoldsNothing(t *testing.T) {
 	c := newSimCluster(t)
-	c.budget = 144 << 20
+	c.budget = 176 << 20
 	for i := range 3 {
 		c.start(t, i)
 	}

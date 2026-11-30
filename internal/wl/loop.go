@@ -268,6 +268,7 @@ func run(ctx context.Context, cfg Config) error {
 		hs.Commit = new(n.storage.snapIndex)
 	}
 	n.term, n.commit = n.storage.hs.GetTerm(), n.storage.hs.GetCommit()
+	n.startCommit = n.commit
 	// Every entry the log holds past the commit has its commit synced
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()
@@ -907,7 +908,11 @@ func (l *loop) takeHandoffs() {
 				l.free = append(l.free, idx)
 				continue
 			}
-			p := &peerOut{sock: *newSock(h, &n.stats), peer: h.peer, beat: h.beat}
+			bufs := sockAppsOut
+			if h.beat {
+				bufs = sockBeats
+			}
+			p := &peerOut{sock: *newSockOf(h, &n.stats, bufs), peer: h.peer, beat: h.beat}
 			p.sent = &n.metrics.peerSent
 			n.socks[idx] = p
 			s = &p.sock
@@ -1067,6 +1072,15 @@ func (l *loop) input(idx int, hup bool) {
 			}
 		case *peerIn:
 			err = n.peerFrames(v)
+			// Records left unopened while a whole frame held the room
+			// (ptFit), opened now that it went.
+			for err == nil && s.iw > s.ir {
+				ir := s.ir
+				if err = s.open(); err != nil || s.ir == ir {
+					break
+				}
+				err = n.peerFrames(v)
+			}
 		case *peerOut:
 			// Nothing comes back on an outgoing peer connection but the
 			// notice that this node was removed, which names the member

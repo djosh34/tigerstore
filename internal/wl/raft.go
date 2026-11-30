@@ -665,6 +665,11 @@ func (n *node) sendPeer(m *pb.Message) {
 	if n.onBeats(m, p) {
 		if b := n.beatsOut[m.GetTo()]; b != nil && !b.dead {
 			p = b
+			if t := m.GetType(); (t == pb.MsgHeartbeat || t == pb.MsgHeartbeatResp) && len(p.out)-p.ow > sockBeats.out {
+				// Past the send buffer worst counts for it (peerSockets):
+				// Raft sends another at its next tick (#1007's review).
+				return
+			}
 		}
 	}
 	if p == nil || p.dead {
@@ -1026,6 +1031,13 @@ func (n *node) sendBatch(data []byte) {
 	}
 	for id, p := range n.peersOut {
 		if id == n.lead || p.dead {
+			continue
+		}
+		if int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
+			// A peer that takes less than it is sent gets no batch, as it
+			// gets no append (send): the leader's append carries it
+			// instead. Sent regardless, one slow peer's batches piled up
+			// past its backlog, which sizes.worst counts (#781).
 			continue
 		}
 		var h [4 + batchFrameHdr]byte

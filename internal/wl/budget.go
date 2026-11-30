@@ -75,9 +75,24 @@ func sizeFor(budget int64) sizes {
 func (z sizes) worst(budget int64, followers int) int64 {
 	// A send buffer grows to at most four times what waits in it, its
 	// backlog and one message on top (sock.openRec).
-	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8)
+	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8 + peerSockets())
 	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + z.reserve() + fetchedMax(budget)
 	return z.mapped() + heap + heap/4
+}
+
+// peerSockets is what a follower's connections take besides the send
+// buffer of its appends, which worst counts apart: that connection's read
+// buffers, the connection of heartbeats this node dials to it, and the two
+// it dials to this node (sockBufs). Left out, about 6 MiB a follower went
+// past the budget its least kept (#781).
+func peerSockets() int64 {
+	pt := func(b sockBufs) int64 { return int64(max(b.pt, b.ptMax)) }
+	all := func(b sockBufs) int64 { return int64(b.in+b.out) + pt(b) }
+	// A leader sends each follower at most one snapshot stream, its
+	// chunk's buffer besides (streamSnapshot); a follower receives one, of
+	// less than one stream sent (sockSnapIn), and sends none.
+	snapshot := all(sockSnapOut) + snapFrame
+	return int64(sockAppsOut.in) + pt(sockAppsOut) + 2*all(sockBeats) + all(sockAppsIn) + snapshot
 }
 
 // keeps reports whether a node with budget bytes keeps it with followers:
@@ -89,13 +104,14 @@ func keeps(budget int64, followers int) bool {
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 110 MiB for a cluster of three. For up to 8 followers
+// with followers: 133 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.
 // The send buffers' floors, a backlog and a message of each follower's,
-// do not shrink with the budget, so each follower more needs about 28 MiB
-// more (#760).
+// and each follower's connections, a frame of the largest peer message
+// on its appends', do not shrink with the budget, so each follower more
+// needs about 40 MiB more (#760, #781).
 func leastBudget(followers int) int64 {
 	b := int64(1 << 20)
 	for !keeps(b, followers) {
