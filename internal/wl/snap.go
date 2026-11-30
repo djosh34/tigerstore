@@ -166,7 +166,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 	st.log = old.log
 	st.goLive = old.goLive
 	st.slabCap = old.slabCap
-	st.arenaMoves = old.arenaMoves
+	st.arenaMoves, st.histMoves = old.arenaMoves, old.histMoves
 	st.setBudget(old.budget, old.mapped)
 	if !keepOld {
 		// Go's limit follows the new store's tables as they grow, as at
