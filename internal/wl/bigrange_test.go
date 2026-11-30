@@ -25,7 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// A range with no limit that matches four times the node's budget
+// A range with no limit that matches more than three times the node's budget
 // returns every key and value, as etcd's does, while the node stays
 // within its budget (#721, ruled: keep etcd's semantics and keep the
 // budget); and a watch that catches up through as much does too
@@ -35,13 +35,13 @@ import (
 // one turn, and its fetch read every value at once; the watch's catch-up
 // fetched every value of the 384 changes at once too.
 func TestALargeRangeAndCatchUpStayWithinTheBudget(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	const keys, size = 384, 1 << 20 // four times the budget
+	const keys, size = 384, 1 << 20 // more than three times the budget
 	value := func(i int) string { return fmt.Sprintf("%04d", i) + strings.Repeat("v", size-4) }
 	for i := range keys {
 		if _, err := c.Put(ctx, fmt.Sprintf("/big/%04d", i), value(i)); err != nil {
@@ -309,9 +309,9 @@ func (p *rangeParser) add(b []byte) error {
 // cut to the limit, with the count of the whole range and more; keys
 // only; at a past revision while writes go on; and a RangeStream in
 // etcd's chunks. Each reply here is past what the node builds at once on
-// a budget of 96 MiB.
+// one member's least budget.
 func TestALargeRangeAnswersAsEtcdDoes(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
@@ -527,7 +527,7 @@ func (s pbKVSort) Less(i, j int) bool {
 //
 // A refused reply reads none of its values: the node loads none back.
 func TestTheRepliesBuiltAtOnceAreBounded(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
