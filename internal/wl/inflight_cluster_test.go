@@ -27,13 +27,11 @@ func floodClients() int {
 	return 4096
 }
 
-// starveAfter is how long a node may go with no write of a flood's
-// clients through it taken and none refused NOSPACE, through refusals as
-// too many requests, timeouts and elections, before its clients count as
-// starved: a refusal that never clears fails the test, not waits it out.
-// Per node, not per client: fewer Txns fit below the line than there are
-// clients, so many take nothing until the alarm refuses them, while the
-// stuck refusal (#1039's ci) stopped every client of a node.
+// starveAfter is how long a flood's client may go with no write taken
+// and none refused NOSPACE, through refusals as too many requests,
+// timeouts and elections, before it counts as starved: a refusal that
+// never clears fails the test, not waits it out. Once the alarm is up,
+// every client is told NOSPACE at its next write (refuseBusy).
 const starveAfter = 30 * time.Second
 
 // flood is what a slow flood's clients saw.
@@ -53,25 +51,18 @@ const floodOps = 128
 // slowFlood has clients, spread over clis, each keep a Txn of floodOps updates
 // of the short keys, with empty values, in flight until each is refused
 // NOSPACE. A refusal as too many requests, a write timed out and an
-// answer of no leader are waited out, but once no client through one of
-// clis had a write taken or refused NOSPACE for starveAfter, its clients
-// are starved, and stop.
+// answer of no leader are waited out, but a client that goes starveAfter
+// with nothing taken and no NOSPACE is starved, and stops.
 func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients int) *flood {
 	t.Helper()
 	f := &flood{}
-	// progress is when a write through each of clis was last answered,
-	// taken or refused NOSPACE, in Unix nanoseconds.
-	progress := make([]atomic.Int64, len(clis))
-	for i := range progress {
-		progress[i].Store(time.Now().UnixNano())
-	}
 	var wg sync.WaitGroup
 	for g := range clients {
-		c := g % len(clis)
-		cli := clis[c]
+		cli := clis[g%len(clis)]
 		wg.Go(func() {
+			progress := time.Now()
 			for i := 0; ctx.Err() == nil; i++ {
-				if time.Since(time.Unix(0, progress[c].Load())) > starveAfter {
+				if time.Since(progress) > starveAfter {
 					f.starved.Add(1)
 					return
 				}
@@ -84,10 +75,9 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				switch {
 				case err == nil:
 					f.taken.Add(floodOps)
-					progress[c].Store(time.Now().UnixNano())
+					progress = time.Now()
 				case refusedNoSpace(err):
 					f.refused.Add(1)
-					progress[c].Store(time.Now().UnixNano())
 					return
 				case strings.Contains(err.Error(), "too many requests"):
 					f.busy.Add(1)
@@ -170,14 +160,14 @@ func slowQuorum(t *testing.T, ctx context.Context, unannounced bool) (*testClust
 	nodes := []*atomic.Pointer[node]{{}, {}, {}}
 	testLoops = func(id uint64, l *loop) { nodes[id-1].Store(l.n) }
 	t.Cleanup(func() { testLoops = nil })
+	// 512 clients under -race keep less in flight: with every budget
+	// announced they met the share's 1 MiB only some runs, so a smaller
+	// one, as 4,096 meet the real one. On the alarm-only path they meet the
+	// share alone, and a smaller one let some clients go 30 s with nothing
+	// taken, as others took the room first.
+	var share int64
 	if raceBuild && !unannounced {
-		// 512 clients under -race keep less in flight: with every budget
-		// announced they met the share's 1 MiB only some runs, so a
-		// smaller one, as 4,096 meet the real one. On the alarm-only path
-		// they meet the share alone, and a smaller one let some clients
-		// go 30 s with nothing taken, as others took the room first.
-		testShare.Store(256 << 10)
-		t.Cleanup(func() { testShare.Store(0) })
+		share = 256 << 10
 	}
 	small := leastBudget(startFollowers(3, false))
 	others := small
@@ -189,6 +179,7 @@ func slowQuorum(t *testing.T, ctx context.Context, unannounced bool) (*testClust
 	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
 		tc.budget = others
 		tc.config = func(cfg *Config) {
+			cfg.tablesShare = share
 			if cfg.ID == 3 {
 				cfg.MemoryBudget = small
 			}
@@ -207,16 +198,72 @@ func slowQuorum(t *testing.T, ctx context.Context, unannounced bool) (*testClust
 }
 
 // checkFlood fails t unless every client was refused NOSPACE, none
-// starved, and the writes in flight met the share or the apply lag at
-// least once, which then cleared.
-func checkFlood(t *testing.T, f *flood, clients int) {
+// starved, and the share itself held a write back at least once (its own
+// refusals, shareRefusals, on the members that admitted), which then
+// cleared.
+func checkFlood(t *testing.T, f *flood, clients int, members []*node) {
 	t.Helper()
 	if f.refused.Load() != int64(clients) || f.starved.Load() != 0 {
 		t.Fatalf("%d clients: %s", clients, f)
 	}
-	if f.busy.Load() == 0 {
-		t.Fatalf("no write was refused as too many requests: the flood never met the share or the apply lag (%s)", f)
+	share := 0
+	for _, n := range members {
+		share += n.stats.shareRefusals
 	}
+	if share == 0 {
+		t.Fatalf("the share refused no write: the flood never met it (%s)", f)
+	}
+}
+
+// loaded is the nodes as their loops started.
+func loaded(nodes []*atomic.Pointer[node]) []*node {
+	var ns []*node
+	for _, p := range nodes {
+		ns = append(ns, p.Load())
+	}
+	return ns
+}
+
+// settle waits until the three members report the same applied index,
+// stops the cluster, and fails t unless they hold the same tables, which
+// it returns: a member read before it applied everything read 112,000
+// updates short (#1039's review).
+func settle(ctx context.Context, t *testing.T, tc *testCluster, nodes []*atomic.Pointer[node]) int64 {
+	t.Helper()
+	var clis []*clientv3.Client
+	for _, ep := range tc.endpoints {
+		clis = append(clis, tc.rawClient(t, ep))
+	}
+	var last uint64
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		var applied []uint64
+		for i, cli := range clis {
+			st, err := cli.Status(ctx, tc.endpoints[i])
+			if err != nil {
+				applied = nil
+				break
+			}
+			applied = append(applied, st.RaftAppliedIndex)
+		}
+		if len(applied) == 3 && applied[0] == applied[1] && applied[1] == applied[2] {
+			if applied[0] == last {
+				break
+			}
+			last = applied[0]
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the members' applied indexes never met: %v", applied)
+		}
+	}
+	// Every client is done: what the members apply after the wait, as a
+	// periodic announcement of a member, holds no write, and the tables
+	// stay as they were at the index they met at.
+	tc.stop(t)
+	a, b, c := nodes[0].Load(), nodes[1].Load(), nodes[2].Load()
+	if ta, tb, tc := a.st.tableBytes(), b.st.tableBytes(), c.st.tableBytes(); ta != tb || tb != tc {
+		t.Fatalf("the members met at applied index %d, and hold tables of %d, %d and %d bytes (applied %d, %d and %d after the stop)", last, ta, tb, tc, a.applied, b.applied, c.applied)
+	}
+	return c.st.tableBytes()
 }
 
 // A member that lags in applying raises its alarm as the crossing of its
@@ -259,12 +306,10 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := nodes[2].Load()
-	tc.stop(t)
-	tables, together := n.st.tableBytes(), held.check(t)
+	tables, together := settle(ctx, t, tc, nodes), held.check(t)
 	t.Logf("the third member's line %d bytes, the others' %d: its applies held, %s; once applied, its tables at %d bytes, %+d past its line, against tablesMargin %d; the members held at most %d bytes in flight together",
 		own, theirs, f, tables, tables-own, int64(tablesMargin), together)
-	checkFlood(t, f, clients)
+	checkFlood(t, f, clients, loaded(nodes))
 	if !hasNoSpace(alarms.Alarms, 3) {
 		t.Fatalf("the alarms are %v, want the third member's NOSPACE", alarms.Alarms)
 	}
@@ -291,12 +336,11 @@ func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	clients := floodClients()
 	f := slowFlood(ctx, t, clis, clients)
 	n := nodes[2].Load()
-	tc.stop(t)
-	tables, together := n.st.tableBytes(), held.check(t)
+	tables, together := settle(ctx, t, tc, nodes), held.check(t)
 	share := n.tablesShare()
 	t.Logf("the third member's line %d bytes, the others' %d: %s; its tables at %d bytes, %+d past its line, against tablesMargin %d; the members held at most %d bytes in flight together, against v·share %d",
 		own, theirs, f, tables, tables-own, int64(tablesMargin), together, 3*share)
-	checkFlood(t, f, clients)
+	checkFlood(t, f, clients, loaded(nodes))
 	if together > 3*share+256<<10 {
 		t.Errorf("with a budget unannounced, the members held %d bytes in flight together, past three shares, %d, and a write each", together, 3*share)
 	}
@@ -322,15 +366,10 @@ func TestMembersAdmittingAtOnceWithASlowQuorum(t *testing.T) {
 	tc, clis, nodes, line, _ := slowQuorum(t, ctx, false)
 	clients := floodClients()
 	f := slowFlood(ctx, t, clis, clients)
-	tc.stop(t)
-	var most int64
-	for _, p := range nodes {
-		most = max(most, p.Load().st.tableBytes())
-	}
-	together := held.check(t)
+	most, together := settle(ctx, t, tc, nodes), held.check(t)
 	t.Logf("line %d bytes: %s; the tables at most %d bytes, %+d past the line, against tablesMargin %d; the members held at most %d bytes in flight together",
 		line, f, most, most-line, int64(tablesMargin), together)
-	checkFlood(t, f, clients)
+	checkFlood(t, f, clients, loaded(nodes))
 	if over := most - line; over > tablesMargin {
 		t.Fatalf("members admitting at once took the tables %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
 	}
@@ -368,12 +407,10 @@ func TestALaggingMemberWithEveryBudgetAnnouncedStaysWithinTheMargin(t *testing.T
 			t.Fatalf("the third member never served a read after its applies went on: %v", err)
 		}
 	}
-	n := nodes[2].Load()
-	tc.stop(t)
-	tables, together := n.st.tableBytes(), held.check(t)
+	tables, together := settle(ctx, t, tc, nodes), held.check(t)
 	t.Logf("line %d bytes, every budget announced: the third member's applies held, %s; once applied, its tables at %d bytes, %+d past the line, against tablesMargin %d; the members held at most %d bytes in flight together",
 		line, f, tables, tables-line, int64(tablesMargin), together)
-	checkFlood(t, f, clients)
+	checkFlood(t, f, clients, loaded(nodes))
 	if over := tables - line; over > tablesMargin {
 		t.Fatalf("the lagging member's tables went %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
 	}

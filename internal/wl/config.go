@@ -115,6 +115,10 @@ type Config struct {
 	// The simulator sets it lower: its tables are a few hundredths of a
 	// real node's, and refused at their own room before the quarter.
 	TablesLine int64
+	// tablesShare, if set, is a test's share of writes in flight in place
+	// of tablesMargin's (node.tablesShare): a smaller one, for floods of
+	// fewer clients under -race.
+	tablesShare int64
 	// oldPeerWire makes the node act on the wire as a release before the
 	// refusal frame (refusal.go), for a test's mixed cluster.
 	oldPeerWire bool

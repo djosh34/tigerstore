@@ -175,7 +175,7 @@ func run(ctx context.Context, cfg Config) error {
 		ckptDir: filepath.Join(cfg.DataDir, "ckpt"), ckptLog: cmp.Or(cfg.CheckpointLog, ckptMin), ckptKeys: cfg.CheckpointChunkKeys, catchup: cmp.Or(cfg.CatchupEntries, storageWindow), confState: &pb.ConfState{},
 		self:   member{id: cfg.ID, name: cfg.Name, clientURLs: cfg.ClientURLs},
 		format: baseFormat, auth: newAuthStore(), tokens: map[string]*simpleToken{}, logins: map[handle]authLogin{},
-		oldPeerWire: cfg.oldPeerWire, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
+		oldPeerWire: cfg.oldPeerWire, sharePinned: cfg.tablesShare, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
 	}
 	if cfg.TraceLargePuts {
 		n.putTimings = &putTimings{pending: make(map[uint64][]*putTiming)}
@@ -1577,6 +1577,10 @@ type counters struct {
 	// of, and refusalsGot those a leader told this follower of
 	// (refusal.go).
 	propsDropped, refusalsSent, refusalsGot int
+	// shareRefusals and lagRefusals count the writes this node refused as
+	// too many requests for its writes in flight past its allowance, and
+	// for its applies lagging its commit (inflight.go).
+	shareRefusals, lagRefusals int
 	// appendsDropped counts the appends this follower dropped for want of
 	// room in its log, and appendsTrimmed those it kept only the first
 	// entries of (refusal.go).
@@ -1654,6 +1658,12 @@ func (l *loop) logStats() {
 		n.ring.stats.spans, n.rx.stats.spans, n.side.stats.spans, n.ring.stats.heap, n.rx.stats.heap, n.side.stats.heap,
 		n.storage.stats.letGo, n.storage.stats.reads)
 	l.logger.Printf("rings: sweeps %d; oldest held: %s / %s / %s", n.ring.stats.sweeps, n.ring.held(), n.rx.held(), n.side.held())
+	if line := n.tablesLine(); line != 0 {
+		// The tables' line and the writes in flight held to it (#1034,
+		// #1039): the writes refused as too many requests so far.
+		l.logger.Printf("tables: %d MB of a line of %d MB; in flight %d KB of %d KB allowed, backlog %d pushes; refused as too many requests: in flight %d, apply lag %d",
+			n.st.tableBytes()>>20, line>>20, n.heldInFlight()>>10, n.inFlightAllowance()>>10, n.backlogPushes(), n.stats.shareRefusals, n.stats.lagRefusals)
+	}
 	if w := n.wal; w != nil && w.ring != nil {
 		// What the log's ring takes and refuses (#814): a follower that
 		// drops its leader's appends for want of room, with pledges that

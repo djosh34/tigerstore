@@ -2,14 +2,14 @@ package wl
 
 import (
 	"encoding/binary"
-	"sync/atomic"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // Writes in flight and the tables' line (#1034, #1038's ruling on the
-// margin). The line, tablesMargin below the quarter of the budget the
-// store keeps, holds this node's own admissions exactly (tablesFull), but
+// margin). The line (tablesLineOf), tablesMargin below the room the
+// budget leaves the store, holds this node's own admissions exactly
+// (tablesFull), but
 // the history of writes other members admitted at once, and of entries
 // committed and not yet applied here, lands past it: with a slow quorum,
 // some 3.4 MiB with every budget announced, and 12.55 MiB where a
@@ -41,15 +41,11 @@ const maxApplyGap = 5000
 // the history of its committed entries not yet applied, may each hold:
 // tablesMargin over the voters and one more.
 func (n *node) tablesShare() int64 {
-	if s := testShare.Load(); s > 0 {
-		return s
+	if n.sharePinned > 0 {
+		return n.sharePinned
 	}
 	return tablesMargin / int64(max(n.voters(), 1)+1)
 }
-
-// testShare, if set, is a test's share in place of tablesShare's: a
-// smaller one, for floods of fewer clients under -race.
-var testShare atomic.Int64
 
 // tooManyInFlight reports whether a write growing the tables by grow is
 // refused as too many requests: the growth this node holds for its writes
@@ -86,19 +82,18 @@ func (n *node) inFlightAllowance() int64 {
 	return max(share, room/int64(max(n.voters(), 1)))
 }
 
-// everyBudgetKnown reports whether every voter announced its budget.
+// everyBudgetKnown reports whether every member announced its budget,
+// learners too: a learner applies every write the voters admit, so one
+// added with a smaller budget not yet announced must hold them to the
+// share, as a voter would (#1039's review). Learners admit no writes, so
+// the voters alone are v.
 func (n *node) everyBudgetKnown() bool {
-	voters := 0
 	for i := range n.members {
-		if n.members[i].learner {
-			continue
-		}
-		voters++
 		if n.members[i].budget <= 0 {
 			return false
 		}
 	}
-	return voters > 0
+	return len(n.members) > 0
 }
 
 // heldInFlight is the growth this node holds for its writes in flight: the
@@ -134,6 +129,22 @@ func (n *node) applyLags() bool {
 		return true
 	}
 	return n.tablesLine() != 0 && n.backlogPushes()*histEntSize > n.inFlightAllowance()
+}
+
+// refuseBusy refuses a write of kind the share or the apply lag holds
+// back: with the alarm's own error while an alarm forbids the write, as
+// ringRefuses does (#818's rule), and else as too many requests, which
+// count adds one to. Refused as busy under the alarm, a client learned
+// NOSPACE only as a share of doomed writes went through each member, 146
+// or 292 a second, and 732 of 4,096 clients waited past 30 s (#1039's
+// review).
+func (n *node) refuseBusy(c *client, s *stream, kind uint8, msg []byte, count *int) {
+	if err := n.alarmRefusal(kind, msg); err != nil {
+		n.reject(c, s, err)
+		return
+	}
+	*count++
+	n.reject(c, s, errTooManyRequests)
 }
 
 // histEntSize is a history entry's size.

@@ -195,7 +195,9 @@ func TestTheMembersInFlightStayWithinTheRoomOrTheMargin(t *testing.T) {
 	for v := 1; v <= 7; v++ {
 		n.members = make([]member, v)
 		for i := range n.members {
-			n.members[i].budget = n.st.budget
+			// Announced budgets whose line is past every room the test
+			// pins, so that the pinned line is the one admitted against.
+			n.members[i].budget = 64 << 30
 		}
 		share := n.tablesShare()
 		if int64(v)*share > tablesMargin {
@@ -211,5 +213,23 @@ func TestTheMembersInFlightStayWithinTheRoomOrTheMargin(t *testing.T) {
 				t.Errorf("%d voters, %d bytes of room: together they may hold %d bytes, past max(room, v·share) = %d", v, room, all, limit)
 			}
 		}
+	}
+}
+
+// A learner added with a smaller budget it has not announced yet holds
+// the voters to their share (#1039's review): it applies every write they
+// admit, and with the room taken from their own line they ran past its
+// unknown one, 7.6 MiB at 137 MiB. With its budget announced, they scale
+// again, against its line.
+func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheShare(t *testing.T) {
+	n, _, _ := capNode(t, 64<<20)
+	n.members = []member{{id: n.id, budget: n.st.budget}, {id: 2, budget: n.st.budget}, {id: 3, learner: true}}
+	share := n.tablesShare() // of the two voters
+	if got := n.inFlightAllowance(); got != share {
+		t.Fatalf("with a learner's budget unannounced, %d may be in flight, want the share %d", got, share)
+	}
+	n.members[2].budget = n.st.budget
+	if got := n.inFlightAllowance(); got <= share {
+		t.Fatalf("with every budget announced, %d may be in flight, want the room's share, past the share %d", got, share)
 	}
 }

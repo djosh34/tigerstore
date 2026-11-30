@@ -361,6 +361,8 @@ type node struct {
 	appendPledged  int64
 	appendLast     uint64
 	appendLastTerm uint64
+	// sharePinned is Config.tablesShare, 0 for tablesShare's own.
+	sharePinned int64
 	// oldPeerWire makes the node act as a release before the refusal frame
 	// on the wire (refusal.go): a test's mixed cluster.
 	oldPeerWire bool
@@ -541,7 +543,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.applyLags() {
-			n.reject(c, s, errTooManyRequests)
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals)
 			return nil
 		}
 		if !n.quotaLeft(kTxn, msg) {
@@ -558,7 +560,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.tooManyInFlight(h.bytes) {
-			n.reject(c, s, errTooManyRequests)
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {
@@ -580,7 +582,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.applyLags() {
-			n.reject(c, s, errTooManyRequests)
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals)
 			return nil
 		}
 		if !n.quotaLeft(s.kind, msg) {
@@ -597,7 +599,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.tooManyInFlight(h.bytes) {
-			n.reject(c, s, errTooManyRequests)
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {
