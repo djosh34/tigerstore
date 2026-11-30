@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import re
 import unittest
 from unittest import mock
 
@@ -357,6 +358,16 @@ class ClassificationTests(unittest.TestCase):
                 past_ram.classify(result, progress)
                 self.assertEqual(result["outcome"], "failed")
                 self.assertNotIn("limit", result)
+
+    def test_the_cache_control_finds_the_slab_limit(self):
+        """The page control replaces store.go's slab limit line, which must exist once."""
+        root = Path(__file__).resolve().parent.parent
+        steps = yaml.safe_load((root / ".github/workflows/past-ram.yml").read_text())["jobs"]["capacity"]["steps"]
+        control = [s for s in steps if s.get("name") == "Build the cache-disabled experimental control"]
+        self.assertEqual(len(control), 1)
+        match = re.search(r"old = '([^']+)'", control[0]["run"])
+        self.assertIsNotNone(match)
+        self.assertEqual((root / "internal/wl/store.go").read_text().count(match.group(1)), 1)
 
     def test_later_failure_is_not_preload_limit(self):
         result = self.result("etcd", "proof")

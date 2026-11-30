@@ -405,16 +405,30 @@ func (w *workload) mixed() error {
 	return w.check(r.Kvs[0].Key, r.Kvs[0].Value)
 }
 
-func (w *workload) verify(cl *clientv3.Client) error {
+// spans are verify's scans: runs of objects of one resource, at most 128
+// and, past the first, no more than batchBytes of values, so that eight at
+// once stay within a client's room. Scaled values took a 128-object scan
+// of configmaps to several MB, which tigerstore refused as too many
+// requests (#1036's dispatched ci).
+func (w *workload) spans() [][2]int {
 	var spans [][2]int
 	for first := 0; first < w.objects; {
-		end := first + 1
+		end, bytes := first+1, int64(len(w.value(first)))
 		for end < min(first+128, w.objects) && w.bucket(end).Resource == w.bucket(first).Resource {
-			end++
+			size := int64(len(w.value(end)))
+			if bytes+size > batchBytes {
+				break
+			}
+			end, bytes = end+1, bytes+size
 		}
 		spans = append(spans, [2]int{first, end})
 		first = end
 	}
+	return spans
+}
+
+func (w *workload) verify(cl *clientv3.Client) error {
+	spans := w.spans()
 	type scanResult struct {
 		count int
 		live  int64

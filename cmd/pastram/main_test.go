@@ -119,3 +119,36 @@ func TestAPreloadRefusedByTheKeyCapSaysSo(t *testing.T) {
 		t.Fatalf("with no budget, NOSPACE became %q", got)
 	}
 }
+
+// verify's scans each stay within batchBytes of values (but a single
+// object): 128 configmaps of the mix scaled by 4 took up to several MB a
+// reply, eight scans at once, which tigerstore refused as too many
+// requests past the client's room (#1036's dispatched ci, the proof and
+// cache jobs' verify).
+func TestVerifyScansStayWithinTheBatchBytes(t *testing.T) {
+	for _, scale := range []int{1, 4} {
+		w := pastRAMWorkload(scale)
+		w.objects = 3 * len(w.rows)
+		next, most := 0, int64(0)
+		for _, span := range w.spans() {
+			if span[0] != next || span[1] <= span[0] || span[1]-span[0] > 128 {
+				t.Fatalf("scale %d: span %v after %d", scale, span, next)
+			}
+			var bytes int64
+			for i := span[0]; i < span[1]; i++ {
+				if w.bucket(i).Resource != w.bucket(span[0]).Resource {
+					t.Fatalf("scale %d: span %v crosses resources", scale, span)
+				}
+				bytes += int64(len(w.value(i)))
+			}
+			if span[1]-span[0] > 1 && bytes > batchBytes {
+				t.Fatalf("scale %d: span %v holds %d value bytes, past %d", scale, span, bytes, batchBytes)
+			}
+			next, most = span[1], max(most, bytes)
+		}
+		if next != w.objects {
+			t.Fatalf("scale %d: the spans end at %d of %d objects", scale, next, w.objects)
+		}
+		t.Logf("scale %d: the largest span %d value bytes", scale, most)
+	}
+}
