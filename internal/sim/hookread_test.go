@@ -105,5 +105,30 @@ func TestAReadFaultArmedBeforeAnApplyIsNotTheHooks(t *testing.T) {
 		if took != "" {
 			t.Fatalf("node %d's armed read went to %s while it applied the puts, which read nothing", f.id, took)
 		}
+		// The test shows the bug only if the follower applied an entry that
+		// put k twice or more: with singletons, the old hook read nothing
+		// either (#1027's review).
+		most := 0
+		for i := uint64(1); i <= f.proc.applied(); i++ {
+			r, ok := s.log.get(i)
+			if !ok || !r.known {
+				continue
+			}
+			ops, err := wlOps(s.log.bytes(r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := 0
+			for _, op := range ops {
+				if p, ok := op.(*pb.PutRequest); ok && string(p.Key) == "k" && len(p.Value) > 2<<10 {
+					k++
+				}
+			}
+			most = max(most, k)
+		}
+		if most < 2 {
+			t.Fatalf("node %d applied no entry with two puts of k, at most %d: the test shows nothing", f.id, most)
+		}
+		t.Logf("node %d applied an entry with %d puts of k, its armed read untaken", f.id, most)
 	})
 }
