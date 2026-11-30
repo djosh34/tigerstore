@@ -32,8 +32,8 @@ func TestLivenessTakesABriefBusyRefusal(t *testing.T) {
 		}
 		for _, c := range calls {
 			at := int64(c.at * float64(Second))
-			// As the client records them (ambiguous): a refusal as too
-			// many requests is definite.
+			// As the client records them: an error it does not know to be
+			// a rejection is ambiguous (ambiguous).
 			res.History = append(res.History, &Record{Client: 1, Node: 0, Call: at, Return: at + int64(c.took*float64(Second)), Err: c.err, Ambiguous: c.err != nil && ambiguous(c.err)})
 		}
 		return s.checkLive(res)

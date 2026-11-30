@@ -415,9 +415,9 @@ func checkLog(res *Result) error {
 // refusal past any bound fails the rule, as one that never ends.
 func busyAnswered(h []*Record, from int64) []bool {
 	answered := make([]bool, len(h))
-	// The client counts such a refusal definite (ambiguous): wl refuses
-	// so before it proposes, and what took effect leaves it out; here it
-	// is an answer either way.
+	// The client counts such a refusal ambiguous (ambiguous), as it does
+	// any error it does not know to be a rejection, which the checkers of
+	// what took effect keep; here it is an answer either way.
 	busy := func(r *Record) bool {
 		return r.Err != nil && errors.Is(r.Err, rpctypes.ErrGRPCRequestTooManyRequests)
 	}

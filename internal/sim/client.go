@@ -367,10 +367,6 @@ func ambiguous(err error) bool {
 		errors.Is(err, rpctypes.ErrGRPCCompacted),
 		errors.Is(err, rpctypes.ErrGRPCDuplicateKey),
 		errors.Is(err, rpctypes.ErrGRPCNoSpace),
-		// wl refuses too many requests before it proposes a write, or
-		// answers so a batch its leader dropped (refused), which never
-		// applies (#1038's margin ruling).
-		errors.Is(err, rpctypes.ErrGRPCRequestTooManyRequests),
 		errors.Is(err, rpctypes.ErrGRPCRequestTooLarge),
 		errors.Is(err, rpctypes.ErrGRPCEmptyKey):
 		return false
