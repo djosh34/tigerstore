@@ -1331,8 +1331,7 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 				// The log ends before where its checkpoint left it: what
 				// lay between was older than the checkpoint and not yet
 				// durable.
-				_ = seg.close()
-				return from, nil
+				return from, seg.close()
 			}
 			at = from % segSize
 		}
@@ -1398,7 +1397,9 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 					err = damaged(sys, dir, k, short, off, buf)
 				}
 			}
-			_ = seg.close()
+			if cerr := seg.close(); err == nil {
+				err = cerr
+			}
 			if err == nil && heldOff >= 0 && tornRecord(buf) {
 				// Planted (B04b): the record before a torn tail is cut
 				// too.
