@@ -42,17 +42,30 @@ func TestTheHistoryOfAnUpdateIsCountedAsTheTablesGrow(t *testing.T) {
 	check("an update of a live key, no freed slot", "/h/0", 1)
 	check("a put of a deleted key, the key cap's as a create", "/h/gone", 0)
 	check("a new key", "/h/new", 0)
-	// A compaction frees the history the updates pushed; updates take it
-	// again before the tables grow.
+	// A compaction frees the history the updates before it pushed; updates
+	// take it again before the tables grow, past the entries the live
+	// keys' deletes are counted ahead for (tablesAfter). The history after
+	// it, of a few keys and kept, is more than three times what it frees,
+	// so that a move of the history down (#1040's, once a quarter of it is
+	// free) leaves the freed slots for the updates to take.
 	for range 4 {
 		for i := range 8 {
 			putValue(t, st, l, fmt.Sprintf("/h/%d", i), "again")
 		}
 	}
 	putValue(t, st, l, "/h/after", "v")
-	st.compact(st.rev)
+	at := st.rev
+	for range 30 {
+		for i := range 4 {
+			putValue(t, st, l, fmt.Sprintf("/kept/%d", i), "v")
+		}
+	}
+	st.compact(at)
 	for st.trimming {
 		st.endApply()
+	}
+	if 4*int64(st.nfree) >= int64(st.nhist)-1 {
+		t.Fatalf("the compaction freed %d of %d history slots, a quarter or more", st.nfree, st.nhist)
 	}
 	if st.nfree == 0 {
 		t.Fatal("the compaction freed no history slot")
