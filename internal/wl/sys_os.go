@@ -316,3 +316,10 @@ const (
 	keyArena  = 4 << 30
 	slabBytes = 48 << 30
 )
+
+// slabFor is the room the store's slab reserves for a node of budget
+// bytes: 48 GiB, and twice the budget past 24 GiB. The records are kept
+// within half the slab, so that it never fills (store.relimit, #776); at
+// a fixed 48 GiB a budget past about 28 GiB kept at most 24 GiB of records
+// (#778). The room is only address space until a record takes it.
+func slabFor(budget int64) int { return int(max(slabBytes, 2*budget)) }

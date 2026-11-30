@@ -102,10 +102,21 @@ func slotEnd(off uint64, n int) int {
 
 // shrink lowers the slab's top to to, a page boundary, and gives the pages
 // past it back to the system: the free lists keep only the free slots that
-// end by to. Every slot handed out must end by to.
-func (s *slab) shrink(to int) {
+// end by to. Every slot handed out must end by to. A slab that holds no
+// record starts again from its bottom: the free slots below to may be of
+// classes no record takes again, as after records change size, and the
+// next records grew the top past the limit at once (#779). It gives
+// the pages back from the slab's start, which is on a page: offset 0
+// holds no slot.
+func (s *slab) shrink(to int) error {
+	if s.used == 0 {
+		clear(s.heads[:])
+		err := dropPages(s.mem[:s.top])
+		s.top = minClass
+		return err
+	}
 	if to >= s.top {
-		return
+		return nil
 	}
 	for c := range s.heads {
 		size := minClass
@@ -131,8 +142,9 @@ func (s *slab) shrink(to int) {
 			*(*uint64)(unsafe.Pointer(&s.mem[prev])) = 0
 		}
 	}
-	dropPages(s.mem[to:s.top])
+	err := dropPages(s.mem[to:s.top])
 	s.top = to
+	return err
 }
 
 // classSize is the slot size of class c > 0: classOf's, the other way.
