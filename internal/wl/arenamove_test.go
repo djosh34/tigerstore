@@ -252,3 +252,35 @@ func TestAnArenaMoveHandsOutNoSlotBelowItsOldTop(t *testing.T) {
 		}
 	}
 }
+
+// An idle node goes on with a move of the key arena without waiting for
+// its ticks: idleTrim reports more to do while a move goes on, which the
+// loop steps a turn at a time (stepArena). Waiting a tick a step, the
+// largest directory tables' move took some 28 s on an idle node, and a
+// new key the cap refused stayed refused that long (#1036's merge with
+// #1028).
+func TestTheIdleLoopGoesOnWithAnArenaMove(t *testing.T) {
+	wasStep := arenaStep
+	arenaStep = 64
+	t.Cleanup(func() { arenaStep = wasStep })
+	st, l := newTestStore(t)
+	const n = 2000
+	for i := range n {
+		putValue(t, st, l, arenaKey(i), "v")
+	}
+	delAndCompact(t, st, n, func(i int) bool { return i%4 == 0 })
+	st.endApply()
+	turns := 0
+	for st.idleTrim() {
+		st.stepArena()
+		if turns++; turns > 1_000_000 {
+			t.Fatal("the idle trim never ended")
+		}
+	}
+	if st.amove != nil {
+		t.Fatalf("the idle loop stopped after %d turns with the arena's move under way", turns)
+	}
+	if st.arenaMoves == 0 {
+		t.Fatalf("no arena move started after %d idle turns", turns)
+	}
+}

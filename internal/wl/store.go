@@ -132,6 +132,8 @@ type store struct {
 
 	leases map[int64]*lease
 	log    logReader
+	// slabCap is Config.slabCap: a test's cap on the slab's limit.
+	slabCap int64
 	// ckpts are the checkpoint files values may lie in, by the generation
 	// bit of their offsets: the newest one, and the one being written.
 	ckpts   [2]ckptFile
@@ -625,9 +627,16 @@ func (st *store) setBudget(budget, mapped int64) {
 // most half the slab, whose size is fixed (slabBytes): past it the slab
 // filled before the records let go, and the node stopped (#776). The
 // slab's top then has room to grow past the limit with freed slots of
-// other sizes before shrinkSlab brings it down (topMax).
+// other sizes before shrinkSlab brings it down (topMax): the limit leaves
+// that room (slabSlack) out of what the budget leaves the slab, so that
+// the top stays within the budget (the manager's ruling (a)+(b) on
+// #1036; without it, as Go's need grew, the store held more than its
+// budget, TestTheSlabsTopStaysWithinTheBudget).
 func (st *store) relimit() {
-	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)
+	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
+	if st.slabCap > 0 {
+		st.limit = min(st.limit, st.slabCap)
+	}
 }
 
 // goShare is the least of the budget kept for Go's heap and runtime: an
@@ -870,6 +879,22 @@ func (st *store) endApply() {
 	st.compactArena()
 }
 
+// idleTrim goes on with a compaction's trim on a turn of the loop with
+// nothing else to do, trimStep keys, and starts a move of the key arena
+// down once enough of it is free (compactArena). It reports whether there
+// is more to do: the trim goes on, or a move does, which the loop steps a
+// turn at a time (stepArena). Only applies trimmed: once the keys were
+// deleted and compacted, an idle node kept their entries and slots, and
+// the key cap refused new keys until enough other writes applied (#998).
+// Waiting a tick a step, an idle node's largest move took some 28 s.
+func (st *store) idleTrim() bool {
+	if st.trimming {
+		st.trimSteps(trimStep)
+		st.compactArena()
+	}
+	return st.trimming || st.amove != nil
+}
+
 // keepWithin lets go of records past the slab's limit and gives back the
 // memory past it. An apply ends with it, and so does each turn of the
 // loop: a read builds the records it finds let go again (load), and a node
@@ -894,7 +919,7 @@ func (st *store) keepWithin() {
 // while the records stay within the limit, and without the bound filled
 // a slab whose limit the budget let pass it (#776).
 func (st *store) topMax() int64 {
-	return min(st.limit+st.budget/32, int64(len(st.slab.mem))*3/4)
+	return min(st.limit+slabSlack(st.budget), int64(len(st.slab.mem))*3/4)
 }
 
 // trimStep is the most keys one apply trims the history of.

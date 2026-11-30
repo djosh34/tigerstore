@@ -223,6 +223,7 @@ func run(ctx context.Context, cfg Config) error {
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
 	n.storage.heldMax = n.sizes.held
+	n.st.slabCap = cfg.slabCap
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {
 		return err
@@ -1110,6 +1111,8 @@ func (l *loop) run() error {
 	if n.id == 1 {
 		_ = n.rn.Campaign()
 	}
+	// idle is whether the last wait found no event.
+	idle := false
 	for {
 		// Round up: a wait of less than a millisecond must not spin.
 		timeout := 0
@@ -1122,8 +1125,14 @@ func (l *loop) run() error {
 		if d := time.Until(wake); d > 0 && !n.syncReady() && !n.bigReady() && !n.bigWatchReady() {
 			timeout = int((d + time.Millisecond - 1) / time.Millisecond)
 		}
+		// Idle, the loop goes on with a compaction's trim, and looks for
+		// events again without waiting while it has more (#998).
+		if idle && timeout > 0 && n.st.idleTrim() {
+			timeout = 0
+		}
 		l.watch.wait()
 		k, err := n.sys.epollWait(l.epfd, events, timeout)
+		idle = k == 0
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			return err
 		}

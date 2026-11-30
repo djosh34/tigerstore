@@ -152,6 +152,13 @@ func (t *tree) ensure(path []byte) (uint32, error) {
 		t.dirs[d] = e
 	} else {
 		d = uint32(len(t.dirs))
+		if len(t.dirs) == cap(t.dirs) {
+			// Doubled here, not by append, whose growth the key cap could
+			// not count exactly (dirGrowth).
+			dirs := make([]dirEnt, len(t.dirs), 2*cap(t.dirs))
+			copy(dirs, t.dirs)
+			t.dirs = dirs
+		}
 		t.dirs = append(t.dirs, e)
 	}
 	t.st.arenaAlloc(poff, d|arenaDir)
@@ -349,6 +356,55 @@ func (t *tree) removeDir(d uint32) {
 		}
 		d = parent
 	}
+}
+
+// dirEntSize is a directory's entry in dirs.
+const dirEntSize = int64(unsafe.Sizeof(dirEnt{}))
+
+// dirOwnHeap is what a live directory holds on Go's heap past its entry
+// in dirs and its place in the table: its chunks' slice of one chunk, and
+// its child in its parent's chunk, each in a block of Go's with room to
+// grow. A key's own child the line counts per key (goPerTableMilli).
+const dirOwnHeap = 64
+
+// heapBytes is what the tree's directories hold on Go's heap past an
+// empty tree's: dirs to its capacity and the table, which never shrink,
+// and each live directory's own (dirOwnHeap). The key cap counts it with
+// the tables (tablesAfter): with a directory per key, four deep, Go's
+// heap grew 1.4 bytes a table byte, past what the line leaves it (#1036's
+// Astra review). An empty tree's, the root and the table at its first
+// size, is Go's heap at the start, which the buffers' (sizes.worst, as
+// measured) counts.
+func (t *tree) heapBytes() int64 {
+	return int64(cap(t.dirs)-1)*dirEntSize + int64(len(t.table)-dirStart)*8 + int64(len(t.dirs)-len(t.free)-1)*dirOwnHeap
+}
+
+// dirGrowth is what c directories more, on top of held ones a write
+// admitted before holds, grow heapBytes by: each its own (dirOwnHeap),
+// and, past the free ids, dirs as its capacity doubles (newDir) and the
+// table as it doubles at half full (put).
+func (t *tree) dirGrowth(held, c int64) int64 {
+	if c == 0 {
+		return 0
+	}
+	n, free, room := int64(len(t.dirs)), int64(len(t.free)), int64(cap(t.dirs))
+	n0, n1 := n+max(held-free, 0), n+max(held+c-free, 0)
+	capOf := func(k int64) int64 {
+		c := room
+		for k > c {
+			c *= 2
+		}
+		return c
+	}
+	grow := c*dirOwnHeap + (capOf(n1)-capOf(n0))*dirEntSize
+	size := int64(len(t.table))
+	for 2*n0 > size {
+		size *= 2 // a doubling a held write counted
+	}
+	for ; 2*n1 > size; size *= 2 {
+		grow += size * 8
+	}
+	return grow
 }
 
 // bytes estimates the tree's memory: its directories, their table, and a

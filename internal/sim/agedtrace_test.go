@@ -47,6 +47,16 @@ import (
 // 3bc885424ac0fb13 before): a run's first sync opens with a mark, and a
 // job with no records ends at the log's data, not past the next sync's
 // mark. With neither, the run gives the pin before.
+// #998's key cap changed both in the fork alone (trace 41268f62b7217d7c,
+// history 93fcbf48b3ad0503 before); the aging is unchanged. The fork's
+// nodes run with a drawn memory budget, which each now announces in its
+// member attributes and its checkpoints keep (fieldBudget), and an idle
+// node goes on with a move of the key arena every turn (idleTrim). Control
+// on the final head: with the field never written, announces() not
+// comparing budgets and idleTrim reporting only the trim, the fork gave
+// 41268f62b7217d7c again. With the field never written but the
+// comparison kept, a node re-announced each second, and the fork moved
+// elsewhere.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -60,7 +70,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 41268f62b7217d7c history 93fcbf48b3ad0503"
+			const want = "seed 1000: trace c0822f9e34fc6975 history 39ea8d58efaaa0ee"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

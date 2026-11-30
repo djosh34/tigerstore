@@ -210,6 +210,17 @@ type node struct {
 	fwdSeq     uint64
 	// proposed are the batches proposed and not yet timed out, in order.
 	proposed []proposal
+	// capHeld is the tables' growth held for the writes admitted and not
+	// yet applied or failed (keycap.go), and capKeys their new keys:
+	// capBatch for the open batch's, capHolds for each batch proposed, in
+	// order.
+	capHeld    int64
+	capKeys    int64
+	capPushes  int64
+	capCreates int64
+	capDirs    int64
+	capBatch   capHold
+	capHolds   []capHold
 
 	// confState is the membership as of the applied index.
 	confState *pb.ConfState
@@ -525,12 +536,18 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
+		grow, refuse := n.keyCapRefuses(kTxn, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
 		n.batchApart(kTxn, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addTxn(mkHandle(c, s.id), s, msg)
+		n.holdCap(grow)
 	case kPut, kDel, kCompact, kLeaseGrant, kLeaseRevoke:
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
@@ -543,6 +560,11 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
+		grow, refuse := n.keyCapRefuses(s.kind, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
 		if f := testAdmit.Load(); f != nil {
 			(*f)(n, s.kind, msg)
 		}
@@ -552,6 +574,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(s.kind, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addOp(mkHandle(c, s.id), s.kind, msg)
+		n.holdCap(grow)
 	case kLeaseKeepAlive:
 		n.leaseKeepAlive(c, s, msg)
 	case kLeaseTTL:
