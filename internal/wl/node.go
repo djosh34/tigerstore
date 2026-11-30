@@ -214,10 +214,12 @@ type node struct {
 	// yet applied or failed (keycap.go), and capKeys their new keys:
 	// capBatch for the open batch's, capHolds for each batch proposed, in
 	// order.
-	capHeld  int64
-	capKeys  int64
-	capBatch capHold
-	capHolds []capHold
+	capHeld    int64
+	capKeys    int64
+	capPushes  int64
+	capCreates int64
+	capBatch   capHold
+	capHolds   []capHold
 
 	// confState is the membership as of the applied index.
 	confState *pb.ConfState
@@ -538,16 +540,15 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		h, hist, refuse := n.keyCapRefuses(kTxn, msg)
+		h, refuse := n.keyCapRefuses(kTxn, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil
 		}
-		if n.tablesFull(h.bytes + hist) {
+		if n.tablesFull(&h) {
 			n.refuseTables(c, s)
 			return nil
 		}
-		h.bytes += hist
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
@@ -567,16 +568,15 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		h, hist, refuse := n.keyCapRefuses(s.kind, msg)
+		h, refuse := n.keyCapRefuses(s.kind, msg)
 		if refuse {
 			n.refuseKeyCap(c, s)
 			return nil
 		}
-		if n.tablesFull(h.bytes + hist) {
+		if n.tablesFull(&h) {
 			n.refuseTables(c, s)
 			return nil
 		}
-		h.bytes += hist
 		if f := testAdmit.Load(); f != nil {
 			(*f)(n, s.kind, msg)
 		}

@@ -3,7 +3,6 @@ package wl
 import (
 	"cmp"
 	"slices"
-	"unsafe"
 )
 
 // The tables' alarm (#1034): every node raises its own NOSPACE alarm
@@ -91,27 +90,35 @@ func (n *node) checkTables() {
 	}
 }
 
-// update counts the history an update of id, a live key, pushes, as
-// tableBytes counts it: its state, one entry. A key put back after its
-// delete is the key cap's, as a create (keyGrowth.add). A key a Txn puts
-// twice is counted once, as the apply refuses the second.
+// update counts an update of id, a live key, which pushes its state to
+// the history, as the tables' line holds it (tablesFull). A key put back
+// after its delete is the key cap's, as a create (keyGrowth.add). A key a
+// Txn puts twice is counted once, as the apply refuses the second.
 func (g *keyGrowth) update(id uint32) {
-	if slices.Contains(g.had, id) {
-		return
+	if !slices.Contains(g.had, id) {
+		g.had = append(g.had, id)
 	}
-	g.had = append(g.had, id)
-	g.hist += int64(unsafe.Sizeof(histEnt{}))
 }
 
 // tablesFull reports whether the store's tables, with the growth held for
-// the writes admitted and not yet applied and a request's own, grow,
-// would pass the node's line: the request is refused NOSPACE
-// (refuseTables). Held as the key cap holds new keys, the history of the
-// writes this node admits never takes its tables past the line; those
-// admitted by other members at once are what checkTables's alarm stops.
-func (n *node) tablesFull(grow int64) bool {
+// the writes admitted and not yet applied and h's, a request's, would pass
+// the node's line: the request is refused NOSPACE (refuseTables). It
+// first adds to h the history of its updates of live keys: pushes, which
+// take the freed history slots past those the held writes and h's own
+// take, and grow the tables only past them (tablesAfter). Held as the key
+// cap holds new keys, the history of the writes this node admits never
+// takes its tables past the line; those admitted by other members at once
+// are what checkTables's alarm stops.
+func (n *node) tablesFull(h *capHold) bool {
+	if h.updates > 0 {
+		st, held := n.st, n.heldCap()
+		keys, pushes, creates := held.keys+h.keys, held.pushes+h.pushes, held.creates+h.creates
+		h.bytes += st.tablesAfter(keys, pushes+h.updates, creates) - st.tablesAfter(keys, pushes, creates)
+		h.pushes += h.updates
+		h.updates = 0
+	}
 	line, _ := n.admitLine()
-	return line != 0 && grow != 0 && n.st.tableBytes()+n.capHeld+grow > line
+	return line != 0 && h.bytes != 0 && n.st.tableBytes()+n.capHeld+h.bytes > line
 }
 
 // refuseTables refuses a write that would take the tables past the line

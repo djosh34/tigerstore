@@ -1,38 +1,148 @@
 package wl
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
-// The history an update pushes is counted as the tables grow by it
-// (#1034): an update of a live key, one entry; a Txn, its branch that
-// pushes more, a key twice counted once. A new key's growth, and a
-// deleted key's put back, are the key cap's, counted as creates.
-func TestTheHistoryOfAPutIsCountedAsTheTablesGrow(t *testing.T) {
+// The history an update pushes is counted as the resident tables grow by
+// it (#1034, the ruling on the shared count): an update of a live key is
+// one push, which grows the tables only past the freed history slots
+// (tablesAfter); a Txn counts its branch with more updates, a key twice
+// once. A new key's growth, and a deleted key's put back, are the key
+// cap's, counted as creates, with no update.
+func TestTheHistoryOfAnUpdateIsCountedAsTheTablesGrow(t *testing.T) {
 	st, l := newTestStore(t)
-	putValue(t, st, l, "/h/live", "v")
+	for i := range 8 {
+		putValue(t, st, l, fmt.Sprintf("/h/%d", i), "v")
+	}
 	putValue(t, st, l, "/h/gone", "v")
 	del(t, st, "/h/gone")
-	check := func(what, key string, want int64) {
+	// growth is what tablesFull holds for a put of key: the key cap's
+	// growth and its updates' history past the free slots.
+	growth := func(key string) (capHold, int64) {
 		t.Helper()
-		grow, _, hist := st.growth(kPut, putOf(key, "v2"), 0)
-		if hist != want {
-			t.Fatalf("%s: %d bytes of history counted, want %d", what, hist, want)
+		h := st.putGrowth(kPut, putOf(key, "v2"), capHold{})
+		grow := h.bytes + st.tablesAfter(h.keys, h.pushes+h.updates, h.creates) - st.tablesAfter(h.keys, h.pushes, h.creates)
+		return h, grow
+	}
+	check := func(what, key string, updates int64) {
+		t.Helper()
+		h, grow := growth(key)
+		if h.updates != updates {
+			t.Fatalf("%s: %d updates counted, want %d", what, h.updates, updates)
 		}
 		before := st.tableBytes()
 		putValue(t, st, l, key, "v2")
-		if got := st.tableBytes() - before; got != grow+hist {
-			t.Fatalf("%s: the tables grew by %d bytes, %d counted (%d of keys, %d of history)", what, got, grow+hist, grow, hist)
+		if got := st.tableBytes() - before; got != grow {
+			t.Fatalf("%s: the tables grew by %d bytes, %d counted", what, got, grow)
 		}
 	}
-	check("an update of a live key", "/h/live", histEntBytes)
+	check("an update of a live key, no freed slot", "/h/0", 1)
 	check("a put of a deleted key, the key cap's as a create", "/h/gone", 0)
 	check("a new key", "/h/new", 0)
-	twice := appendBytesField(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/h/live", "v"))), 2, appendBytesField(nil, 2, putOf("/h/live", "v")))
-	if _, _, hist := st.growth(kTxn, twice, 0); hist != histEntBytes {
-		t.Fatalf("a Txn that puts a key twice counts %d bytes of history, want %d", hist, histEntBytes)
+	// A compaction frees the history the updates pushed; updates take it
+	// again before the tables grow.
+	for range 4 {
+		for i := range 8 {
+			putValue(t, st, l, fmt.Sprintf("/h/%d", i), "again")
+		}
 	}
-	fail := append(appendBytesField(nil, 3, appendBytesField(nil, 2, putOf("/h/live", "v"))), appendBytesField(nil, 3, appendBytesField(nil, 2, putOf("/h/new", "v")))...)
-	both := append(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/h/live", "v"))), fail...)
-	if _, _, hist := st.growth(kTxn, both, 0); hist != 2*histEntBytes {
-		t.Fatalf("a Txn counts %d bytes of history, want its costlier branch's %d", hist, 2*histEntBytes)
+	putValue(t, st, l, "/h/after", "v")
+	st.compact(st.rev)
+	for st.trimming {
+		st.endApply()
+	}
+	if st.nfree == 0 {
+		t.Fatal("the compaction freed no history slot")
+	}
+	if _, grow := growth("/h/1"); grow != 0 {
+		t.Fatalf("an update with %d freed history slots counts %d bytes, want none", st.nfree, grow)
+	}
+	check("an update that takes a freed slot", "/h/1", 1)
+	twice := appendBytesField(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/h/2", "v"))), 2, appendBytesField(nil, 2, putOf("/h/2", "v")))
+	if h := st.putGrowth(kTxn, twice, capHold{}); h.updates != 1 {
+		t.Fatalf("a Txn that puts a key twice counts %d updates, want 1", h.updates)
+	}
+	fail := append(appendBytesField(nil, 3, appendBytesField(nil, 2, putOf("/h/2", "v"))), appendBytesField(nil, 3, appendBytesField(nil, 2, putOf("/h/3", "v")))...)
+	both := append(appendBytesField(nil, 2, appendBytesField(nil, 2, putOf("/h/2", "v"))), fail...)
+	if h := st.putGrowth(kTxn, both, capHold{}); h.updates != 2 {
+		t.Fatalf("a Txn counts %d updates, want its branch with more, 2", h.updates)
+	}
+}
+
+// A node filled to the key cap, emptied, compacted twice and trimmed, then
+// updated until its line refuses an update, holds its tables resident
+// within the line, and its slab's limit at the buffers' worst stays
+// positive (the ruling on the shared count, the alarm's side of #1036's
+// TestUpdatesAfterAnEmptiedCapStayWithinTheBudget). Counted by the
+// entries in use, the freed key ids stayed resident under the history
+// the updates grew: 3.75 MB past the quarter at 137 MiB. Once the line
+// refuses, the node's own check raises its alarm: no freed history slot
+// is left.
+func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fills a store to its key cap three times")
+	}
+	for _, c := range []struct {
+		budget  int64
+		members int
+	}{{83 << 20, 1}, {137 << 20, 3}, {256 << 20, 3}} {
+		t.Run(fmt.Sprintf("%dMiB", c.budget>>20), func(t *testing.T) {
+			n, _, l := capNode(t, 0)
+			st := n.st
+			st.setBudget(c.budget, 0)
+			line := n.tablesLine()
+			const hot = 1000
+			for i := range hot {
+				putValue(t, st, l, fmt.Sprintf("/hot/%04d", i), "0")
+			}
+			var keys []string
+			for i := 0; ; i++ {
+				key := fmt.Sprintf("/fill/%03d/key-%07d", i%100, i)
+				if _, refused := n.keyCapRefuses(kPut, putOf(key, "v")); refused {
+					break
+				}
+				putValue(t, st, l, key, "v")
+				keys = append(keys, key)
+			}
+			for _, key := range keys {
+				del(t, st, key)
+			}
+			for range 2 {
+				st.compact(st.rev)
+				for st.idleTrim() {
+				}
+				putValue(t, st, l, "/hot/0000", "x")
+			}
+			updates := 0
+			for ; ; updates++ {
+				msg := putOf(fmt.Sprintf("/hot/%04d", updates%hot), fmt.Sprint(updates))
+				h, refused := n.keyCapRefuses(kPut, msg)
+				if refused {
+					t.Fatalf("the key cap refused update %d", updates)
+				}
+				if n.tablesFull(&h) {
+					break
+				}
+				putValue(t, st, l, fmt.Sprintf("/hot/%04d", updates%hot), fmt.Sprint(updates))
+				if updates > 10_000_000 {
+					t.Fatal("ten million updates did not reach the line")
+				}
+			}
+			resident := residentTables(st)
+			slab := c.budget - sizeFor(c.budget).worst(c.budget, startFollowers(c.members, false)) - resident
+			t.Logf("%d keys filled, emptied, compacted twice; %d updates to the line: tables resident %d bytes, line %d (%+d), counted %d, slab's limit at the buffers' worst %d",
+				len(keys), updates, resident, line, resident-line, st.tableBytes(), slab)
+			if resident > line {
+				t.Errorf("the tables hold %d bytes resident, past the line %d by %d", resident, line, resident-line)
+			}
+			if slab < 0 {
+				t.Errorf("the slab's limit at the buffers' worst is %d", slab)
+			}
+			if st.nfree != 0 {
+				t.Errorf("the line refused an update with %d freed history slots left", st.nfree)
+			}
+		})
 	}
 }

@@ -70,17 +70,21 @@ func TestAFloodOfNewKeysStopsAtTheKeyCap(t *testing.T) {
 // for a key of any size, on an idle node (#998, N1, option (a)): a node
 // of one member filled with short keys until NOSPACE, its alarm list
 // empty and an update still taken; then every key deleted and the store
-// compacted, and with no other write a key of another size class, in a
-// new directory, is taken. Nothing is disarmed: the cap raises no alarm.
+// compacted twice, and with no write after the second compaction a key
+// of another size class, in a new directory, is taken, and a thousand
+// more. Nothing is disarmed: the cap raises no alarm.
 // A refused put never applies, and the compaction's trim, 4,096 keys an
 // apply, went on only as other writes applied: the idle loop now goes on
 // with it (idleTrim). Keys kept, more than one trim step of them, take
 // the lowest ids, so the compaction's own apply frees nothing.
 //
-// What comes back: the first compaction frees the deletes' history; the
-// keys deleted at the compacted revision keep their entries and slots.
-// A second compaction, past it, frees them, and the key arena moves down
-// (compactArena).
+// What comes back, as the tables are counted resident (the ruling on the
+// shared count): the first compaction frees the deletes' history, which
+// updates take again, and which covers the kept keys' delete entries,
+// counted ahead, so new keys get that room; the keys deleted at its
+// revision keep their ids and slots. A second compaction, past it, frees
+// them, the key arena moves down (compactArena), and new keys of any
+// size are taken again.
 func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a node's tables to its key cap: some 30,000 keys")
@@ -92,7 +96,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		var r putReq
 		if kind == kPut && parsePut(msg, &r) == nil && string(r.key) == "/keep" {
 			st := n.st
-			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top})
+			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys})
 		}
 	}
 	testAdmit.Store(&hook)
@@ -154,35 +158,8 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	if len(alarms.Alarms) != 0 {
 		t.Fatalf("the key cap raised alarms %v, want none", alarms.Alarms)
 	}
-	del, err := cli.Delete(ctx, "/f/", clientv3.WithPrefix())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if del.Deleted != taken.Load() {
-		t.Fatalf("deleted %d keys, want the %d put", del.Deleted, taken.Load())
-	}
-	if _, err := cli.Compact(ctx, del.Header.Revision); err != nil {
-		t.Fatal(err)
-	}
-	// No write but the new key's, which the cap refuses before it is
-	// proposed, until it is taken.
-	tries, until := 0, time.Now().Add(15*time.Second)
-	for {
-		tries++
-		_, err := cli.Put(ctx, long, "v")
-		if err == nil {
-			break
-		}
-		if !noSpace(err) {
-			t.Fatal(err)
-		}
-		if time.Now().After(until) {
-			t.Fatalf("a key of another size still refused 15 s after the delete and the compaction, on an idle node (%d tries)", tries)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	// What the store holds, sampled on the loop as a put of /keep is
-	// admitted.
+	// What the store holds, sampled on the loop as a put of /keep, an
+	// update, is admitted.
 	probe := func(v string) storeSample {
 		t.Helper()
 		sampled.Store(nil)
@@ -195,8 +172,20 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		return *p
 	}
-	// Once the trim is done, the deletes' history is free: each probe,
-	// an update, takes one slot back.
+	_ = probe("filled")
+	del, err := cli.Delete(ctx, "/f/", clientv3.WithPrefix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if del.Deleted != taken.Load() {
+		t.Fatalf("deleted %d keys, want the %d put", del.Deleted, taken.Load())
+	}
+	if _, err := cli.Compact(ctx, del.Header.Revision); err != nil {
+		t.Fatal(err)
+	}
+	// The first compaction, at the deletes' revision, frees their
+	// history once its trim is done: each probe takes one slot back. The
+	// keys deleted at it keep their ids and slots, resident.
 	var after1 storeSample
 	probes := 0
 	for {
@@ -213,27 +202,59 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	if after1.histFree+uint32(probes) < uint32(taken.Load()) {
 		t.Fatalf("after the first compaction's trim, %d history slots are free (%d probes since), want the %d the deletes pushed", after1.histFree, probes, taken.Load())
 	}
-	// A second compaction, past the deletes' revision, frees the keys
-	// deleted at the first; the arena then moves down.
+	// New keys get the room the freed history now covers: the live
+	// keys' delete entries, counted ahead, fit in the freed slots. They
+	// stop at the cap, with the tables within it.
+	first := 0
+	for ; ; first++ {
+		_, err := cli.Put(ctx, fmt.Sprintf("%s-first-%05d", long, first), "v")
+		if noSpace(err) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first > 50_000 {
+			t.Fatalf("after the first compaction, %d new keys were taken with no NOSPACE", first)
+		}
+	}
+	if at := probe("at the cap after the first compaction"); at.tables > at.cap {
+		t.Fatalf("after the first compaction, new keys took the tables to %d bytes, past the cap %d", at.tables, at.cap)
+	}
+	// A second compaction, past the deletes' revision, frees the keys'
+	// ids and slots, and the arena moves down. With no write but the new
+	// key's, which the cap refuses before it is proposed, the idle trim
+	// does it, and the key is taken.
 	if _, err := cli.Compact(ctx, after1.rev); err != nil {
 		t.Fatal(err)
 	}
-	var after2 storeSample
-	for i := 0; ; i++ {
-		after2 = probe(fmt.Sprint("after the second compaction ", i))
-		if after2.arenaMoves > after1.arenaMoves {
+	tries, until := 0, time.Now().Add(15*time.Second)
+	for {
+		tries++
+		_, err := cli.Put(ctx, long, "v")
+		if err == nil {
 			break
 		}
-		if i > 200 {
-			t.Fatalf("the key arena never moved down after the second compaction: top %d bytes", after2.arenaTop)
+		if !noSpace(err) {
+			t.Fatal(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(until) {
+			t.Fatalf("a key of another size still refused 15 s after the second compaction, on an idle node (%d tries)", tries)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if after2.arenaTop >= after1.arenaTop {
-		t.Fatalf("the arena's top went from %d to %d bytes, want it down", after1.arenaTop, after2.arenaTop)
+	const more = 1000
+	for i := range more {
+		if _, err := cli.Put(ctx, fmt.Sprintf("%s-%04d", long, i), "v"); err != nil {
+			t.Fatalf("new key %d of %d after the second compaction: %v", i, more, err)
+		}
 	}
-	t.Logf("%d short keys filled the cap; after the delete and the first compaction, the key of %d bytes went in at try %d, %d history slots free; after the second, the arena moved down from %d to %d bytes",
-		taken.Load(), len(long), tries, after1.histFree, after1.arenaTop, after2.arenaTop)
+	after2 := probe("after the second compaction")
+	if after2.arenaMoves <= after1.arenaMoves || after2.arenaTop >= after1.arenaTop {
+		t.Fatalf("after the second compaction the arena moved %d times, top %d bytes; before, %d and %d", after2.arenaMoves, after2.arenaTop, after1.arenaMoves, after1.arenaTop)
+	}
+	t.Logf("%d short keys filled the cap; after the delete and the first compaction, %d history slots free and %d new keys of %d bytes taken in the room they leave the live keys; after the second, the key went in at try %d and %d more after it, the arena down from %d to %d bytes",
+		taken.Load(), after1.histFree, first, len(long), tries, more, after1.arenaTop, after2.arenaTop)
 }
 
 // storeSample is what a store holds, sampled on its loop.
@@ -243,4 +264,10 @@ type storeSample struct {
 	trimming   bool
 	arenaMoves uint64
 	arenaTop   int
+	tables     int64
+	cap        int64
+	nkeys      uint32
+	keyFree    int
+	nhist      uint32
+	live       int64
 }
