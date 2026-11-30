@@ -1,0 +1,48 @@
+package wl
+
+import (
+	"fmt"
+	"runtime"
+	"testing"
+	"unsafe"
+)
+
+// Compactions that each drop under half of the change index leave at
+// most a quarter of the changes left dropped in front of it, in its
+// backing array, and the memory log counts what that array really holds:
+// each such retrim resliced, and the dropped prefix stayed in the array
+// until an append grew it (#1041).
+func TestTheChangeIndexLetsGoOfWhatACompactionDrops(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	const n = 20000
+	for i := range n {
+		putValue(t, st, l, fmt.Sprintf("/c/%06d", i), "v")
+	}
+	size := unsafe.Sizeof(change{})
+	// The array the index lies in: its start and its end. A reslice keeps
+	// the end; a copy starts a new array at the index's first change.
+	start := unsafe.Pointer(unsafe.SliceData(st.changes))
+	end := uintptr(start) + uintptr(cap(st.changes))*size
+	// A tenth of the changes left, and then two fifths: under half, so
+	// each retrim reslices first, and a tenth is under the quarter, so
+	// that retrim keeps the prefix and the log must count it.
+	for step, tenths := range []int{1, 4, 1, 4} {
+		st.compact(st.changes[len(st.changes)*tenths/10].rev)
+		at := unsafe.Pointer(unsafe.SliceData(st.changes))
+		if uintptr(at)+uintptr(cap(st.changes))*size != end {
+			start, end = at, uintptr(at)+uintptr(cap(st.changes))*size
+		}
+		// What the array holds, in changes, from its start, and of it the
+		// changes dropped in front of the index's first.
+		held := int((end - uintptr(start)) / size)
+		dead := int((uintptr(at) - uintptr(start)) / size)
+		if left := len(st.changes); dead > left/changesDeadShare {
+			t.Fatalf("after %d compactions, the change index's array holds %d dropped changes in front of the %d left, want at most %d", step+1, dead, left, left/changesDeadShare)
+		}
+		if got := st.changesHeld(); got != int64(held)*int64(size) {
+			t.Fatalf("after %d compactions, the memory log counts %d bytes of changes, the array holds %d", step+1, got, int64(held)*int64(size))
+		}
+	}
+	runtime.KeepAlive(start)
+}
