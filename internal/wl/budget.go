@@ -68,7 +68,9 @@ func sizeFor(budget int64) sizes {
 // worst, with followers: the rings and the stage mapped outside Go's
 // heap, and on the heap every follower's send buffer full, the entries
 // Raft's storage holds, the leader's uncommitted proposals, the kept
-// stream buffers, the client pool and its reserve (#727), and the values
+// stream buffers, the client pool and its reserve (#727), the records an
+// install hands the held replies, a reserve's worth more (ownHeld,
+// #896), and the values
 // fetched off the loop that it keeps (fetchedMax), with the quarter more
 // Go needs to collect in (store.goNeed). A client connection's own
 // buffers are per connection and left out, as etcd leaves them out.
@@ -76,7 +78,7 @@ func (z sizes) worst(budget int64, followers int) int64 {
 	// A send buffer grows to at most four times what waits in it, its
 	// backlog and one message on top (sock.openRec).
 	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8)
-	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + z.reserve() + fetchedMax(budget)
+	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + 2*z.reserve() + fetchedMax(budget)
 	return z.mapped() + heap + heap/4
 }
 
@@ -89,7 +91,7 @@ func keeps(budget int64, followers int) bool {
 }
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 110 MiB for a cluster of three. For up to 8 followers
+// with followers: 115 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.

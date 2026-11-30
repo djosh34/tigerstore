@@ -86,6 +86,12 @@ func (n *node) sendSnapshot(m *pb.Message) {
 		return
 	}
 	n.stats.snapsSent++
+	if !snapKeepOff.Load() {
+		if n.snapSent == nil {
+			n.snapSent = map[uint64]time.Time{}
+		}
+		n.snapSent[m.GetTo()] = n.now
+	}
 	n.logf("sending the snapshot at index %d to %d", m.GetSnapshot().GetMetadata().GetIndex(), m.GetTo())
 	n.shell.sendSnapshot(m, f)
 }
@@ -153,6 +159,8 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 		// held two stores' tables, past the budget on a large store
 		// (#719). A load that fails stops the node, which starts again
 		// from its data dir: CURRENT still names the checkpoint before.
+		// The held replies of applied writes take their records first.
+		n.ownHeld(old)
 		if err := old.close(); err != nil {
 			_ = f.Close()
 			return err

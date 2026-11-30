@@ -62,6 +62,7 @@ func (n *node) leaderDrops(m *pb.Message, from uint64) bool {
 	if w == nil || w.ring == nil || m.GetType() != pb.MsgProp || n.rn.BasicStatus().RaftState != raft.StateLeader {
 		return false
 	}
+	n.releaseSnapKeep()
 	var need int64
 	puts := false
 	for _, e := range m.GetEntries() {
@@ -179,7 +180,7 @@ func (n *node) followerDrops(m *pb.Message) bool {
 		return false
 	}
 	ents := m.GetEntries()
-	last := max(n.storage.lastIndex(), w.waitingLast(), n.appendLast)
+	last := max(n.storage.lastIndex(), w.waitingLast(), n.appendLast())
 	if m.GetIndex() > last || !n.holdsAt(m.GetIndex(), m.GetLogTerm()) {
 		// The entry before them is not here, or is of another term: Raft
 		// rejects the append and writes none of it, and its answer tells
@@ -221,25 +222,61 @@ func (n *node) followerDrops(m *pb.Message) bool {
 	n.appendPledged += took
 	// Raft takes the entries kept: they follow an entry it holds, of
 	// their leader's term or later.
-	if e := ents[keep-1]; e.GetIndex() > n.appendLast {
-		n.appendLast, n.appendLastTerm = e.GetIndex(), e.GetTerm()
-	}
+	n.take(ents[:keep], held)
 	return false
+}
+
+// appendLast is the last index of the entries taken this turn, 0 for none.
+func (n *node) appendLast() uint64 {
+	if len(n.appendTerms) == 0 {
+		return 0
+	}
+	return n.appendFrom + uint64(len(n.appendTerms)) - 1
+}
+
+// take notes the terms of the entries of an append Raft takes this turn,
+// those after held, the last entry it already held: Raft's unstable log
+// holds them so, cut at the first, as Raft truncates at a conflict. The
+// earlier entries of the turn had only the last one's term kept, and a
+// newer leader's entries rewriting them took no room (#953).
+func (n *node) take(ents []*pb.Entry, held uint64) {
+	for _, e := range ents {
+		i := e.GetIndex()
+		if i <= held {
+			continue
+		}
+		switch {
+		case len(n.appendTerms) == 0 || i < n.appendFrom || i > n.appendLast()+1:
+			n.appendFrom, n.appendTerms = i, n.appendTerms[:0]
+		default:
+			n.appendTerms = n.appendTerms[:i-n.appendFrom]
+		}
+		n.appendTerms = append(n.appendTerms, e.GetTerm())
+	}
+}
+
+// takenTerm is the term of the entry at index i that this turn's taken
+// appends hold, and whether they hold one.
+func (n *node) takenTerm(i uint64) (uint64, bool) {
+	if len(n.appendTerms) == 0 || i < n.appendFrom || i > n.appendLast() {
+		return 0, false
+	}
+	return n.appendTerms[i-n.appendFrom], true
 }
 
 // holdsAt reports whether this follower's log holds an entry at index i
 // of term t, as Raft checks an append's predecessor: index 0 always; one
 // Raft's storage no longer holds, at or before its snapshot, does not,
 // and Raft answers such an append with its commit, writing none of it.
-// One taken in this turn and not handed to the log yet (appendLast), or
-// waiting for the stage, is held at the term it was taken at, as Raft's
+// One taken in this turn and not handed to the log yet (takenTerm, #953),
+// or waiting for the stage, is held at the term it was taken at, as Raft's
 // unstable log holds it (#946's review); past those, it is taken as held.
 func (n *node) holdsAt(i, t uint64) bool {
 	if i == 0 {
 		return true
 	}
-	if i == n.appendLast && n.appendLast > n.storage.lastIndex() {
-		return n.appendLastTerm == t
+	if term, ok := n.takenTerm(i); ok {
+		return term == t
 	}
 	if term, ok := n.wal.waitingTerm(i); ok {
 		return term == t
