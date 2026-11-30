@@ -297,40 +297,66 @@ func claimsPast(b []byte, at, off int64) bool {
 }
 
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
-// at offset off on, in segment k on (none past it when k is
-// math.MaxInt64-1), whose first record does not check. It is nil unless
-// a sync's mark further on says the log is durable past off: then a
-// crash cannot have torn it, and the log is damaged (the head of this
-// file).
-func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte) error {
+// at offset off on, whose first record does not check, read from segment k
+// up to at, where seg goes on (none past b when k is math.MaxInt64-1). It
+// is nil unless a sync's mark further on says the log is durable past
+// off: then a crash cannot have torn it, and the log is damaged (the head
+// of this file). The rest of segment k and the segments after it are read
+// a chunk at a time into chunk (#915).
+func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 	}
 	if k == math.MaxInt64-1 {
 		return nil
 	}
-	// A mark may lie across the end of a segment: each segment is read
+	// A mark may lie across the end of a chunk or a segment: each is read
 	// with the last bytes before it, as many as a mark's but one (#751's
 	// review).
 	const carry = recHead + 8 - 1
-	prev, end := b, off+int64(len(b))
+	tail, end := slices.Clone(b[max(0, len(b)-carry):]), off+int64(len(b))
+	found := false
+	check := func(p []byte, pAt int64) bool {
+		if end == pAt {
+			// The seam: a mark that starts in the tail before p.
+			seam := append(slices.Clip(tail), p[:min(len(p), carry)]...)
+			found = claimsPast(seam, pAt-int64(len(tail)), off)
+		}
+		found = found || claimsPast(p, pAt, off)
+		if len(p) >= carry {
+			tail = append(tail[:0], p[len(p)-carry:]...)
+		} else {
+			tail = append(tail, p...)[max(0, len(tail)+len(p)-carry):]
+		}
+		end = pAt + int64(len(p))
+		return !found
+	}
+	base := k * segSize
+	if err := seg.chunks(at, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
+		if found {
+			return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
+		}
+		return err
+	}
 	for k++; ; k++ {
-		seg, err := sys.readFile(segPath(dir, k))
+		next, err := openSeg(sys, dir, k)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		at, buf := k*segSize, seg
-		if end == at {
-			tail := prev[max(0, len(prev)-carry):]
-			at, buf = at-int64(len(tail)), append(slices.Clip(tail), seg...)
+		base := k * segSize
+		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
+		if cerr := next.close(); err == nil {
+			err = cerr
 		}
-		if claimsPast(buf, at, off) {
+		if err != nil {
+			return err
+		}
+		if found {
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later segment's sync says the log is durable past it", ErrCorruptLog, off)
 		}
-		prev, end = seg, k*segSize+int64(len(seg))
 	}
 }
 
