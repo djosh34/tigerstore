@@ -122,7 +122,7 @@ func TestUpdatesStopAtTheTablesLine(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	putHistKeys(ctx, t, cli)
-	line := tablesLineOf(budget)
+	line := alarmLineOf(budget, startFollowers(1, false))
 	start := time.Now()
 	taken, refused := updateUntilNoSpace(ctx, t, []*clientv3.Client{cli}, 3*line/histEntBytes)
 	took := time.Since(start)
@@ -166,7 +166,7 @@ func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	putHistKeys(ctx, t, cli)
-	taken, refused := updateUntilNoSpace(ctx, t, []*clientv3.Client{cli}, 3*tablesLineOf(budget)/histEntBytes)
+	taken, refused := updateUntilNoSpace(ctx, t, []*clientv3.Client{cli}, 3*alarmLineOf(budget, startFollowers(1, false))/histEntBytes)
 	if refused != 64 {
 		t.Fatalf("%d of 64 clients were refused NOSPACE, after %d updates", refused, taken)
 	}
@@ -260,7 +260,7 @@ func TestTheMembersAdmitAtTheSmallestMembersLine(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	putHistKeys(ctx, t, clis[0])
-	line := tablesLineOf(small)
+	line := alarmLineOf(small, startFollowers(3, false))
 	taken, refused := updateUntilNoSpace(ctx, t, clis, 3*line/histEntBytes)
 	alarms, err := clis[0].AlarmList(ctx)
 	if err != nil {
@@ -296,7 +296,7 @@ func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
 		t.Skip("fills a member's tables with history: some 500,000 updates")
 	}
 	small := leastBudget(startFollowers(3, false))
-	own := tablesLineOf(small) - 4<<20
+	own := alarmLineOf(small, startFollowers(3, false)) - 4<<20
 	var third atomic.Pointer[node]
 	testLoops = func(id uint64, l *loop) {
 		if id == 3 {
@@ -316,7 +316,7 @@ func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	putHistKeys(ctx, t, clis[0])
-	taken, refused := updateUntilNoSpace(ctx, t, clis, 3*tablesLineOf(small)/histEntBytes)
+	taken, refused := updateUntilNoSpace(ctx, t, clis, 3*alarmLineOf(small, startFollowers(3, false))/histEntBytes)
 	alarms, err := clis[0].AlarmList(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +325,7 @@ func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
 	tc.stop(t)
 	tables, asked := n.st.tableBytes(), n.noSpaceAsked
 	t.Logf("the third member's own line %d bytes, the others' %d: %d updates taken through the others, %d of 64 clients refused; its tables at %d bytes (%+d past its own line); it asked for its alarm at index %d",
-		own, tablesLineOf(small), taken, refused, tables, tables-own, asked)
+		own, alarmLineOf(small, startFollowers(3, false)), taken, refused, tables, tables-own, asked)
 	if refused != 64 {
 		t.Fatalf("%d of 64 clients were refused NOSPACE, after %d updates", refused, taken)
 	}
@@ -335,8 +335,8 @@ func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
 	if asked == 0 {
 		t.Fatal("the third member never proposed its alarm: its own check did not raise it")
 	}
-	if tables >= tablesLineOf(small) {
-		t.Fatalf("the third member's tables reached %d bytes, the others' line %d: the others' admission stopped the writes, not its alarm", tables, tablesLineOf(small))
+	if tables >= alarmLineOf(small, startFollowers(3, false)) {
+		t.Fatalf("the third member's tables reached %d bytes, the others' line %d: the others' admission stopped the writes, not its alarm", tables, alarmLineOf(small, startFollowers(3, false)))
 	}
 }
 
@@ -368,7 +368,7 @@ func TestAStartPastTheLineRaisesNoSpaceAfterItsReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	putHistKeys(ctx, t, cli)
-	updates := budget/4/histEntBytes + 20_000
+	updates := alarmLineOf(budget, startFollowers(1, false))/histEntBytes + 20_000
 	if taken, refused := updateUntilNoSpace(ctx, t, []*clientv3.Client{cli}, updates); refused != 0 || taken < updates {
 		t.Fatalf("with no budget, %d updates taken and %d clients refused, want %d and none", taken, refused, updates)
 	}

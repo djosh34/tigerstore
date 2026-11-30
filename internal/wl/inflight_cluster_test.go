@@ -194,7 +194,7 @@ func slowQuorum(t *testing.T, ctx context.Context, unannounced bool) (*testClust
 			t.Fatal(err)
 		}
 	}
-	return tc, clis, nodes, tablesLineOf(small), tablesLineOf(others)
+	return tc, clis, nodes, alarmLineOf(small, startFollowers(3, false)), alarmLineOf(others, startFollowers(3, false))
 }
 
 // checkFlood fails t unless every client was refused NOSPACE, none

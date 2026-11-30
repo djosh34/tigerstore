@@ -7,8 +7,8 @@ import (
 )
 
 // Writes in flight and the tables' line (#1034, #1038's ruling on the
-// margin). The line (tablesLineOf), tablesMargin below the room the
-// budget leaves the store, holds this node's own admissions exactly
+// margin). The alarm's line (alarmLineOf), tablesMargin below the
+// tables' line (tablesLineOf), holds this node's own admissions exactly
 // (tablesFull), but
 // the history of writes other members admitted at once, and of entries
 // committed and not yet applied here, lands past it: with a slow quorum,
