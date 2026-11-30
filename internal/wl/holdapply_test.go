@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // A member whose applies testHoldApply holds while its receive ring comes
@@ -46,7 +48,11 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 			close(done)
 			return nil
 		})
-		<-done
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("node %d ran no call on its loop: %v", id, ctx.Err())
+		}
 	}
 	// A follower is held, and the writes go through the leader: a leader
 	// whose applies are held answers no write.
@@ -71,18 +77,38 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 	t.Cleanup(func() { testHoldApply.Store(nil) })
 	holding.Store(true)
 
+	// The writes go on until the held follower holds a data entry and its
+	// own receive ring has come round past where it stood then: a leader
+	// that commits the writes shows only that the other follower took
+	// them, not that the held one did (#1045's review).
 	value := strings.Repeat("v", 256<<10)
-	puts := int(4 * ring / int64(len(value)))
-	for i := range puts {
-		if _, err := cli.Put(ctx, fmt.Sprintf("/held/%02d", i%64), value); err != nil {
+	heldData := func(n *node) (k int) {
+		for _, m := range n.heldApplies {
+			for _, e := range m.Entries {
+				if e.GetType() == pb.EntryNormal && len(e.GetData()) > 0 {
+					k++
+				}
+			}
+		}
+		return k
+	}
+	var start, pos, lapLen int64 = -1, 0, 0
+	var heldApplies, puts int
+	for ; start < 0 || pos-start <= lapLen; puts++ {
+		if puts == 64*int(ring/int64(len(value))) {
+			t.Fatalf("%d Puts of %d KiB went through, and the held follower holds %d applies, its receive ring at %d of a lap of %d from %d: it did not come round", puts, len(value)>>10, heldApplies, pos, lapLen, start)
+		}
+		if _, err := cli.Put(ctx, fmt.Sprintf("/held/%02d", puts%64), value); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// The held member holds applies, which the ring came round over.
-	var heldApplies int
-	onLoop(held, func(n *node) { heldApplies = len(n.heldApplies) })
-	if heldApplies == 0 {
-		t.Fatalf("the held member held no apply while %d Puts of %d KiB went through: the test shows nothing", puts, len(value)>>10)
+		var data int
+		onLoop(held, func(n *node) {
+			pos, lapLen = n.rx.lap+int64(n.rx.pos), int64(len(n.rx.mem))
+			heldApplies, data = len(n.heldApplies), heldData(n)
+		})
+		if start < 0 && data > 0 {
+			start = pos
+		}
 	}
 	holding.Store(false)
 
@@ -103,6 +129,17 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 			t.Fatalf("the members did not apply the log to the same index in 30 s: %v", a)
 		}
 	}
-	t.Logf("%d Puts of %d KiB through the leader, four times the held follower's receive ring of %d KiB, while it held %d applies; every member then at index %d", puts, len(value)>>10, ring>>10, heldApplies, a[0])
+	// Their states compare at that index now, before a stop could move
+	// it; the stop compares them again (testCluster.checkStates).
+	var hash [3]uint64
+	for i, id := range tc.ids {
+		onLoop(id, func(n *node) { hash[i] = n.st.stateHash() })
+	}
+	for i := 1; i < 3; i++ {
+		if hash[i] != hash[0] {
+			t.Errorf("members 1 and %d applied the log to index %d and hold different states", i+1, a[0])
+		}
+	}
+	t.Logf("%d Puts of %d KiB through the leader while the held follower held %d applies and its receive ring of %d KiB came round; every member then at index %d", puts, len(value)>>10, heldApplies, lapLen>>10, a[0])
 	tc.stop(t)
 }
