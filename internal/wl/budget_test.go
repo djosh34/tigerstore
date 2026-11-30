@@ -98,7 +98,7 @@ func TestTheLeastBudgetsAreTheTables(t *testing.T) {
 	for _, c := range []struct {
 		followers int
 		mib       int64
-	}{{1, 83}, {2, 110}, {3, 137}, {4, 164}, {5, 191}, {6, 220}} {
+	}{{1, 85}, {2, 110}, {3, 137}, {4, 164}, {5, 191}, {6, 220}} {
 		if got := leastBudget(c.followers); got != c.mib<<20 {
 			t.Errorf("%d followers: a least budget of %d MiB, want %d MiB", c.followers, got>>20, c.mib)
 		}

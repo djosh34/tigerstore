@@ -470,3 +470,20 @@ func TestAWatchCatchesUpThroughMoreValuesThanTheLoopKeeps(t *testing.T) {
 	}
 	t.Fatalf("the watch from revision 1 caught up %d of %d events in 30 s", got, 2*keys)
 }
+
+// TestFetchedMaxHoldsARangesPins is #1033's review: a range that waits
+// pins what it finds away, at most a piece (oneShot) and the value past
+// it, of up to the request limit. The share the budget counts for values
+// fetched holds that at every budget, with the clients' send half shared
+// by one sender or many.
+func TestFetchedMaxHoldsARangesPins(t *testing.T) {
+	for mib := int64(16); mib <= 64<<10; mib += max(1, mib/16) {
+		b := mib << 20
+		z := sizeFor(b)
+		for _, k := range []int{1, 2, 8, 100} {
+			if most := max(z.connOut(k), maxMsg) + maxRequestBytes; most > fetchedMax(b) {
+				t.Fatalf("at a budget of %d MiB with %d sending, a range pins up to %d bytes, past fetchedMax's %d", mib, k, most, fetchedMax(b))
+			}
+		}
+	}
+}

@@ -120,6 +120,9 @@ func (n *node) waitRoom(c *client, s *stream, msg []byte, body int) {
 	if q := n.requeue; q != nil {
 		r.st, r.pins, q.pins = q.st, q.pins, nil
 		n.requeue = nil
+		if len(r.pins) > 0 {
+			n.roomPinned++
+		}
 	}
 	if n.st != nil {
 		r.tag, r.rev, r.compactRev = n.st.tag, n.st.rev, n.st.compactRev
@@ -245,10 +248,15 @@ func (n *node) serveRoomWait() {
 			continue
 		}
 		// Its pins go with it if it waits again (awaitValues, waitRoom).
+		if len(r.pins) > 0 {
+			n.roomPinned--
+		}
 		n.requeue = &r.awayRead
 		n.serveRange(c, s, &req, r.msg)
 		if n.requeue != nil {
-			n.unpinRoom(&r.awayRead) // built: it did not wait again
+			// Built: it did not wait again.
+			n.awayAgain = n.awayAgain || len(r.pins) > 0 && len(n.awayReads) > 0
+			n.unpin(&r.awayRead)
 		}
 		n.requeue = nil
 	}
@@ -258,8 +266,9 @@ func (n *node) serveRoomWait() {
 // or gone. The ranges turned away while it held them are served again
 // (serveAwayAgain): no fetch's end may come to serve them.
 func (n *node) unpinRoom(r *awayRead) {
-	if len(r.pins) > 0 && len(n.awayReads) > 0 {
-		n.awayAgain = true
+	if len(r.pins) > 0 {
+		n.roomPinned--
+		n.awayAgain = n.awayAgain || len(n.awayReads) > 0
 	}
 	n.unpin(r)
 }

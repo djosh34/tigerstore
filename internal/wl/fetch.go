@@ -38,12 +38,15 @@ const fetchedFor = time.Second
 // the member's cgroup killed it. A sixteenth, counted with the other
 // buffers, left a budget of 256 MiB with six followers less than a
 // quarter for the store (TestTheBuffersFitTheBudget, #689's area-3
-// review).
+// review). It is at least what one range that waits pins: a piece of at
+// least maxMsg, and the value past it that rangeKVs reads before it stops
+// (#913). Below about 117 MiB that passed a thirty-second by up to
+// 720 KB; counted here, the budget counts it (sizes.worst).
 func fetchedMax(budget int64) int64 {
 	if budget == 0 {
 		return math.MaxInt64
 	}
-	return budget / 32
+	return max(budget/32, maxMsg+maxRequestBytes)
 }
 
 // fetchedAt is a value fetched, by its place, and when it came.
@@ -146,12 +149,11 @@ func (n *node) unpin(r *awayRead) {
 // the store found away as it read the range, and fetches them. It pins
 // them while the values pinned stay within fetchedMax, the share the
 // budget counts; or the range waits unfetched, and is served again as the
-// fetches under way end, holding no pins. Only other ranges' pins turn
+// fetches under way end, keeping its pins. Only other ranges' pins turn
 // one away, so the first always gets in. A range finds at most a piece
-// (oneShot) and the value past it away, which fetchedMax holds from about
-// 117 MiB: below, one range alone pins up to 720 KB past it. A range served
-// again in takeFetched keeps its pins (requeue), each value pinned once,
-// unless it is turned away.
+// (oneShot) and the value past it away, which fetchedMax holds at every
+// budget (TestFetchedMaxHoldsARangesPins). A range served again in
+// takeFetched keeps its pins (requeue), each value pinned once.
 func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
 	st := n.st
 	r := awayRead{h: h, msg: bytes.Clone(msg), st: st}
@@ -189,16 +191,15 @@ func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
 			need += int64(v.len)
 		}
 	}
-	if st.pinnedBytes > own && st.pinnedBytes+need > fetchedMax(st.budget) {
-		// Not now: the values it found away are not fetched for it, and it
-		// lets go of those it pinned before. Two ranges served again, each
-		// turned away by the other's pins with no fetch under way, were
-		// served again for good, and the loop with them (#1035's review).
+	if need > 0 && st.pinnedBytes > own && st.pinnedBytes+need > fetchedMax(st.budget) {
+		// Not now: the values it found away are not fetched for it. It
+		// keeps those it pinned: let go of, they were fetched again once it
+		// got in (#1033's CI). Ranges that all wait so, with no fetch under
+		// way, let go in serveAwayReads.
 		st.away = st.away[:len(st.away)-len(away)]
-		if !n.reserving && len(r.pins) > 0 {
-			n.awayAgain = true // as a range that waited for room lets go
+		if !n.reserving {
+			n.awayAgain = true // no fetch's end may serve it again
 		}
-		n.unpin(&r)
 	} else {
 		st.pin(add)
 		r.pins = append(r.pins, add...)
@@ -322,6 +323,10 @@ func (n *node) takeFetched(st *store, ckpts [2]ckptFile, vs []logValue, got []fe
 // Ranges turned away while others held pins are served again as those
 // let go: in the next pass, once one was served, if no fetch is under
 // way; or by serveAwayAgain, once a range that waited for room lets go.
+// If every range that waits was turned away, by pins they hold, with no
+// fetch under way and no range that waits for room holding pins, none
+// would be served again: all but the first let go of their pins, so that
+// it gets in (#1035's review).
 func (n *node) serveAwayReads() {
 	for len(n.awayReads) > 0 {
 		reads := n.awayReads
@@ -350,8 +355,23 @@ func (n *node) serveAwayReads() {
 		// Again only if a range let go of pins, which may let one turned
 		// away in. Pins held otherwise are by ranges that wait for a fetch,
 		// whose end serves these again, or for room (serveAwayAgain).
-		if len(n.fetching) > 0 || done == 0 {
+		if len(n.fetching) > 0 {
 			return
+		}
+		if done == 0 {
+			if n.roomPinned > 0 {
+				return // they let go once built (serveAwayAgain)
+			}
+			released := false
+			for i := 1; i < len(n.awayReads); i++ {
+				if r := &n.awayReads[i]; len(r.pins) > 0 {
+					n.unpin(r)
+					released = true
+				}
+			}
+			if !released {
+				return
+			}
 		}
 	}
 }

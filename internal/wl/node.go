@@ -161,7 +161,9 @@ type node struct {
 	// awayAgain: a range that waited for room let go of pins, and the
 	// ranges that wait for values are served again (serveAwayAgain).
 	awayAgain bool
-	fetching  map[int64]bool
+	// roomPinned counts the ranges that wait for room holding pins.
+	roomPinned int
+	fetching   map[int64]bool
 	// bigs are the range replies sent in pieces (bigrange.go).
 	bigs []*bigRange
 	// selKeys is txnRange's scratch (replysize.go).
