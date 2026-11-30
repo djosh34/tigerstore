@@ -167,16 +167,51 @@ func (w *workload) batch(first int) (n int, bytes int64) {
 	return n, bytes
 }
 
+// alarmState is what the alarm list showed after a NOSPACE refusal.
+type alarmState int
+
+const (
+	noAlarm alarmState = iota // no NOSPACE alarm raised: the key cap's refusal
+	alarmRaised
+	alarmUnknown // the alarm list could not be read
+)
+
 // preloadFailure is the error a refused preload write ends the run with.
-// NOSPACE from a server with a memory budget is tigerstore's key cap: the
-// preload must stay under it, so the run fails saying so, whatever the
-// mode, instead of passing for a capacity limit (#1036's ruling (a)).
-func (w *workload) preloadFailure(err error) error {
+// tigerstore's key cap answers NOSPACE and raises no alarm (#998), where a
+// full disk or quota raises the NOSPACE alarm: NOSPACE from a server with a
+// memory budget and no such alarm is the key cap's, and the run says so.
+// The proof and cache preloads must stay under it, and fail; max mode
+// ends there, which scripts/past-ram.py classifies by this message
+// (KEY_CAP_REFUSAL, #1036's rulings (a) and (1)).
+func (w *workload) preloadFailure(err error, alarm alarmState) error {
 	if w.cfg.budget <= 0 || !errors.Is(err, rpctypes.ErrNoSpace) {
 		return err
 	}
-	return fmt.Errorf("the preload hit NOSPACE at %d objects and %d value bytes: tigerstore's key cap, at its memory budget of %d bytes, refuses new keys past its tables' line (#998); the preload must stay under it, in fewer larger values (-value-scale %d now): %w",
+	switch alarm {
+	case alarmRaised:
+		return fmt.Errorf("the preload hit NOSPACE at %d objects and %d value bytes with a NOSPACE alarm raised: not the key cap: %w", w.objects, w.live, err)
+	case alarmUnknown:
+		return fmt.Errorf("the preload hit NOSPACE at %d objects and %d value bytes, and the alarm list could not be read: %w", w.objects, w.live, err)
+	case noAlarm:
+	}
+	return fmt.Errorf("the preload hit NOSPACE at %d objects and %d value bytes, with no NOSPACE alarm raised: tigerstore's key cap, at its memory budget of %d bytes, refuses new keys past its tables' line (#998); the preload must stay under it, in fewer larger values (-value-scale %d now): %w",
 		w.objects, w.live, w.cfg.budget, w.scale, err)
+}
+
+// alarm reads whether the cluster raised a NOSPACE alarm.
+func (w *workload) alarm() alarmState {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := w.cl.AlarmList(ctx)
+	if err != nil {
+		return alarmUnknown
+	}
+	for _, a := range r.Alarms {
+		if a.Alarm == pb.AlarmType_NOSPACE {
+			return alarmRaised
+		}
+	}
+	return noAlarm
 }
 
 // preload writes objects, a batch a Txn, until they hold the live bytes
@@ -196,7 +231,9 @@ func (w *workload) preload() error {
 		_, err := w.cl.Txn(ctx).Then(ops...).Commit()
 		cancel()
 		if err != nil {
-			err = w.preloadFailure(err)
+			if w.cfg.budget > 0 && errors.Is(err, rpctypes.ErrNoSpace) {
+				err = w.preloadFailure(err, w.alarm())
+			}
 			m := progress("preload-failed")
 			m.Failure = err.Error()
 			return errors.Join(err, w.report(m))

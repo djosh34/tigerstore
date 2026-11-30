@@ -84,13 +84,24 @@ func TestAPreloadBatchStaysWithinTheRequestLimit(t *testing.T) {
 	}
 }
 
-// NOSPACE from a server with a memory budget fails the run naming the key
-// cap and the budget (#1036's ruling (a)); anything else, or a server with
-// no budget, passes its error through.
+// NOSPACE from a server with a memory budget and no NOSPACE alarm raised
+// fails the run naming the key cap and the budget, in the words
+// scripts/past-ram.py's KEY_CAP_REFUSAL matches (#1036's rulings (a) and
+// (1)); with the alarm raised, or unread, it is not the key cap; anything
+// else, or a server with no budget, passes its error through.
 func TestAPreloadRefusedByTheKeyCapSaysSo(t *testing.T) {
 	w := pastRAMWorkload(4)
 	w.cfg.budget, w.objects, w.live = 587202560, 791168, 1153513939
-	err := w.preloadFailure(rpctypes.ErrNoSpace)
+	err := w.preloadFailure(rpctypes.ErrNoSpace, noAlarm)
+	const marker = "with no NOSPACE alarm raised: tigerstore's key cap, at its memory budget of "
+	if !strings.Contains(err.Error(), marker) || !strings.HasSuffix(err.Error(), ": "+rpctypes.ErrNoSpace.Error()) {
+		t.Fatalf("the refusal %q is not in past-ram.py's KEY_CAP_REFUSAL form", err)
+	}
+	for _, alarm := range []alarmState{alarmRaised, alarmUnknown} {
+		if got := w.preloadFailure(rpctypes.ErrNoSpace, alarm); strings.Contains(got.Error(), "key cap,") || !errors.Is(got, rpctypes.ErrNoSpace) {
+			t.Fatalf("with the alarm state %d, the refusal says %q", alarm, got)
+		}
+	}
 	for _, want := range []string{"key cap", "587202560", "791168 objects", "-value-scale 4"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("the refusal says %q, without %q", err, want)
@@ -100,11 +111,11 @@ func TestAPreloadRefusedByTheKeyCapSaysSo(t *testing.T) {
 		t.Fatalf("the refusal %q lost its NOSPACE", err)
 	}
 	other := errors.New("rpc error: code = Unavailable desc = error reading from server: EOF")
-	if got := w.preloadFailure(other); got.Error() != other.Error() {
+	if got := w.preloadFailure(other, noAlarm); got.Error() != other.Error() {
 		t.Fatalf("an unrelated failure became %q", got)
 	}
 	w.cfg.budget = 0
-	if got := w.preloadFailure(rpctypes.ErrNoSpace); got.Error() != rpctypes.ErrNoSpace.Error() {
+	if got := w.preloadFailure(rpctypes.ErrNoSpace, noAlarm); got.Error() != rpctypes.ErrNoSpace.Error() {
 		t.Fatalf("with no budget, NOSPACE became %q", got)
 	}
 }

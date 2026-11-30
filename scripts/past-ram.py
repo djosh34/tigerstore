@@ -69,6 +69,35 @@ def reclaim_near_timeout(samples, memory, exited):
     return True
 
 
+# The driver's refusal for tigerstore's key cap (cmd/pastram's
+# preloadFailure): NOSPACE with no NOSPACE alarm raised, which only the key
+# cap answers, from a server with a memory budget.
+KEY_CAP_REFUSAL = "with no NOSPACE alarm raised: tigerstore's key cap, at its memory budget of "
+NOSPACE = "etcdserver: mvcc: database space exceeded"
+
+
+def key_cap_limit(result, progress):
+    """Whether a tigerstore max run ended at its key cap (#1036's ruling).
+
+    Its tables are bounded, so max mode's limit is the key cap's NOSPACE,
+    not an OOM kill. Every condition holds: no member OOM, the driver's
+    refusal naming the key cap and ending in NOSPACE, nothing past the
+    preload, and the values acknowledged past 3.1 times the memory.
+    """
+    groups = result.get("final_cgroups", [])
+    last = progress[-1] if progress else {}
+    failure = last.get("failure", "")
+    return (result["kind"] == "tigerstore" and result["mode"] == "max"
+            and not result.get("censored") and not result["kills"]
+            and "mixed_start" not in result and "checker_exit" not in result
+            and len(groups) == 3 and not any(g["events"]["oom_kill"] for g in groups)
+            and result["failure"] == "driver exited 1; see progress.jsonl and driver.log"
+            and last.get("phase") == "preload-failed"
+            and KEY_CAP_REFUSAL in failure and failure.endswith(": " + NOSPACE)
+            and all(row["phase"] in ("preload", "preload-failed") for row in progress)
+            and last.get("live_bytes", 0) > result["memory"] * 31 // 10)
+
+
 def classify(result, progress, samples=()):
     """Keep test failures distinct from measured, cgroup-confirmed limits."""
     # A kill after the last poll shows only in the final counters.
@@ -76,6 +105,9 @@ def classify(result, progress, samples=()):
         result["failure"] = "a member was OOM-killed"
     result["outcome"] = "failed" if result["failure"] else "passed"
     if not result["failure"] or result.get("censored"):
+        return
+    if key_cap_limit(result, progress):
+        result.update(outcome="capacity-limit", limit="key-cap", termination=result["failure"], failure=None)
         return
     groups = result.get("final_cgroups", [])
     ack = result.get("last_acknowledged", {})
@@ -112,7 +144,9 @@ def classify(result, progress, samples=()):
             return
     if any(row["phase"] not in ("preload", "preload-failed") for row in progress):
         return
-    if result["mode"] == "max":
+    if result["mode"] == "max" and result["kind"] != "tigerstore":
+        # Tigerstore's tables are bounded by its key cap (#1036's ruling):
+        # an OOM kill in max mode broke its budget, a failure.
         outcome = "capacity-limit"
     elif (result["kind"] == "etcd" and result["mode"] == "proof"
           and result["preload_bytes"] == 0
