@@ -292,6 +292,9 @@ func run(ctx context.Context, cfg Config) error {
 	if testLoops != nil {
 		testLoops(n.id, l)
 	}
+	if testNodes != nil {
+		testNodes.Store(cfg.DataDir, n)
+	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
 	if l.epfd, err = n.sys.epollCreate(); err != nil {
 		return err
@@ -622,6 +625,11 @@ func (l *loop) handOver(h *handoff) {
 
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
+
+// testNodes, set only by tests, keeps each node a start makes by its data
+// directory, for the cluster tests' check of the members' states when
+// they stop (testCluster.stop).
+var testNodes *sync.Map
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
 // its context is done and, if it leads, it has no one to hand the
