@@ -246,6 +246,18 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The key went in once the trim freed some ids; the rest of its room,
+	// the arena's move, comes at the trim's end. Probes are updates: they
+	// apply, and the trim goes on with them as with idle turns.
+	for wait := time.Now().Add(15 * time.Second); ; {
+		if p := probe("the second compaction's trim"); !p.trimming && p.arenaMoves > after1.arenaMoves {
+			break
+		}
+		if time.Now().After(wait) {
+			t.Fatal("the second compaction's trim did not end, or the arena did not move, in 15 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	const more = 1000
 	for i := range more {
 		if _, err := cli.Put(ctx, fmt.Sprintf("%s-%04d", long, i), "v"); err != nil {
