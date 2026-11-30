@@ -1,0 +1,20 @@
+=== RUN   TestScenarios
+=== RUN   TestScenarios/12
+    gosimtool.go:277: Using pre-built gosim test binary "/home/joshazimullah.linux/.t3/worktrees/tigerstore/t3-9cd6c9bf-7dae80df785a2f7f/.gosim/metatest/linux_arm64/translated-github.com-djosh34-tigerstore-internal_-sim.test"
+    native.go:362: the gosim run of seed 12 took 1s
+    native.go:362: === RUN   TestScenarios (seed 12)
+        === RUN   TestScenarios/12 (seed 12)
+        scenario_test.go:264: seed 12: kubernetes on 3 voters, 5 clients (1 clientv3), 39.794 s of faults, crashes every 48.000 s, waves [{18938259383 0} {25121775967 1} {31036044124 0.0625}], link delays up to 0.010 s, memory budget 1167511234, disk budget 16777216, catch-up 64 entries, checkpoint chunks of 0 keys, values of 0 bytes
+        sim_test.go:718: revision witness used 413 weighted steps (budget 360000000, native CPU 813µs, search wall 810.751µs, 509404.24 steps/s)
+        scenario_test.go:267: seed 12: 171 ok, 286 failed, 28 ambiguous, 1 fenced, 0 replaced, quorum lost at 0.000 s, 3 cold restarts, membership changes [0 0 0 0]
+        --- PASS: TestScenarios/12 (300.00s simulated)
+        scenario_test.go:296: scenarios run: requested quorum loss, not lost: 0
+        --- PASS: TestScenarios (300.00s simulated)
+    native.go:362: the run is saved in /tmp/tmp.m4qbMikwqt/window-plus-1200ms/diag
+    native.go:367: hashes: seed 12: trace cbc13790e24006c8 history f6aceeca1699f836 node1 7a34dd12e1753f58 node2 e7840cfb130a6549 node3 dfffdd56227983e5
+simrun: seed TestScenarios/12 PASS
+=== NAME  TestScenarios
+    scenario_test.go:319: scenarios run: kubernetes on 3 voters: 1, requested quorum loss, not lost: 0
+--- PASS: TestScenarios (0.89s)
+    --- PASS: TestScenarios/12 (0.89s)
+PASS

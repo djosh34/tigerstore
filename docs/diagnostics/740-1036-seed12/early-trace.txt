@@ -1,0 +1,923 @@
+    0.000 ms links 111111
+   88.990 ms node 1: starting
+   88.990 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted in 0s
+   88.990 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+  169.382 ms node 2: starting
+  169.382 ms node 2: the log's ring: 512 segments of 16384 bytes, formatted in 0s
+  169.382 ms node 2: node node2 (id 2) up: clients [node2:2379], peers [node2:2380]
+  180.062 ms node 3: starting
+  180.062 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted in 0s
+  180.062 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+ 1405.476 ms node 1: the leader is 1 at term 2
+ 1407.600 ms node 3: the leader is 1 at term 2
+ 1413.611 ms node 2: the leader is 1 at term 2
+ 1420.062 ms node 1: stopping: handing the leadership to 3
+    0.000 ms links 111111
+   80.392 ms node 1: starting
+   80.392 ms node 1: stopped: open /data/run.tmp: sim: crash during recovery
+   80.392 ms node 1: crashed during recovery
+  105.195 ms node 2: starting
+  105.195 ms node 2: stopped: sim: crash during recovery
+  105.195 ms node 2: crashed during recovery
+  117.249 ms node 3: starting
+  117.249 ms the cluster formed at cluster version 4 in 1.420 s with no faults, in a run of its own; the nodes start from its disks
+  117.249 ms node 3: stopped: sim: crash during recovery
+  117.249 ms node 3: crashed during recovery
+  211.070 ms node 1: starting
+  213.934 ms erase-one-disk copy
+  216.691 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+  216.691 ms node 1: recovered the log: entries to 4, hard state term 2 commit 4
+  216.691 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+  300.240 ms watch 13: stream on node 1 from 1
+  300.821 ms watch 13: created on node 1 from 1
+  367.311 ms watch 20: stream on node 1 from 0
+  367.922 ms watch 20: created on node 1 from 2
+  413.225 ms watch 7: stream on node 1 from 1
+  413.779 ms watch 7: created on node 1 from 1
+  481.084 ms watch 0: stream on node 1 from 1
+  499.516 ms watch 0: created on node 1 from 1
+  506.645 ms watch 18: stream on node 1 from 0
+  512.895 ms watch 18: created on node 1 from 2
+  608.238 ms watch 22: stream on node 1 from 0
+  608.426 ms watch 22: created on node 1 from 2
+  624.690 ms watch 17: stream on node 1 from 0
+  624.857 ms watch 17: created on node 1 from 2
+  642.109 ms watch 5: stream on node 1 from 1
+  642.725 ms watch 5: created on node 1 from 1
+  649.049 ms watch 11: stream on node 1 from 1
+  649.741 ms watch 11: created on node 1 from 1
+  669.614 ms node 2: starting
+  669.614 ms node 2: crash at a step, after sync-dir of wal
+  669.614 ms node 2: crashed
+  705.072 ms watch 15: stream on node 1 from 0
+  705.542 ms watch 15: created on node 1 from 2
+  774.969 ms watch 23: stream on node 1 from 1
+  775.649 ms watch 23: created on node 1 from 1
+  825.525 ms node 3: starting
+  830.137 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted before
+  830.137 ms node 3: recovered the log: entries to 4, hard state term 2 commit 3
+  830.137 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+  840.273 ms watch 10: stream on node 3 from 0
+  840.719 ms watch 10: created on node 3 from 2
+  845.211 ms watch 9: stream on node 3 from 0
+  859.175 ms watch 9: created on node 3 from 2
+  898.403 ms watch 8: stream on node 3 from 0
+  898.966 ms watch 8: created on node 3 from 2
+  911.799 ms link 1->3 stalled until 6475 ms
+  917.001 ms watch 26: stream on node 1 from 0
+  917.498 ms watch 26: created on node 1 from 2
+  926.888 ms watch 3: stream on node 1 from 1
+  927.540 ms watch 3: created on node 1 from 1
+  965.933 ms watch 6: stream on node 3 from 0
+  966.551 ms watch 6: created on node 3 from 2
+  968.434 ms watch 21: stream on node 1 from 1
+  968.802 ms watch 21: created on node 1 from 1
+  975.718 ms watch 19: stream on node 1 from 0
+  976.217 ms watch 19: created on node 1 from 2
+ 1009.795 ms watch 16: stream on node 1 from 0
+ 1010.135 ms watch 16: created on node 1 from 2
+ 1030.158 ms watch 25: stream on node 3 from 1
+ 1030.698 ms watch 25: created on node 3 from 1
+ 1077.416 ms watch 4: stream on node 1 from 0
+ 1077.801 ms watch 4: created on node 1 from 2
+ 1110.672 ms watch 1: stream on node 1 from 0
+ 1113.066 ms watch 2: stream on node 1 from 0
+ 1129.973 ms watch 1: created on node 1 from 2
+ 1130.200 ms watch 2: created on node 1 from 2
+ 1289.746 ms watch 12: stream on node 3 from 1
+ 1295.660 ms watch 12: created on node 3 from 1
+ 1319.197 ms watch 14: stream on node 1 from 0
+ 1319.990 ms watch 14: created on node 1 from 2
+ 1410.390 ms watch 24: stream on node 1 from 1
+ 1411.221 ms watch 24: created on node 1 from 1
+ 1698.860 ms watch 5: stream on node 3 from 1
+ 1802.752 ms watch 26: stream on node 3 from 2
+ 1987.817 ms node 1: crashed
+ 1987.850 ms watch 1: stream on node 3 from 2
+ 1987.896 ms watch 7: stream on node 3 from 1
+ 1987.905 ms watch 14: stream on node 3 from 2
+ 1988.011 ms watch 15: stream on node 3 from 2
+ 1988.025 ms watch 22: stream on node 3 from 2
+ 2220.045 ms watch 11: stream on node 3 from 1
+ 2260.949 ms watch 18: stream on node 3 from 2
+ 2275.982 ms watch 24: stream on node 3 from 2
+ 2316.910 ms watch 0: stream on node 3 from 1
+ 2404.309 ms watch 13: stream on node 3 from 2
+ 2434.386 ms watch 17: stream on node 3 from 2
+ 2435.231 ms watch 19: stream on node 3 from 2
+ 2486.532 ms watch 4: stream on node 3 from 2
+ 2572.478 ms node 2: starting
+ 2572.478 ms node 2: stopped: sim: crash during recovery
+ 2572.478 ms node 2: crashed during recovery
+ 2794.801 ms watch 7: stream on node 3 from 1
+ 2945.307 ms watch 16: stream on node 3 from 2
+ 2955.504 ms watch 21: stream on node 3 from 1
+ 2985.536 ms watch 3: stream on node 3 from 1
+ 3045.254 ms watch 23: stream on node 3 from 1
+ 3127.052 ms watch 14: stream on node 3 from 2
+ 3161.807 ms node 1: starting
+ 3161.807 ms node 1: stopped: sim: crash during recovery
+ 3161.807 ms node 1: crashed during recovery
+ 3412.053 ms watch 20: stream on node 3 from 2
+ 3519.609 ms node 2: starting
+ 3524.202 ms node 2: the log's ring: 512 segments of 16384 bytes, formatted before
+ 3524.202 ms node 2: recovered the log: entries to 4, hard state term 2 commit 3
+ 3524.202 ms node 2: node node2 (id 2) up: clients [node2:2379], peers [node2:2380]
+ 3548.287 ms node 1: starting
+ 3552.838 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+ 3552.838 ms node 1: recovered the log: entries to 4, hard state term 2 commit 4
+ 3552.838 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+ 3592.190 ms watch 2: stream on node 1 from 2
+ 3813.909 ms watch 6: stream on node 2 from 2
+ 3892.389 ms node 3: the leader is 3 at term 3
+ 3909.056 ms node 2: the leader is 3 at term 3
+ 3998.336 ms watch 25: stream on node 1 from 1
+ 4096.830 ms watch 2: stream on node 2 from 2
+ 4105.724 ms watch 16: stream on node 1 from 2
+ 4170.580 ms watch 26: stream on node 1 from 2
+ 4244.060 ms watch 18: stream on node 1 from 2
+ 4271.087 ms watch 10: stream on node 1 from 2
+ 4625.648 ms links 001011
+ 4625.648 ms client link 2 (0) down
+ 4625.648 ms client link 3 (0) down
+ 4625.648 ms watch 5: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 0: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 1: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 11: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 4: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 13: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 23: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 24: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 12: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 7: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 20: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 15: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 9: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 17: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 14: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 6: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.648 ms watch 2: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 4625.703 ms watch 15: stream on node 1 from 2
+ 4625.716 ms watch 6: stream on node 1 from 2
+ 4625.735 ms watch 11: stream on node 1 from 9
+ 4625.769 ms watch 0: stream on node 1 from 7
+ 4625.797 ms watch 7: stream on node 1 from 1
+ 4798.335 ms watch 19: stream on node 1 from 2
+ 4852.952 ms watch 8: stream on node 1 from 2
+ 4918.284 ms watch 14: stream on node 1 from 3
+ 5002.874 ms watch 1: stream on node 1 from 2
+ 5012.257 ms watch 2: stream on node 1 from 2
+ 5116.552 ms watch 9: stream on node 1 from 7
+ 5175.379 ms watch 4: stream on node 1 from 8
+ 5186.902 ms watch 22: stream on node 1 from 2
+ 5256.555 ms watch 17: stream on node 1 from 6
+ 5270.451 ms watch 20: stream on node 1 from 9
+ 5301.320 ms watch 24: stream on node 1 from 3
+ 5399.130 ms link 2->3 half-open until 6446 ms
+ 5442.645 ms watch 25: stream on node 1 from 1
+ 5459.930 ms watch 21: stream on node 1 from 1
+ 5481.264 ms watch 12: stream on node 1 from 1
+ 5689.458 ms watch 13: stream on node 1 from 5
+ 5785.992 ms watch 23: stream on node 1 from 7
+ 5793.339 ms watch 5: stream on node 1 from 1
+ 5851.308 ms node 3: the leader is 0 at term 3
+ 5851.308 ms node 3: stats 5.0s: replies/s 0 turns/s 61 | per reply: turns 305.000 reads 215.000 writes 160.000 walWrites 25.000 fsyncs 26.0000 proposals 13.000 readIndex 0.000 peerMsgs 77.000 walBytes 69703.0 | keys 56 rev 8 slab 0 MB
+ 5851.308 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+ 5851.308 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+ 5851.308 ms node 3: rings: spans 13/10/0, on the heap 0/0/0; storage let go 0, read back 3
+ 5851.308 ms node 3: rings: sweeps 305; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+ 5851.308 ms node 3: ring room: 8318099 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309907; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+ 5851.308 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+ 5851.308 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 167 ms for 26 syncs; kernel dirty -1 MB, writeback -1 MB
+ 5986.008 ms watch 11: stream on node 1 from 9
+ 6259.148 ms watch 3: stream on node 1 from 5
+ 6343.243 ms link 1-client: connections reset
+ 6343.243 ms watch 17: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 7: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 11: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 18: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 0: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 8: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 22: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 9: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 12: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 19: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 3: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 21: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 24: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 5: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 23: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 13: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6343.243 ms watch 26: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+ 6344.140 ms watch 19: stream on node 1 from 2
+ 6344.140 ms watch 24: stream on node 1 from 3
+ 6344.140 ms watch 17: stream on node 1 from 6
+ 6344.140 ms watch 7: stream on node 1 from 1
+ 6344.140 ms watch 0: stream on node 1 from 7
+ 6357.198 ms watch 2: stream on node 1 from 2
+ 6387.581 ms watch 16: stream on node 1 from 2
+ 6432.403 ms node 2: the leader is 0 at term 3
+ 6444.156 ms watch 11: stream on node 1 from 9
+ 6502.794 ms watch 23: stream on node 1 from 7
+ 6572.354 ms watch 13: stream on node 1 from 5
+ 6587.697 ms watch 15: stream on node 1 from 2
+ 6593.831 ms watch 12: stream on node 1 from 1
+ 6656.755 ms watch 22: stream on node 1 from 2
+ 6682.559 ms watch 9: stream on node 1 from 7
+ 6767.927 ms watch 26: stream on node 1 from 2
+ 6784.316 ms watch 5: stream on node 1 from 1
+ 6891.494 ms watch 18: stream on node 1 from 2
+ 6936.964 ms watch 4: stream on node 1 from 8
+ 6941.531 ms watch 8: stream on node 1 from 2
+ 7001.343 ms watch 21: stream on node 1 from 2
+ 7060.177 ms watch 10: stream on node 1 from 2
+ 7237.809 ms watch 3: stream on node 1 from 5
+ 7267.493 ms watch 14: stream on node 1 from 3
+ 7305.739 ms watch 19: stream on node 1 from 2
+ 7381.986 ms watch 25: stream on node 1 from 1
+ 7480.950 ms watch 11: stream on node 1 from 9
+ 8024.734 ms watch 6: stream on node 1 from 2
+ 8059.791 ms watch 7: stream on node 1 from 1
+ 8191.809 ms watch 1: stream on node 1 from 2
+ 8308.404 ms watch 5: stream on node 1 from 1
+ 8332.403 ms node 2: rotted a value at 0xe389 in wal/0000000000000003.seg
+ 8459.651 ms watch 11: stream on node 1 from 9
+ 8491.060 ms watch 20: stream on node 1 from 9
+ 8532.403 ms node 2: stats 5.0s: replies/s 2 turns/s 35 | per reply: turns 17.500 reads 8.700 writes 9.900 walWrites 2.500 fsyncs 2.4000 proposals 1.700 readIndex 0.000 peerMsgs 5.600 walBytes 6970.3 | keys 56 rev 8 slab 0 MB
+ 8532.403 ms node 2: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+ 8532.403 ms node 2: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+ 8532.403 ms node 2: rings: spans 17/1/0, on the heap 0/0/0; storage let go 0, read back 3
+ 8532.403 ms node 2: rings: sweeps 175; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / none
+ 8532.403 ms node 2: ring room: 8318116 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309924; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+ 8532.403 ms node 2: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 11 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 75492 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+ 8532.403 ms node 2: cpu ms: process 0, loop 0, others 0; log writes 14 ms for 24 syncs; kernel dirty -1 MB, writeback -1 MB
+ 8577.065 ms node 1: stats 5.0s: replies/s 0 turns/s 59 | per reply: turns 298.000 reads 243.000 writes 154.000 walWrites 0.000 fsyncs 1.0000 proposals 19.000 readIndex 0.000 peerMsgs 6.000 walBytes 0.0 | keys 0 rev 1 slab 0 MB
+ 8577.065 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+ 8577.065 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+ 8577.065 ms node 1: rings: spans 19/10/0, on the heap 0/0/0; storage let go 0, read back 3
+ 8577.065 ms node 1: rings: sweeps 298; oldest held: kind 1, 0 MiB behind / kind 1, 0 MiB behind / none
+ 8577.065 ms node 1: ring room: 8388144 bytes, 511 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8379952; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+ 8577.065 ms node 1: ops by kind [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+ 8577.065 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 1 syncs; kernel dirty -1 MB, writeback -1 MB
+ 8663.800 ms watch 18: stream on node 1 from 2
+ 8744.820 ms watch 10: stream on node 1 from 2
+ 8817.092 ms watch 12: stream on node 1 from 1
+ 9032.811 ms watch 15: stream on node 1 from 2
+ 9066.339 ms watch 9: stream on node 1 from 7
+ 9068.904 ms watch 16: stream on node 1 from 2
+ 9320.078 ms watch 10: stream on node 1 from 2
+ 9395.231 ms watch 22: stream on node 1 from 2
+ 9528.272 ms watch 24: stream on node 1 from 3
+ 9850.353 ms watch 0: stream on node 1 from 7
+10074.438 ms watch 7: stream on node 1 from 1
+10131.015 ms watch 23: stream on node 1 from 7
+10219.507 ms watch 14: stream on node 1 from 3
+10444.061 ms watch 25: stream on node 1 from 2
+10657.855 ms watch 3: stream on node 1 from 5
+10785.644 ms watch 26: stream on node 1 from 2
+10851.308 ms node 3: stats 5.0s: replies/s 0 turns/s 10 | per reply: turns 50.000 reads 0.000 writes 0.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 4.000 walBytes 0.0 | keys 56 rev 8 slab 0 MB
+10851.308 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+10851.308 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+10851.308 ms node 3: rings: spans 13/10/0, on the heap 0/0/0; storage let go 0, read back 3
+10851.308 ms node 3: rings: sweeps 355; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+10851.308 ms node 3: ring room: 8318099 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309907; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+10851.308 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+10851.308 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+10868.157 ms watch 11: stream on node 1 from 9
+11030.616 ms watch 18: stream on node 1 from 2
+11254.242 ms watch 23: stream on node 1 from 7
+11754.943 ms watch 13: stream on node 1 from 5
+11807.979 ms watch 16: stream on node 1 from 2
+11866.959 ms watch 1: stream on node 1 from 2
+11993.715 ms watch 24: stream on node 1 from 3
+12043.079 ms watch 5: stream on node 1 from 2
+12206.480 ms watch 10: stream on node 1 from 2
+12295.768 ms watch 17: stream on node 1 from 6
+12594.196 ms link client->1 stalled until 14036 ms
+12634.759 ms links 011111
+12765.551 ms watch 15: stream on node 1 from 2
+12795.413 ms watch 9: stream on node 1 from 7
+12834.974 ms watch 4: stream on node 1 from 8
+12963.286 ms watch 25: stream on node 1 from 2
+13116.184 ms watch 18: stream on node 1 from 2
+13163.391 ms watch 2: stream on node 1 from 2
+13269.322 ms watch 14: stream on node 1 from 3
+13401.222 ms node 1: disk fault armed: EIO on the next write
+13401.222 ms watch 20: stream ended: rpc error: code = Unavailable desc = error reading from server: EOF
+13401.222 ms watch 24: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 5: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 4: stream ended: rpc error: code = Unavailable desc = error reading from server: EOF
+13401.222 ms watch 6: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 14: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 10: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 26: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 16: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 13: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 1: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 19: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 9: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 25: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 12: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 21: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms node 1: stopped: write the log: simfs: read-only file system
+13401.222 ms node 1: killed
+13401.222 ms watch 22: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13401.222 ms watch 11: stream ended: rpc error: code = Canceled desc = grpc: the client connection is closing
+13533.222 ms node 2: stats 5.0s: replies/s 0 turns/s 11 | per reply: turns 56.000 reads 4.000 writes 2.000 walWrites 0.000 fsyncs 0.0000 proposals 5.000 readIndex 0.000 peerMsgs 4.000 walBytes 0.0 | keys 56 rev 8 slab 0 MB
+13533.222 ms node 2: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+13533.222 ms node 2: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+13533.222 ms node 2: rings: spans 22/1/0, on the heap 0/0/0; storage let go 0, read back 3
+13533.222 ms node 2: rings: sweeps 231; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / none
+13533.222 ms node 2: ring room: 8318116 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309924; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+13533.222 ms node 2: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 11 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 75492 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+13533.222 ms node 2: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+14246.431 ms node 1: starting
+14246.431 ms node 1: stopped: open /data/run.tmp: simfs: read-only file system
+14246.431 ms node 1: crashed
+14357.228 ms node 1: unmounted its disk, which kept what it synced
+15038.594 ms node 1: starting
+15043.404 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+15043.404 ms node 1: recovered the log: entries to 4, hard state term 2 commit 4
+15043.404 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+15057.689 ms watch 1: stream on node 1 from 2
+15073.815 ms watch 2: stream on node 1 from 2
+15098.693 ms watch 23: stream on node 1 from 7
+15123.938 ms watch 12: stream on node 1 from 2
+15147.837 ms watch 9: stream on node 1 from 7
+15188.250 ms watch 7: stream on node 1 from 1
+15190.710 ms watch 20: stream on node 1 from 9
+15226.989 ms watch 3: stream on node 1 from 5
+15294.660 ms watch 4: stream on node 1 from 8
+15339.842 ms watch 15: stream on node 1 from 2
+15347.678 ms watch 18: stream on node 1 from 2
+15422.903 ms watch 22: stream on node 1 from 2
+15430.052 ms watch 13: stream on node 1 from 5
+15460.016 ms watch 25: stream on node 1 from 2
+15499.796 ms watch 24: stream on node 1 from 3
+15501.858 ms watch 17: stream on node 1 from 6
+15618.835 ms watch 16: stream on node 1 from 2
+15635.967 ms watch 21: stream on node 1 from 2
+15812.077 ms watch 6: stream on node 1 from 2
+15853.912 ms node 3: stats 5.0s: replies/s 0 turns/s 12 | per reply: turns 62.000 reads 6.000 writes 5.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 7.000 walBytes 0.0 | keys 56 rev 8 slab 0 MB
+15853.912 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+15853.912 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+15853.912 ms node 3: rings: spans 13/10/0, on the heap 0/0/0; storage let go 0, read back 3
+15853.912 ms node 3: rings: sweeps 417; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+15853.912 ms node 3: ring room: 8318099 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309907; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+15853.912 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+15853.912 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+15874.920 ms watch 10: stream on node 1 from 2
+15948.405 ms node 2: the leader is 2 at term 4
+15948.779 ms node 1: the leader is 2 at term 4
+15974.897 ms watch 14: stream on node 1 from 3
+15989.054 ms watch 0: stream on node 1 from 7
+16015.566 ms node 1: crashed
+16158.571 ms watch 3: slow until 20853 ms
+16322.939 ms node 3: paused until 17834 ms
+16910.055 ms link client->2: reordering link until 19605 ms
+17936.909 ms node 2: the leader is 0 at term 4
+18536.909 ms node 2: stats 5.0s: replies/s 0 turns/s 14 | per reply: turns 72.000 reads 9.000 writes 12.000 walWrites 4.000 fsyncs 7.0000 proposals 5.000 readIndex 0.000 peerMsgs 47.000 walBytes 233.0 | keys 56 rev 8 slab 0 MB
+18536.909 ms node 2: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+18536.909 ms node 2: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+18536.909 ms node 2: rings: spans 27/1/0, on the heap 0/0/0; storage let go 0, read back 3
+18536.909 ms node 2: rings: sweeps 303; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / none
+18536.909 ms node 2: ring room: 8317815 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309623; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+18536.909 ms node 2: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 1 carried [0 0 11 13 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 75492 69126 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+18536.909 ms node 2: cpu ms: process 0, loop 0, others 0; log writes 4 ms for 7 syncs; kernel dirty -1 MB, writeback -1 MB
+19201.503 ms node 1: starting
+19205.546 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+19205.546 ms node 1: recovered the log: entries to 4, hard state term 4 commit 4
+19205.546 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+19246.288 ms watch 7: stream on node 1 from 1
+19341.153 ms watch 17: stream on node 1 from 6
+19363.153 ms watch 26: stream on node 1 from 2
+19392.588 ms watch 13: stream on node 1 from 5
+19469.521 ms watch 25: stream on node 1 from 2
+19505.788 ms watch 5: stream on node 1 from 2
+19554.611 ms node 2: the leader is 2 at term 5
+19554.980 ms node 1: the leader is 2 at term 5
+19557.528 ms watch 0: stream on node 1 from 7
+19578.147 ms watch 10: stream on node 1 from 2
+19634.754 ms watch 14: stream on node 1 from 3
+19636.668 ms watch 1: stream on node 1 from 2
+19656.841 ms watch 4: stream on node 1 from 8
+19711.247 ms watch 3: stream on node 1 from 5
+19716.845 ms watch 9: stream on node 1 from 7
+19723.263 ms watch 12: stream on node 1 from 2
+19837.837 ms watch 21: stream on node 1 from 2
+19890.362 ms watch 6: stream on node 1 from 2
+19941.410 ms watch 2: stream on node 1 from 2
+19952.016 ms watch 16: stream on node 1 from 2
+20032.018 ms watch 18: stream on node 1 from 2
+20262.709 ms watch 13: stream on node 1 from 5
+20268.122 ms watch 24: stream on node 1 from 3
+20277.314 ms watch 11: stream on node 1 from 9
+20352.466 ms watch 8: stream on node 1 from 2
+20368.443 ms watch 19: stream on node 1 from 2
+20377.370 ms watch 22: stream on node 1 from 2
+20523.254 ms watch 15: stream on node 1 from 2
+20730.978 ms watch 18: stream on node 1 from 2
+21040.390 ms watch 23: stream on node 1 from 7
+21203.244 ms watch 20: stream on node 1 from 9
+21290.649 ms watch 10: stream on node 1 from 9
+21750.718 ms watch 2: stream on node 1 from 17
+21924.909 ms watch 0: stream on node 1 from 7
+22239.451 ms node 3: stats 6.4s: replies/s 0 turns/s 11 | per reply: turns 71.000 reads 17.000 writes 4.000 walWrites 1.000 fsyncs 2.0000 proposals 0.000 readIndex 0.000 peerMsgs 8.000 walBytes 15.0 | keys 56 rev 8 slab 0 MB
+22239.451 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+22239.451 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+22239.451 ms node 3: rings: spans 13/21/0, on the heap 0/0/0; storage let go 0, read back 3
+22239.451 ms node 3: rings: sweeps 488; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+22239.451 ms node 3: ring room: 8318067 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309875; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+22239.451 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+22239.451 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 1 ms for 2 syncs; kernel dirty -1 MB, writeback -1 MB
+22325.972 ms watch 22: stream on node 1 from 2
+22357.297 ms watch 9: stream on node 1 from 7
+22371.461 ms watch 13: stream on node 1 from 13
+22424.872 ms watch 24: stream on node 1 from 3
+22431.446 ms watch 8: stream on node 1 from 11
+22538.518 ms watch 2: stream on node 1 from 17
+22610.023 ms watch 1: stream on node 1 from 14
+22650.120 ms watch 16: stream on node 1 from 16
+23189.207 ms watch 26: stream on node 1 from 2
+23553.691 ms node 2: stats 5.0s: replies/s 0 turns/s 42 | per reply: turns 210.000 reads 92.000 writes 99.000 walWrites 32.000 fsyncs 40.0000 proposals 2.000 readIndex 0.000 peerMsgs 123.000 walBytes 46266.0 | keys 91 rev 19 slab 0 MB
+23553.691 ms node 2: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+23553.691 ms node 2: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+23553.691 ms node 2: rings: spans 29/16/0, on the heap 0/0/0; storage let go 0, read back 3
+23553.691 ms node 2: rings: sweeps 513; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / none
+23553.691 ms node 2: ring room: 8271022 bytes, 504 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8262830; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+23553.691 ms node 2: ops by kind [0 0 0 0 0 18 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 113968 0 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 225 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 11 69 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 75492 292657 0 0 0 0 0 0 0 0 0 0 0 0 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+23553.691 ms node 2: cpu ms: process 0, loop 0, others 0; log writes 114 ms for 40 syncs; kernel dirty -1 MB, writeback -1 MB
+23844.024 ms watch 0: stream on node 1 from 7
+23865.399 ms watch 12: stream on node 1 from 14
+23872.110 ms watch 5: stream on node 1 from 16
+23879.177 ms link 1->2: corrupting link until 26350 ms
+23938.072 ms watch 3: stream on node 1 from 10
+23979.177 ms link client->3: duplicated byte until 26805 ms
+24036.195 ms watch 15: stream on node 1 from 16
+24115.585 ms watch 19: stream on node 1 from 18
+24121.010 ms watch 10: stream on node 1 from 18
+24194.973 ms watch 25: stream on node 1 from 15
+24228.345 ms node 1: stats 5.0s: replies/s 3 turns/s 91 | per reply: turns 30.400 reads 22.667 writes 19.333 walWrites 2.067 fsyncs 2.6667 proposals 1.000 readIndex 0.133 peerMsgs 6.667 walBytes 7733.8 | keys 91 rev 19 slab 0 MB
+24228.345 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+24228.345 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 8 in 6, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+24228.345 ms node 1: rings: spans 15/23/7, on the heap 0/0/0; storage let go 0, read back 3
+24228.345 ms node 1: rings: sweeps 456; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+24228.345 ms node 1: ring room: 8271578 bytes, 504 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8263386; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+24228.345 ms node 1: ops by kind [0 0 0 0 0 18 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 113968 0 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 225 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 14 0 0 0 0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 45540 0 0 0 0 0 0 0 0 0 0 0 0 16 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+24228.345 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 227 ms for 40 syncs; kernel dirty -1 MB, writeback -1 MB
+24279.177 ms link 2->3: flipped byte until 27404 ms
+24373.350 ms watch 23: stream on node 1 from 12
+24461.844 ms watch 11: stream on node 1 from 20
+24637.424 ms node 2: gray until 30426 ms, slow fsyncs true
+24698.027 ms watch 17: stream on node 1 from 17
+25030.266 ms watch 21: stream on node 1 from 2
+25201.244 ms watch 22: stream on node 1 from 2
+25433.320 ms watch 12: stream on node 1 from 14
+25435.910 ms watch 8: stream on node 1 from 11
+25815.359 ms watch 2: stream on node 1 from 17
+25824.685 ms watch 9: stream on node 1 from 19
+25841.538 ms watch 6: stream on node 1 from 14
+26525.843 ms node 2: slow log sync: 1.844683661s
+26525.843 ms node 2: slow log flush: 3509 bytes in 1.844683661s
+26564.547 ms watch 4: stream on node 1 from 16
+26569.470 ms watch 16: stream on node 1 from 16
+26830.581 ms watch 7: stream on node 1 from 17
+26886.653 ms watch 4: stream on node 1 from 16
+27007.084 ms watch 3: stream on node 1 from 10
+27043.530 ms watch 8: stream on node 1 from 11
+27052.456 ms watch 1: stream on node 1 from 14
+27174.858 ms watch 25: stream on node 1 from 15
+27241.892 ms node 3: stats 5.0s: replies/s 0 turns/s 11 | per reply: turns 55.000 reads 5.000 writes 5.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 10.000 walBytes 0.0 | keys 56 rev 8 slab 0 MB
+27241.892 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+27241.892 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+27241.892 ms node 3: rings: spans 13/26/0, on the heap 0/0/0; storage let go 0, read back 3
+27241.892 ms node 3: rings: sweeps 543; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+27241.892 ms node 3: ring room: 8318067 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309875; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+27241.892 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+27241.892 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+27254.905 ms watch 13: stream on node 1 from 20
+27290.642 ms watch 19: stream on node 1 from 18
+27806.469 ms watch 22: stream on node 1 from 2
+27899.878 ms watch 23: stream on node 1 from 20
+27975.371 ms watch 5: stream on node 1 from 16
+28437.975 ms watch 17: stream on node 1 from 17
+28470.121 ms watch 15: stream on node 1 from 16
+28505.247 ms watch 24: stream on node 1 from 20
+28508.683 ms watch 12: stream on node 1 from 14
+28575.376 ms node 2: the log's oldest append waited for the disk since 2020-01-15T14:10:31.015906418Z: silent, so the followers elect another leader
+28575.376 ms node 2: silent on a stalled disk
+28575.376 ms node 2: stats 5.0s: replies/s 0 turns/s 22 | per reply: turns 110.000 reads 59.000 writes 98.000 walWrites 3.000 fsyncs 2.0000 proposals 0.000 readIndex 0.000 peerMsgs 152.000 walBytes 5158.0 | keys 91 rev 19 slab 0 MB
+28575.376 ms node 2: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+28575.376 ms node 2: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+28575.376 ms node 2: rings: spans 29/22/0, on the heap 0/0/0; storage let go 0, read back 3
+28575.376 ms node 2: rings: sweeps 623; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / none
+28575.376 ms node 2: ring room: 8265830 bytes, 504 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8257638; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+28575.376 ms node 2: ops by kind [0 0 0 0 0 18 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 113968 0 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 225 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 13 carried [0 0 11 69 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 75492 292657 0 0 0 0 0 0 0 0 0 0 0 0 32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+28575.376 ms node 2: cpu ms: process 0, loop 0, others 0; log writes 1844 ms for 2 syncs; kernel dirty -1 MB, writeback -1 MB
+28597.946 ms watch 2: stream on node 1 from 17
+28643.086 ms node 2: slow log sync: 2.117242755s
+28643.086 ms node 2: slow log flush: 823 bytes in 2.117242755s
+28676.086 ms node 2: the log caught up: no longer silent
+28685.170 ms watch 8: stream on node 1 from 11
+28746.832 ms watch 9: stream on node 1 from 19
+28880.742 ms watch 6: stream on node 1 from 20
+29074.787 ms watch 3: stream on node 1 from 10
+29254.023 ms node 1: stats 5.0s: replies/s 1 turns/s 68 | per reply: turns 68.000 reads 58.400 writes 34.800 walWrites 0.000 fsyncs 0.0000 proposals 0.600 readIndex 1.000 peerMsgs 12.400 walBytes 0.0 | keys 91 rev 19 slab 0 MB
+29254.023 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+29254.023 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 8 in 6, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+29254.023 ms node 1: rings: spans 18/28/10, on the heap 0/0/0; storage let go 0, read back 3
+29254.023 ms node 1: rings: sweeps 796; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+29254.023 ms node 1: ring room: 8271578 bytes, 504 segments free, wanted 0; pledged: writes 5419, batch 0, appends 0; appends' room 8263386; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+29254.023 ms node 1: ops by kind [0 0 0 0 0 18 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 113968 0 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 225 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 50620 0 0 0 0 0 0 0 0 0 0 0 0 56 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+29254.023 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+29699.502 ms watch 9: stream on node 1 from 19
+30027.366 ms erase-one-disk copy
+30146.058 ms node 1: gray until 30426 ms, slow fsyncs true
+30369.729 ms watch 13: stream on node 1 from 20
+30524.219 ms watch 18: stream on node 1 from 17
+30524.609 ms watch 22: stream on node 1 from 2
+30527.000 ms watch 10: stream on node 1 from 18
+30558.449 ms watch 3: stream on node 1 from 10
+30683.161 ms node 2: the log's oldest append waited for the disk since 2020-01-15T14:10:33.133149173Z: silent, so the followers elect another leader
+30683.161 ms node 2: silent on a stalled disk
+30734.146 ms node 2: slow log sync: 2.091060203s
+30734.146 ms node 2: slow log flush: 860 bytes in 2.091060203s
+30783.365 ms node 2: the log caught up: no longer silent
+31154.759 ms node 2: disk stalled until 34731 ms
+31191.756 ms watch 16: stream on node 1 from 16
+31432.347 ms watch 25: stream on node 1 from 15
+31491.016 ms watch 21: stream on node 1 from 2
+31510.481 ms watch 1: stream on node 1 from 20
+31599.403 ms watch 19: stream on node 1 from 20
+31911.835 ms node 2: disk stalled until 35894 ms
+31917.223 ms node 2: paused until 33314 ms
+32071.322 ms node 2: crashed
+32071.322 ms node 2: stopping: handing the leadership to 1
+32212.081 ms node 1: disk fault armed: the next write is short
+32245.297 ms node 3: stats 5.0s: replies/s 0 turns/s 12 | per reply: turns 58.000 reads 8.000 writes 5.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 10.000 walBytes 0.0 | keys 56 rev 8 slab 0 MB
+32245.297 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+32245.297 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 0 (refused 0 in all), requests sent in part 0
+32245.297 ms node 3: rings: spans 13/34/0, on the heap 0/0/0; storage let go 0, read back 3
+32245.297 ms node 3: rings: sweeps 601; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / none
+32245.297 ms node 3: ring room: 8318067 bytes, 507 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8309875; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+32245.297 ms node 3: ops by kind [0 0 0 0 0 7 0 3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 68843 0 33 0 0 0 0 0 0 0 0 0 0 0 0 0 0 45 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 10 carried [0 0 0 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 70 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+32245.297 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+32474.761 ms watch 10: stream on node 1 from 26
+32727.503 ms watch 2: stream on node 1 from 23
+32829.283 ms node 2: starting
+32829.283 ms node 2: stopped: sim: crash during recovery
+32829.283 ms node 2: crashed during recovery
+32862.862 ms watch 6: stream on node 1 from 20
+32885.369 ms links 100111
+32885.369 ms client link 2 (1) down
+32890.864 ms watch 12: stream on node 1 from 20
+32989.658 ms link 2->1 stalled until 34406 ms
+33122.218 ms watch 5: stream on node 1 from 16
+33225.213 ms node 2: starting
+33225.213 ms node 2: stopped: wl: corrupt log: the record at log offset 49285 does not check, and a later sync says the log is durable past it
+33225.213 ms node 2: fenced: wl: corrupt log: the record at log offset 49285 does not check, and a later sync says the log is durable past it
+33388.542 ms watch 4: stream on node 3 from 30
+33612.241 ms watch 26: stream on node 1 from 2
+33650.123 ms links 111111
+33650.481 ms node 3: crashed
+33671.529 ms node 1: the leader is 0 at term 5
+33794.163 ms watch 20: stream on node 1 from 30
+33967.826 ms watch 15: stream on node 1 from 30
+34078.925 ms watch 4: stream on node 1 from 30
+34273.757 ms node 1: stats 5.0s: replies/s 2 turns/s 63 | per reply: turns 28.909 reads 23.182 writes 17.182 walWrites 1.000 fsyncs 1.2727 proposals 0.636 readIndex 0.636 peerMsgs 5.636 walBytes 1357.2 | keys 97 rev 29 slab 0 MB
+34273.757 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 0 in 0 fetches
+34273.757 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 0 in 0, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+34273.757 ms node 1: rings: spans 25/32/17, on the heap 0/0/0; storage let go 0, read back 3
+34273.757 ms node 1: rings: sweeps 1114; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+34273.757 ms node 1: ring room: 8256462 bytes, 503 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8248270; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+34273.757 ms node 1: ops by kind [0 0 0 0 0 28 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 128297 0 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 225 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 24 0 0 0 0 0 0 0 0 0 0 0 0 11 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 60119 0 0 0 0 0 0 0 0 0 0 0 0 88 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+34273.757 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 6 ms for 14 syncs; kernel dirty -1 MB, writeback -1 MB
+34583.628 ms watch 8: stream on node 1 from 21
+34595.457 ms watch 21: stream on node 1 from 2
+34618.071 ms watch 9: stream on node 1 from 30
+34759.710 ms node 1: paused until 35650 ms
+34800.074 ms watch 23: stream on node 1 from 20
+34892.660 ms watch 11: stream on node 1 from 30
+34987.961 ms links 111111
+35018.009 ms watch 25: stream on node 1 from 15
+35084.361 ms watch 24: stream on node 1 from 22
+35141.143 ms links 111111
+35248.313 ms watch 16: stream on node 1 from 30
+35266.993 ms watch 9: stream on node 1 from 30
+35465.736 ms node 3: starting
+35474.624 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted before
+35474.624 ms node 3: recovered the log: entries to 16, hard state term 5 commit 16
+35474.624 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+35501.841 ms watch 12: stream on node 1 from 20
+35526.650 ms watch 5: stream on node 3 from 16
+35587.827 ms node 1: disk fault armed: EIO on the next create
+35621.909 ms watch 26: stream on node 1 from 2
+35798.511 ms watch 1: stream on node 3 from 30
+35828.456 ms watch 18: stream on node 3 from 30
+35833.025 ms watch 5: stream on node 3 from 16
+35847.249 ms watch 22: stream on node 3 from 30
+35927.638 ms links 110100
+35927.638 ms client link 2 (0) down
+35946.720 ms watch 15: stream on node 3 from 30
+35958.569 ms watch 4: stream on node 3 from 30
+35999.307 ms watch 6: slow until 39793 ms
+36130.225 ms links 011111
+36130.225 ms client link 1 (0) down
+36130.225 ms watch 12: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 25: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 21: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 6: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 13: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 16: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 8: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 14: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 24: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 0: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 9: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 20: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 3: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 26: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.225 ms watch 10: stream ended: rpc error: code = Unavailable desc = error reading from server: sim: connection reset
+36130.252 ms watch 0: stream on node 3 from 30
+36130.268 ms watch 16: stream on node 3 from 30
+36130.358 ms watch 10: stream on node 3 from 30
+36130.433 ms watch 6: stream on node 3 from 30
+36130.436 ms watch 25: stream on node 3 from 15
+36271.558 ms watch 8: stream on node 3 from 21
+36307.879 ms watch 12: stream on node 3 from 20
+36411.274 ms watch 26: stream on node 3 from 30
+36420.443 ms watch 14: stream on node 3 from 30
+36460.960 ms watch 21: stream on node 3 from 30
+36488.111 ms watch 20: stream on node 3 from 30
+36491.196 ms watch 11: stream on node 3 from 30
+36549.381 ms node 1: crashed
+36612.085 ms watch 24: stream on node 3 from 22
+36736.951 ms watch 9: stream on node 3 from 30
+36804.384 ms watch 5: stream on node 3 from 16
+36870.404 ms watch 7: stream on node 3 from 30
+37061.604 ms links 111111
+37076.886 ms watch 23: stream on node 3 from 20
+37085.282 ms link 1->2: switching delay until 39793 ms
+37199.359 ms watch 3: stream on node 3 from 22
+37242.858 ms watch 19: stream on node 3 from 20
+37635.971 ms watch 8: stream on node 3 from 21
+37696.140 ms node 3: gray until 42153 ms, slow fsyncs true
+37699.474 ms node 3: crashed
+37973.992 ms node 1: starting
+37973.992 ms node 1: stopped: open /data/run.tmp: simfs: input/output error
+37973.992 ms node 1: killed
+38401.974 ms node 3: starting
+38689.288 ms node 1: starting
+38689.288 ms node 1: stopped: simfs: no space left on device
+38689.288 ms node 1: killed
+39029.057 ms node 1: starting
+39029.057 ms node 1: stopped: sim: crash during recovery
+39029.057 ms node 1: crashed during recovery
+39793.879 ms healing
+39793.879 ms links 111111
+39891.019 ms node 1: starting
+39901.071 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+39901.071 ms node 1: recovered the log: entries to 45, hard state term 5 commit 45
+39901.071 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+41100.384 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted before
+41100.384 ms node 3: recovered the log: entries to 16, hard state term 5 commit 16
+41100.384 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+41100.863 ms watch 14: stream on node 3 from 30
+41100.863 ms watch 17: stream on node 3 from 30
+41100.863 ms watch 9: stream on node 3 from 30
+41100.863 ms watch 4: stream on node 3 from 30
+41100.863 ms watch 12: stream on node 3 from 20
+41100.863 ms watch 0: stream on node 3 from 30
+41100.863 ms watch 24: stream on node 3 from 22
+41100.863 ms watch 5: stream on node 3 from 16
+41100.863 ms watch 3: stream on node 3 from 22
+41100.863 ms watch 2: stream on node 3 from 23
+41100.863 ms watch 1: stream on node 3 from 30
+41100.863 ms watch 7: stream on node 3 from 30
+41100.863 ms watch 16: stream on node 3 from 30
+41100.863 ms watch 13: stream on node 3 from 29
+41100.863 ms watch 20: stream on node 3 from 30
+41100.863 ms watch 22: stream on node 3 from 30
+41100.863 ms watch 11: stream on node 3 from 30
+41100.863 ms watch 23: stream on node 3 from 20
+41100.863 ms watch 26: stream on node 3 from 30
+41100.863 ms watch 19: stream on node 3 from 20
+41100.863 ms watch 15: stream on node 3 from 30
+41100.863 ms watch 21: stream on node 3 from 30
+41100.863 ms watch 6: stream on node 3 from 30
+41100.863 ms watch 25: stream on node 3 from 15
+41100.863 ms watch 10: stream on node 3 from 30
+41100.863 ms watch 8: stream on node 3 from 21
+41100.863 ms watch 18: stream on node 3 from 30
+41616.323 ms watch 15: stream on node 3 from 30
+42126.092 ms node 1: the leader is 1 at term 6
+42128.075 ms node 3: the leader is 1 at term 6
+42253.047 ms watch 13: stream on node 3 from 29
+42605.981 ms watch 23: stream on node 1 from 20
+42815.589 ms watch 20: stream on node 1 from 30
+42963.554 ms watch 0: stream on node 3 from 30
+43101.148 ms watch 14: stream on node 1 from 30
+43160.931 ms watch 12: stream on node 3 from 20
+43184.664 ms watch 26: stream on node 3 from 30
+43393.434 ms watch 9: stream on node 3 from 30
+43604.725 ms watch 16: stream on node 1 from 30
+43717.856 ms watch 17: stream on node 1 from 30
+43861.083 ms watch 23: stream on node 3 from 45
+44003.255 ms watch 15: stream on node 3 from 32
+44095.962 ms watch 25: stream on node 3 from 32
+44244.530 ms watch 5: stream on node 3 from 38
+44402.305 ms watch 11: stream on node 3 from 32
+44448.113 ms watch 20: stream on node 3 from 49
+44606.800 ms watch 26: stream on node 3 from 30
+44665.661 ms watch 1: stream on node 1 from 30
+44851.688 ms watch 22: stream on node 3 from 30
+44916.632 ms node 1: stats 5.0s: replies/s 4 turns/s 74 | per reply: turns 19.579 reads 10.947 writes 10.579 walWrites 3.211 fsyncs 3.6316 proposals 0.895 readIndex 0.368 peerMsgs 9.474 walBytes 4673.7 | keys 112 rev 55 slab 0 MB
+44916.632 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 3 in 2 fetches
+44916.632 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+44916.632 ms node 1: rings: spans 17/29/12, on the heap 0/0/0; storage let go 0, read back 122
+44916.632 ms node 1: rings: sweeps 372; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / kind 4, 0 MiB behind
+44916.632 ms node 1: ring room: 8166608 bytes, 498 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8158416; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+44916.632 ms node 1: ops by kind [0 0 0 0 0 55 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 214999 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 13 carried [0 0 0 108 0 0 0 0 0 0 0 0 0 0 0 0 12 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 250049 0 0 0 0 0 0 0 0 0 0 0 0 96 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+44916.632 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 34 ms for 69 syncs; kernel dirty -1 MB, writeback -1 MB
+44961.544 ms watch 21: stream on node 3 from 44
+45128.264 ms watch 4: stream on node 3 from 33
+45349.100 ms watch 2: stream on node 3 from 42
+45406.601 ms watch 13: stream on node 1 from 50
+45572.736 ms watch 19: stream on node 3 from 20
+45819.613 ms watch 0: stream on node 3 from 50
+45924.353 ms watch 3: stream on node 1 from 50
+45956.139 ms watch 18: stream on node 3 from 55
+45973.980 ms watch 8: stream on node 1 from 21
+46125.761 ms node 3: stats 5.0s: replies/s 6 turns/s 114 | per reply: turns 18.548 reads 12.516 writes 11.677 walWrites 2.742 fsyncs 3.0645 proposals 0.710 readIndex 0.484 peerMsgs 6.194 walBytes 5956.5 | keys 115 rev 67 slab 0 MB
+46125.761 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 1 in 1 fetches
+46125.761 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+46125.761 ms node 3: rings: spans 22/75/18, on the heap 0/0/0; storage let go 0, read back 14
+46125.761 ms node 3: rings: sweeps 575; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+46125.761 ms node 3: ring room: 8131937 bytes, 496 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8123745; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+46125.761 ms node 3: ops by kind [0 0 0 0 0 68 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 248894 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 20 0 0 0 0 0 0 0 0 0 0 0 0 15 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 34213 0 0 0 0 0 0 0 0 0 0 0 0 120 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+46125.761 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 56 ms for 95 syncs; kernel dirty -1 MB, writeback -1 MB
+46354.935 ms watch 18: stream on node 1 from 55
+46733.939 ms watch 1: stream on node 3 from 30
+46962.216 ms watch 22: stream on node 3 from 30
+46997.210 ms watch 24: stream on node 3 from 68
+47017.491 ms watch 6: stream on node 3 from 30
+47269.009 ms watch 20: stream on node 1 from 56
+47447.764 ms watch 26: stream on node 1 from 30
+47744.705 ms watch 5: stream on node 1 from 38
+47904.037 ms watch 2: stream on node 1 from 62
+48004.681 ms watch 4: stream on node 1 from 75
+48076.259 ms watch 0: stream on node 3 from 50
+48357.441 ms watch 21: stream on node 1 from 56
+48398.746 ms watch 17: stream on node 1 from 71
+48570.225 ms watch 20: stream on node 3 from 74
+48921.025 ms watch 19: stream on node 3 from 80
+49302.214 ms watch 7: stream on node 1 from 30
+49398.146 ms watch 23: stream on node 3 from 86
+49446.947 ms watch 13: stream on node 1 from 81
+49910.589 ms watch 8: stream on node 1 from 90
+49942.432 ms node 1: stats 5.0s: replies/s 7 turns/s 98 | per reply: turns 14.939 reads 9.394 writes 8.606 walWrites 2.455 fsyncs 2.7879 proposals 0.667 readIndex 0.333 peerMsgs 7.000 walBytes 2662.7 | keys 128 rev 94 slab 0 MB
+49942.432 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 5 in 4 fetches
+49942.432 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+49942.432 ms node 1: rings: spans 39/56/34, on the heap 0/0/0; storage let go 0, read back 122
+49942.432 ms node 1: rings: sweeps 865; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / kind 4, 0 MiB behind
+49942.432 ms node 1: ring room: 8077379 bytes, 493 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8069187; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+49942.432 ms node 1: ops by kind [0 0 0 0 0 95 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 300079 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 32 carried [0 0 0 130 0 0 0 0 0 0 0 0 0 0 0 0 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 302175 0 0 0 0 0 0 0 0 0 0 0 0 160 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+49942.432 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 50 ms for 92 syncs; kernel dirty -1 MB, writeback -1 MB
+50065.187 ms watch 5: stream on node 1 from 38
+50375.982 ms watch 21: stream on node 3 from 56
+50514.684 ms watch 9: stream on node 3 from 85
+50543.288 ms watch 25: stream on node 3 from 73
+50618.414 ms watch 10: stream on node 1 from 84
+50695.488 ms watch 24: stream on node 3 from 68
+50893.638 ms watch 22: stream on node 1 from 30
+50969.872 ms watch 16: stream on node 3 from 88
+51024.398 ms watch 17: stream on node 3 from 71
+51148.517 ms node 3: stats 5.0s: replies/s 5 turns/s 82 | per reply: turns 15.808 reads 10.077 writes 10.038 walWrites 2.462 fsyncs 2.8077 proposals 0.731 readIndex 0.269 peerMsgs 6.115 walBytes 2158.2 | keys 131 rev 99 slab 0 MB
+51148.517 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 1 in 1 fetches
+51148.517 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+51148.517 ms node 3: rings: spans 41/95/37, on the heap 0/0/0; storage let go 0, read back 14
+51148.517 ms node 3: rings: sweeps 986; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+51148.517 ms node 3: ring room: 8074753 bytes, 492 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8066561; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+51148.517 ms node 3: ops by kind [0 0 0 0 0 100 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 302895 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 39 0 0 0 0 0 0 0 0 0 0 0 0 22 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 67408 0 0 0 0 0 0 0 0 0 0 0 0 176 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+51148.517 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 37 ms for 73 syncs; kernel dirty -1 MB, writeback -1 MB
+51329.438 ms node 2: an operator replaces it
+51574.557 ms watch 9: stream on node 1 from 85
+51791.707 ms watch 3: stream on node 1 from 100
+51894.804 ms watch 22: stream on node 1 from 30
+52044.698 ms watch 26: stream on node 1 from 92
+52126.472 ms watch 23: stream on node 1 from 98
+52331.481 ms watch 24: stream on node 1 from 68
+52576.778 ms watch 19: stream on node 3 from 80
+52609.323 ms watch 12: stream on node 3 from 93
+52636.853 ms watch 15: stream on node 1 from 32
+52987.553 ms watch 7: stream on node 3 from 30
+53147.265 ms watch 14: stream on node 1 from 100
+53536.771 ms watch 18: stream on node 3 from 88
+53580.176 ms watch 4: stream on node 3 from 100
+53584.470 ms watch 25: stream on node 3 from 100
+53889.550 ms watch 17: stream on node 3 from 94
+54052.534 ms watch 16: stream on node 1 from 88
+54220.793 ms watch 5: stream on node 3 from 38
+54254.659 ms watch 20: stream on node 1 from 100
+54334.101 ms watch 3: stream on node 3 from 100
+54339.588 ms watch 19: stream on node 3 from 80
+54390.304 ms watch 0: stream on node 3 from 50
+54573.304 ms watch 6: stream on node 1 from 30
+54636.711 ms watch 23: stream on node 3 from 98
+54817.986 ms watch 7: stream on node 3 from 30
+54966.568 ms node 1: stats 5.0s: replies/s 0 turns/s 41 | per reply: turns 205.000 reads 141.000 writes 118.000 walWrites 9.000 fsyncs 10.0000 proposals 1.000 readIndex 0.000 peerMsgs 115.000 walBytes 2997.0 | keys 131 rev 99 slab 0 MB
+54966.568 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 5 in 4 fetches
+54966.568 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+54966.568 ms node 1: rings: spans 40/61/35, on the heap 0/0/0; storage let go 0, read back 122
+54966.568 ms node 1: rings: sweeps 1070; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / kind 4, 0 MiB behind
+54966.568 ms node 1: ring room: 8074229 bytes, 492 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8066037; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+54966.568 ms node 1: ops by kind [0 0 0 0 0 100 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 302895 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 35 carried [0 0 0 131 0 0 0 0 0 0 0 0 0 0 0 0 22 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 303114 0 0 0 0 0 0 0 0 0 0 0 0 176 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+54966.568 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 5 ms for 10 syncs; kernel dirty -1 MB, writeback -1 MB
+55361.081 ms watch 13: stream on node 1 from 100
+55572.029 ms watch 12: stream on node 3 from 93
+55673.295 ms watch 8: stream on node 1 from 92
+55792.423 ms watch 23: stream on node 1 from 100
+55940.246 ms watch 26: stream on node 1 from 92
+56136.393 ms watch 4: stream on node 1 from 100
+56174.638 ms node 3: stats 5.0s: replies/s 0 turns/s 35 | per reply: turns 176.000 reads 133.000 writes 104.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 50.000 walBytes 0.0 | keys 131 rev 99 slab 0 MB
+56174.638 ms node 3: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 1 in 1 fetches
+56174.638 ms node 3: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+56174.638 ms node 3: rings: spans 41/95/37, on the heap 0/0/0; storage let go 0, read back 14
+56174.638 ms node 3: rings: sweeps 1162; oldest held: kind 1, 0 MiB behind / kind 3, 0 MiB behind / kind 4, 0 MiB behind
+56174.638 ms node 3: ring room: 8074753 bytes, 492 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8066561; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+56174.638 ms node 3: ops by kind [0 0 0 0 0 100 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 302895 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 0 carried [0 0 39 0 0 0 0 0 0 0 0 0 0 0 0 22 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 67408 0 0 0 0 0 0 0 0 0 0 0 0 176 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 1
+56174.638 ms node 3: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+56253.521 ms watch 15: stream on node 3 from 100
+56284.022 ms watch 3: stream on node 1 from 100
+56368.396 ms watch 25: stream on node 3 from 100
+56546.741 ms watch 16: stream on node 3 from 88
+56618.093 ms watch 14: stream on node 3 from 100
+56697.231 ms watch 17: stream on node 1 from 94
+56806.279 ms watch 21: stream on node 1 from 100
+56864.563 ms watch 23: stream on node 3 from 100
+56890.809 ms watch 15: stream on node 1 from 100
+57121.502 ms watch 24: stream on node 3 from 68
+57185.021 ms watch 2: stream on node 3 from 62
+57273.616 ms watch 21: stream on node 1 from 100
+57344.811 ms watch 16: stream on node 1 from 88
+57358.077 ms watch 10: stream on node 1 from 100
+57409.141 ms watch 25: stream on node 1 from 100
+57599.232 ms watch 10: stream on node 3 from 100
+57807.748 ms watch 2: stream on node 1 from 62
+57869.657 ms watch 22: stream on node 3 from 100
+58139.771 ms watch 8: stream on node 1 from 92
+58277.965 ms watch 1: stream on node 3 from 100
+58325.472 ms watch 19: stream on node 1 from 80
+58401.796 ms watch 5: stream on node 1 from 100
+58597.464 ms watch 9: stream on node 1 from 100
+58986.825 ms watch 3: stream on node 1 from 100
+59136.103 ms watch 4: stream on node 1 from 100
+59177.901 ms watch 13: stream on node 3 from 100
+59428.259 ms watch 16: stream on node 3 from 88
+59443.708 ms watch 1: stream on node 3 from 100
+59476.219 ms watch 19: stream on node 1 from 80
+59695.829 ms watch 5: stream on node 3 from 100
+59712.917 ms watch 21: stream on node 1 from 100
+59994.304 ms node 1: stats 5.0s: replies/s 0 turns/s 36 | per reply: turns 182.000 reads 133.000 writes 96.000 walWrites 0.000 fsyncs 0.0000 proposals 0.000 readIndex 0.000 peerMsgs 100.000 walBytes 0.0 | keys 131 rev 99 slab 0 MB
+59994.304 ms node 1: budget: slab used 0 MB of 0 MB mapped, limit 32 MB, evictions 0 loads 0 (not kept 0), shrinks 0; stage waits 0; values read off the loop 5 in 4 fetches
+59994.304 ms node 1: memory MB: rss -1, go 0 (live heap 0, goal 0); tables: keys 0 hash 8 history 0 key arena 0 slab 0 (used 0) tree 0 changes 0; sockets out 4 in 3, held 0, held for clients' windows 0; clients 1 (refused 0 in all), requests sent in part 0
+59994.304 ms node 1: rings: spans 40/61/35, on the heap 0/0/0; storage let go 0, read back 122
+59994.304 ms node 1: rings: sweeps 1252; oldest held: kind 1, 0 MiB behind / kind 0, 0 MiB behind / kind 4, 0 MiB behind
+59994.304 ms node 1: ring room: 8074229 bytes, 492 segments free, wanted 0; pledged: writes 0, batch 0, appends 0; appends' room 8066037; appends dropped 0, trimmed 0; proposals dropped 0, refusals sent 0, got 0; nudges 0
+59994.304 ms node 1: ops by kind [0 0 0 0 0 100 1 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 0 0 302895 2 53 0 0 0 0 0 0 0 0 0 0 0 0 0 0 315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] named 35 carried [0 0 0 131 0 0 0 0 0 0 0 0 0 0 0 0 22 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] bytes [0 0 0 303114 0 0 0 0 0 0 0 0 0 0 0 0 176 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0] held 0
+59994.304 ms node 1: cpu ms: process 0, loop 0, others 0; log writes 0 ms for 0 syncs; kernel dirty -1 MB, writeback -1 MB
+    0.000 ms links 111111
+   16.989 ms node 1: starting
+   19.543 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+   19.543 ms node 1: recovered the log: entries to 4, hard state term 2 commit 4
+   19.543 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+   93.657 ms node 2: starting
+   98.458 ms node 2: the log's ring: 512 segments of 16384 bytes, formatted before
+   98.458 ms node 2: recovered the log: entries to 4, hard state term 2 commit 3
+   98.458 ms node 2: node node2 (id 2) up: clients [node2:2379], peers [node2:2380]
+ 1121.836 ms node 1: the leader is 1 at term 3
+ 1122.019 ms node 2: the leader is 1 at term 3
+ 1200.604 ms node 1: stopping: handing the leadership to 2
+    0.000 ms links 111111
+    8.522 ms node 1: starting
+   19.786 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+   19.786 ms node 1: recovered the log: entries to 35, hard state term 5 commit 35
+   19.786 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+   35.937 ms node 3: starting
+   45.120 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted before
+   45.120 ms node 3: recovered the log: entries to 16, hard state term 5 commit 16
+   45.120 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+ 1422.438 ms node 1: the leader is 1 at term 6
+ 1422.467 ms node 3: the leader is 1 at term 6
+ 1822.820 ms node 1: stopping: handing the leadership to 3
+    0.000 ms links 111111
+   69.215 ms node 1: starting
+   96.068 ms node 1: the log's ring: 512 segments of 16384 bytes, formatted before
+   96.068 ms node 1: recovered the log: entries to 122, hard state term 6 commit 122
+   96.068 ms node 1: node node1 (id 1) up: clients [node1:2379], peers [node1:2380]
+  146.511 ms node 3: starting
+  168.825 ms node 3: the log's ring: 512 segments of 16384 bytes, formatted before
+  168.825 ms node 3: recovered the log: entries to 122, hard state term 6 commit 122
+  168.825 ms node 3: node node3 (id 3) up: clients [node3:2379], peers [node3:2380]
+ 1370.925 ms node 3: the leader is 3 at term 7
+ 1371.033 ms node 1: the leader is 3 at term 7

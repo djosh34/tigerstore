@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/mvcc"
+	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
 // checkLive checks that every call that started after the cluster healed
@@ -23,6 +25,39 @@ import (
 func (s *Sim) checkLive(res *Result) error {
 	live := 0
 	liveFrom := s.liveFrom()
+	simrun.Aside(func() {
+		var diag bytes.Buffer
+		defer func() {
+			simrun.Artifact("sim-out/diag/counts.txt", diag.Bytes())
+			simrun.Artifact("sim-out/diag/early-trace.txt", []byte(strings.Join(diagTrace, "\n")))
+		}()
+		fmt.Fprintf(&diag, "DIAG heal=%d gray=%d lateStop=%d liveFrom=%d stop=%d end=%d LiveAfter=%d MaxDown=%d\n", s.healAt, s.grayHealedAt, s.lateStopAt, liveFrom, s.stopAt, s.endAt, s.cfg.LiveAfter, s.cfg.Faults.MaxDown)
+		for c := 0; c < res.Clients; c++ {
+			before, after, window, good, excused := 0, 0, 0, 0, 0
+			for _, r := range res.History {
+				if r.Client != c {
+					continue
+				}
+				if r.Call < s.healAt {
+					before++
+					continue
+				}
+				after++
+				if r.Call < liveFrom {
+					continue
+				}
+				window++
+				if r.Err == nil {
+					good++
+				}
+				if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3) {
+					excused++
+				}
+				fmt.Fprintf(&diag, "DIAG call client=%d node=%d from=%d to=%d err=%v v3=%v\n", c, r.Node+1, r.Call, r.Return, r.Err, r.v3)
+			}
+			fmt.Fprintf(&diag, "DIAG client=%d before=%d after=%d window=%d good=%d fencedExcused=%d\n", c, before, after, window, good, excused)
+		}
+	})
 	answered := busyAnswered(res.History, liveFrom)
 	for i, r := range res.History {
 		if r.Call < liveFrom {

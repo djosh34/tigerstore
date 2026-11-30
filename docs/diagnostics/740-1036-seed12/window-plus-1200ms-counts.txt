@@ -1,0 +1,86 @@
+DIAG heal=39793878849 gray=41092378617 lateStop=0 liveFrom=47092378617 stop=51292378617 end=293292378617 LiveAfter=4000000000 MaxDown=2000000000
+DIAG call client=0 node=2 from=47281189381 to=47281384595 err=sim: connection refused v3=false
+DIAG call client=0 node=2 from=47613252030 to=47613288951 err=sim: connection refused v3=false
+DIAG call client=0 node=3 from=47962113826 to=47985536363 err=<nil> v3=false
+DIAG call client=0 node=2 from=48025536363 to=48025791143 err=sim: connection refused v3=false
+DIAG call client=0 node=3 from=48230717552 to=48253431325 err=<nil> v3=false
+DIAG call client=0 node=3 from=48293431325 to=48317299714 err=<nil> v3=false
+DIAG call client=0 node=2 from=48357299714 to=48357572000 err=sim: connection refused v3=false
+DIAG call client=0 node=2 from=49333247590 to=49333313012 err=sim: connection refused v3=false
+DIAG call client=0 node=1 from=49535598420 to=49548252237 err=<nil> v3=false
+DIAG call client=0 node=3 from=49588252237 to=49611847848 err=<nil> v3=false
+DIAG call client=0 node=1 from=49651847848 to=49663791990 err=<nil> v3=false
+DIAG call client=0 node=1 from=49703791990 to=49715318444 err=<nil> v3=false
+DIAG call client=0 node=2 from=49755318444 to=49755600829 err=sim: connection refused v3=false
+DIAG call client=0 node=3 from=50664211352 to=50687349478 err=<nil> v3=false
+DIAG call client=0 node=3 from=50727349478 to=50749859657 err=<nil> v3=false
+DIAG call client=0 node=2 from=50789859657 to=50790042216 err=sim: connection refused v3=false
+DIAG call client=0 node=3 from=51167180735 to=51190977049 err=<nil> v3=false
+DIAG call client=0 node=2 from=51230977049 to=51231149307 err=sim: connection refused v3=false
+DIAG client=0 before=90 after=56 window=18 good=10 fencedExcused=8
+DIAG call client=1 node=1 from=47137684661 to=47150784302 err=<nil> v3=false
+DIAG call client=1 node=3 from=47190784302 to=47214065900 err=<nil> v3=false
+DIAG call client=1 node=1 from=47254065900 to=47265687798 err=<nil> v3=false
+DIAG call client=1 node=3 from=47305687798 to=47329086044 err=<nil> v3=false
+DIAG call client=1 node=1 from=47369086044 to=47381725881 err=<nil> v3=false
+DIAG call client=1 node=3 from=47421725881 to=47447069321 err=<nil> v3=false
+DIAG call client=1 node=2 from=47487069321 to=47487247020 err=sim: connection refused v3=false
+DIAG call client=1 node=2 from=47577185360 to=47577394529 err=sim: connection refused v3=false
+DIAG call client=1 node=2 from=47911439945 to=47911621111 err=sim: connection refused v3=false
+DIAG call client=1 node=1 from=48039246284 to=48052851242 err=<nil> v3=false
+DIAG call client=1 node=2 from=48092851242 to=48093106917 err=sim: connection refused v3=false
+DIAG call client=1 node=1 from=48569742164 to=48582505713 err=<nil> v3=false
+DIAG call client=1 node=3 from=48622505713 to=48647225710 err=<nil> v3=false
+DIAG call client=1 node=2 from=48687225710 to=48687526105 err=sim: connection refused v3=false
+DIAG call client=1 node=2 from=49103045862 to=49103243194 err=sim: connection refused v3=false
+DIAG call client=1 node=1 from=49904655171 to=49917510824 err=<nil> v3=false
+DIAG call client=1 node=3 from=49957510824 to=49982351299 err=<nil> v3=false
+DIAG call client=1 node=1 from=50022351299 to=50035208615 err=<nil> v3=false
+DIAG call client=1 node=3 from=50075208615 to=50098685993 err=<nil> v3=false
+DIAG call client=1 node=1 from=50138685993 to=50150284523 err=<nil> v3=false
+DIAG call client=1 node=1 from=50190284523 to=50202843921 err=<nil> v3=false
+DIAG call client=1 node=1 from=50242843921 to=50255896999 err=<nil> v3=false
+DIAG call client=1 node=3 from=50295896999 to=50320593534 err=<nil> v3=false
+DIAG call client=1 node=1 from=50360593534 to=50372310951 err=<nil> v3=false
+DIAG call client=1 node=3 from=50412310951 to=50436547758 err=<nil> v3=false
+DIAG call client=1 node=3 from=50476547758 to=50500255012 err=<nil> v3=false
+DIAG call client=1 node=3 from=50540255012 to=50563604914 err=<nil> v3=false
+DIAG call client=1 node=2 from=50603604914 to=50603638487 err=sim: connection refused v3=false
+DIAG client=1 before=62 after=53 window=28 good=21 fencedExcused=7
+DIAG call client=2 node=2 from=47548074561 to=47548280902 err=sim: connection refused v3=false
+DIAG call client=2 node=1 from=48328788581 to=48340625002 err=<nil> v3=false
+DIAG call client=2 node=2 from=48380625002 to=48380699807 err=sim: connection refused v3=false
+DIAG call client=2 node=1 from=48856838335 to=48869438190 err=<nil> v3=false
+DIAG call client=2 node=2 from=48909438190 to=48909557774 err=sim: connection refused v3=false
+DIAG call client=2 node=2 from=49905404456 to=49905672030 err=sim: connection refused v3=false
+DIAG call client=2 node=3 from=50033633687 to=50056463565 err=<nil> v3=false
+DIAG call client=2 node=2 from=50096463565 to=50096522997 err=sim: connection refused v3=false
+DIAG call client=2 node=3 from=50744836365 to=50768818989 err=<nil> v3=false
+DIAG call client=2 node=1 from=50808818989 to=50821520407 err=<nil> v3=false
+DIAG call client=2 node=2 from=50861520407 to=50861706984 err=sim: connection refused v3=false
+DIAG client=2 before=61 after=35 window=11 good=5 fencedExcused=6
+DIAG call client=3 node=3 from=47128711316 to=47153777175 err=<nil> v3=false
+DIAG call client=3 node=2 from=47193777175 to=47194004008 err=sim: connection refused v3=false
+DIAG call client=3 node=3 from=47424199167 to=47447072323 err=<nil> v3=false
+DIAG call client=3 node=1 from=47487072323 to=47499462206 err=<nil> v3=false
+DIAG call client=3 node=3 from=47539462206 to=47564295599 err=<nil> v3=false
+DIAG call client=3 node=1 from=47604295599 to=47616551188 err=<nil> v3=false
+DIAG call client=3 node=2 from=47656551188 to=47656694414 err=sim: connection refused v3=false
+DIAG call client=3 node=2 from=48410650868 to=48410904721 err=sim: connection refused v3=false
+DIAG call client=3 node=2 from=48566432624 to=48566525372 err=sim: connection refused v3=false
+DIAG call client=3 node=2 from=49474845904 to=49475023134 err=sim: connection refused v3=false
+DIAG call client=3 node=1 from=49876886258 to=49889249814 err=<nil> v3=false
+DIAG call client=3 node=3 from=49929249814 to=49953255635 err=<nil> v3=false
+DIAG call client=3 node=3 from=49993255635 to=50016550970 err=<nil> v3=false
+DIAG call client=3 node=3 from=50056550970 to=50081219514 err=<nil> v3=false
+DIAG call client=3 node=1 from=50121219514 to=50134073224 err=<nil> v3=false
+DIAG call client=3 node=3 from=50174073224 to=50198194179 err=<nil> v3=false
+DIAG call client=3 node=1 from=50238194179 to=50250104993 err=<nil> v3=false
+DIAG call client=3 node=2 from=50290104993 to=50290388575 err=sim: connection refused v3=false
+DIAG call client=3 node=3 from=51060003744 to=51084238962 err=<nil> v3=false
+DIAG call client=3 node=3 from=51124238962 to=51146483554 err=<nil> v3=false
+DIAG call client=3 node=3 from=51186483554 to=51209922382 err=<nil> v3=false
+DIAG call client=3 node=1 from=51249922382 to=51262579080 err=<nil> v3=false
+DIAG client=3 before=61 after=44 window=22 good=16 fencedExcused=6
+DIAG call client=4 node=2 from=49276262639 to=52276262639 err=sim: client timed out v3=true
+DIAG client=4 before=20 after=3 window=1 good=0 fencedExcused=1

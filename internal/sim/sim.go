@@ -1927,12 +1927,17 @@ func (n *node) diskLines() []string {
 	return out
 }
 
+var diagTrace []string
+
 // tracef adds a line to the trace. The lock is held.
 func (s *Sim) tracef(format string, args ...any) {
 	if len(s.trace) == traceLines {
 		s.trace = slices.Delete(s.trace, 0, traceLines/4)
 	}
 	s.trace = append(s.trace, fmt.Sprintf("%9.3f ms ", float64(s.now())/float64(Millisecond))+fmt.Sprintf(format, args...))
+	if s.now() < 60*Second {
+		simrun.Aside(func() { diagTrace = append(diagTrace, s.trace[len(s.trace)-1]) })
+	}
 }
 
 // sleep waits d, and reports false if the run ended meanwhile.
