@@ -1080,8 +1080,8 @@ const changesDeadShare = 4
 // keeps the dropped prefix in the backing array, and retrims one after
 // another, each dropping half or less, held a multiple of the changes
 // left (#1041). A copy at every retrim would copy every change left at
-// each read's release; this copies each change at most changesDeadShare
-// times for each one dropped.
+// each read's release; this copies at most changesDeadShare changes for
+// each one dropped.
 func (st *store) retrim() {
 	i, _ := slices.BinarySearchFunc(st.changes, st.trimRev(), func(ch change, r int64) int { return cmp.Compare(ch.rev, r) })
 	st.changes, st.changesDead = st.changes[i:], st.changesDead+i

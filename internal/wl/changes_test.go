@@ -45,4 +45,18 @@ func TestTheChangeIndexLetsGoOfWhatACompactionDrops(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(start)
+	// A tenth more dropped, under the quarter: kept in front. An append
+	// that grows the array then moves the changes to a new one without
+	// them, and the log counts the new array alone.
+	st.compact(st.changes[len(st.changes)/10].rev)
+	if st.changesDead == 0 {
+		t.Fatal("a tenth dropped was copied away, want it kept in front")
+	}
+	for i := 0; len(st.changes) < cap(st.changes); i++ {
+		putValue(t, st, l, fmt.Sprintf("/g/%06d", i), "v")
+	}
+	putValue(t, st, l, "/g/grown", "v")
+	if got, want := st.changesHeld(), int64(cap(st.changes))*int64(size); got != want {
+		t.Fatalf("after an append grew the change index, the memory log counts %d bytes of changes, the new array holds %d", got, want)
+	}
 }
