@@ -1166,7 +1166,7 @@ func loadCkptChecked(f ckptFile, gen int, st *store, check bool) (ckptMeta, erro
 					return m, err
 				}
 			}
-			st.changes = append(st.changes, change{rev: int64(rev), key: ids[fid], del: del != 0})
+			st.addChange(change{rev: int64(rev), key: ids[fid], del: del != 0})
 		default:
 			return m, fmt.Errorf("%s: %w: a record of kind %d", f.Name(), ErrCorruptCheckpoint, kind)
 		}

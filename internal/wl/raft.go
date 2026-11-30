@@ -266,8 +266,11 @@ func (n *node) appendNow(m *pb.Message) error {
 		n.wal.kick()
 		return nil
 	}
-	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.off, resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
-	if !n.wal.inflight && n.wal.done.Load() >= n.wal.off || n.plantedEarlyDurable() {
+	// A job's records end at the log's data, not past the mark a sync
+	// leaves for the next (dataOff): one with no records is durable at
+	// once, as before the mark went first.
+	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.dataOff(), resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
+	if !n.wal.inflight && n.wal.done.Load() >= n.wal.dataOff() || n.plantedEarlyDurable() {
 		n.synced()
 		return nil
 	}
@@ -417,12 +420,17 @@ const slowSync = time.Second
 
 // testHoldApply, if set, holds node n's applies while it reports true;
 // they run in order once it reports false
-// (TestAForwardedTokenWaitsForTheLeadersApply).
+// (TestAForwardedTokenWaitsForTheLeadersApply). Each is held as holdApply
+// holds one, its entries' data copied: a follower's lie in the receive
+// ring, whose sweep lets a stable entry's span go, applied or not. Held
+// as they were, a hold long enough for the ring to come round had them
+// written over, and the node skipped them as no batch once they ran: it
+// held 876 Txns fewer than its peers at the same applied index (#1042).
 var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
 	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
-		n.heldApplies = append(n.heldApplies, m)
+		n.heldApplies = append(n.heldApplies, holdApply(m, 0).m)
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {

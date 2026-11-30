@@ -223,8 +223,10 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	}
 	// A second compaction, past the deletes' revision, frees the keys'
 	// ids and slots, and the arena moves down. With no write but the new
-	// key's, which the cap refuses before it is proposed, the idle trim
-	// does it, and the key is taken.
+	// key's, which the cap refuses before it is proposed, the idle loop
+	// does it: the trim, then the arena's move, a step a turn (#1028). The
+	// tables count the old extent until the move ends, so the key is
+	// taken once it has.
 	if _, err := cli.Compact(ctx, after1.rev); err != nil {
 		t.Fatal(err)
 	}

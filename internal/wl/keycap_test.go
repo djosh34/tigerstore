@@ -92,6 +92,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	st.endApply()
 	st.compact(st.rev)
 	for st.idleTrim() {
+		st.stepArena()
 	}
 	if k := &st.keys[id]; k.inTree || k.create != 0 {
 		t.Fatalf("the deleted key is in the tree %v, live %v", k.inTree, k.create != 0)
@@ -424,6 +425,7 @@ func TestAfterABurstOfUpdatesAndACompactionUpdatesTakeTheFreedHistory(t *testing
 	high, resident := st.nhist, residentTables(st)
 	st.compact(st.rev)
 	for st.idleTrim() {
+		st.stepArena()
 	}
 	if st.nhist != high || st.nfree+1 < uint32(updates) {
 		t.Fatalf("after the trim, %d history slots, %d free; want the %d updates' freed and the high-water mark kept", st.nhist, st.nfree, updates)
@@ -539,6 +541,7 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 			for range 2 {
 				st.compact(st.rev)
 				for st.idleTrim() {
+					st.stepArena()
 				}
 				putValue(t, st, l, "/hot/0000", "x")
 			}

@@ -92,7 +92,7 @@ func (st *store) tablesAfter(newKeys, pushes, creates int64) int64 {
 	keys := int64(st.nkeys) + max(newKeys-int64(len(st.keyFree)), 0)
 	resident := int64(st.nhist) + max(pushes-int64(st.nfree), 0)
 	reserved := int64(st.nhist-st.nfree) + pushes + st.liveKeys + creates
-	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.top)
+	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.resident())
 }
 
 // keyGrowth adds up what new keys add to the tables as tableBytes counts
