@@ -96,7 +96,8 @@ func newTestClusterWith(t testing.TB, before func(tc *testCluster)) *testCluster
 
 // newTestClusterOf starts a cluster of nodes as newTestClusterWith does.
 // A cluster of one keeps a budget below three's least (leastBudget), as
-// the tests of the client buffers' bounds at 96 MiB need (#760).
+// the tests of the client buffers' bounds at one member's least need
+// (#760).
 func newTestClusterOf(t testing.TB, nodes int, before func(tc *testCluster)) *testCluster {
 	t.Helper()
 	tc := &testCluster{dir: t.TempDir()}
