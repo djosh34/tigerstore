@@ -19,6 +19,7 @@ import (
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 
 	"github.com/djosh34/tigerstore/internal/k8ssize"
@@ -28,6 +29,13 @@ type config struct {
 	endpoints, out, mode string
 	bytes                int64
 	duration             time.Duration
+	// valueScale multiplies every value's size: the same value bytes in
+	// fewer keys, so that tigerstore's key cap, which bounds the keys a
+	// memory budget holds, leaves room past them (#1036's ruling (a)).
+	valueScale int
+	// budget is the server's memory budget, named when the key cap
+	// refuses the preload; 0 when it has none (etcd).
+	budget int64
 }
 
 type measurement struct {
@@ -50,6 +58,7 @@ type workload struct {
 	live    int64
 	rng     *rand.Rand
 	latency []int64
+	scale   int // cfg.valueScale, at least 1
 }
 
 func main() {
@@ -59,6 +68,8 @@ func main() {
 	flag.StringVar(&c.mode, "mode", "proof", "proof, max, cache or check")
 	flag.Int64Var(&c.bytes, "bytes", 3*(512<<20), "minimum live value bytes before mixed load")
 	flag.DurationVar(&c.duration, "duration", 3*time.Minute, "mixed-load measurement")
+	flag.IntVar(&c.valueScale, "value-scale", 1, "multiply every value's size by this")
+	flag.Int64Var(&c.budget, "budget", 0, "the server's memory budget, for the key cap's refusal; 0 for none")
 	flag.Parse()
 	if err := run(c); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
@@ -72,8 +83,8 @@ func run(c config) (err error) {
 	if c.mode == "check" {
 		return checkRecorded(c.out)
 	}
-	if c.bytes <= 0 || c.duration <= 0 || (c.mode != "proof" && c.mode != "max" && c.mode != "cache") {
-		return errors.New("need positive bytes and duration, mode proof, max or cache")
+	if c.bytes <= 0 || c.duration <= 0 || c.valueScale <= 0 || (c.mode != "proof" && c.mode != "max" && c.mode != "cache") {
+		return errors.New("need positive bytes, duration and value scale, mode proof, max or cache")
 	}
 	if err := os.MkdirAll(c.out, 0o755); err != nil {
 		return err
@@ -83,7 +94,7 @@ func run(c config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, cl.Close()) }()
-	w := &workload{cfg: c, cl: cl, rng: rand.New(rand.NewPCG(148, 7))}
+	w := &workload{cfg: c, cl: cl, rng: rand.New(rand.NewPCG(148, 7)), scale: max(c.valueScale, 1)}
 	for i, b := range k8ssize.Buckets {
 		for range b.Count {
 			w.rows = append(w.rows, i)
@@ -134,35 +145,69 @@ func run(c config) (err error) {
 	return w.report(measurement{Phase: "verified", Objects: w.objects, LiveBytes: w.live})
 }
 
-// preload writes objects 64 at a time until they hold the live bytes the
-// run asks for, or, in max mode, until a write fails.
+// batchObjects and batchBytes bound a preload Txn: 64 objects, and no
+// more value bytes than fit well within both servers' 1.5 MiB request
+// limit, which 64 values scaled up can pass.
+const (
+	batchObjects = 64
+	batchBytes   = 1 << 20
+)
+
+// batch is how many objects from first the next preload Txn writes, and
+// their value bytes: at least one, at most batchObjects, and no more than
+// batchBytes past the first.
+func (w *workload) batch(first int) (n int, bytes int64) {
+	for n < batchObjects {
+		size := int64(len(w.value(first + n)))
+		if n > 0 && bytes+size > batchBytes {
+			break
+		}
+		n, bytes = n+1, bytes+size
+	}
+	return n, bytes
+}
+
+// preloadFailure is the error a refused preload write ends the run with.
+// NOSPACE from a server with a memory budget is tigerstore's key cap: the
+// preload must stay under it, so the run fails saying so, whatever the
+// mode, instead of passing for a capacity limit (#1036's ruling (a)).
+func (w *workload) preloadFailure(err error) error {
+	if w.cfg.budget <= 0 || !errors.Is(err, rpctypes.ErrNoSpace) {
+		return err
+	}
+	return fmt.Errorf("the preload hit NOSPACE at %d objects and %d value bytes: tigerstore's key cap, at its memory budget of %d bytes, refuses new keys past its tables' line (#998); the preload must stay under it, in fewer larger values (-value-scale %d now): %w",
+		w.objects, w.live, w.cfg.budget, w.scale, err)
+}
+
+// preload writes objects, a batch a Txn, until they hold the live bytes
+// the run asks for, or, in max mode, until a write fails.
 func (w *workload) preload() error {
 	start := time.Now()
 	progress := func(phase string) measurement {
 		return measurement{Phase: phase, Objects: w.objects, LiveBytes: w.live, Seconds: time.Since(start).Seconds()}
 	}
 	for w.cfg.mode == "max" || w.live < w.cfg.bytes {
-		var ops []clientv3.Op
-		var added int64
-		for i := w.objects; i < w.objects+64; i++ {
-			v := w.value(i)
-			ops = append(ops, clientv3.OpPut(w.key(i), string(v)))
-			added += int64(len(v))
+		n, added := w.batch(w.objects)
+		ops := make([]clientv3.Op, 0, n)
+		for i := w.objects; i < w.objects+n; i++ {
+			ops = append(ops, clientv3.OpPut(w.key(i), string(w.value(i))))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		_, err := w.cl.Txn(ctx).Then(ops...).Commit()
 		cancel()
 		if err != nil {
+			err = w.preloadFailure(err)
 			m := progress("preload-failed")
 			m.Failure = err.Error()
 			return errors.Join(err, w.report(m))
 		}
+		before := w.objects
 		w.objects += len(ops)
 		w.live += added
 		if err := writeAtomic(filepath.Join(w.cfg.out, "last-acknowledged.json"), progress("preload")); err != nil {
 			return err
 		}
-		if w.objects%8192 == 0 {
+		if w.objects/8192 != before/8192 {
 			if err := w.report(progress("preload")); err != nil {
 				return err
 			}
@@ -269,7 +314,7 @@ func (w *workload) value(i int) []byte {
 	var seed [16]byte
 	binary.LittleEndian.PutUint64(seed[:8], uint64(i))
 	sum := sha256.Sum256(seed[:])
-	v := make([]byte, w.bucket(i).Size)
+	v := make([]byte, w.bucket(i).Size*max(w.scale, 1))
 	for at := 0; at < len(v); at += len(sum) {
 		copy(v[at:], sum[:])
 	}

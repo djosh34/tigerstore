@@ -221,11 +221,21 @@ class ClassificationTests(unittest.TestCase):
         for preload in (0, 16 << 20):
             with self.subTest(preload=preload):
                 args = argparse.Namespace(driver="pastram", mode="proof", memory=640 << 20,
-                                          preload_bytes=preload, seconds=180)
+                                          preload_bytes=preload, seconds=180, value_scale=4,
+                                          kind="tigerstore", go_memory="560MiB")
                 self.assertEqual(past_ram.driver_command(args, "http://127.0.0.1:20100", "past-ram"),
                                  [str(Path("pastram").resolve()), "-endpoints", "http://127.0.0.1:20100",
                                   "-mode", "proof", "-bytes", str(preload or 2080374784),
-                                  "-duration", "180s", "-out", "past-ram"])
+                                  "-duration", "180s", "-out", "past-ram",
+                                  "-value-scale", "4", "-budget", str(560 << 20)])
+
+    def test_server_budget(self):
+        """Tigerstore's budget is its flag, else GOMEMLIMIT; etcd has none."""
+        for kind, go_memory, want in (("tigerstore", "560MiB", 560 << 20), ("tigerstore", "off", 640 << 20),
+                                      ("tigerstore", "1GiB", 1 << 30), ("etcd", "560MiB", 0)):
+            with self.subTest(kind=kind, go_memory=go_memory):
+                args = argparse.Namespace(kind=kind, go_memory=go_memory, memory=640 << 20)
+                self.assertEqual(past_ram.server_budget(args), want)
 
     def report_step(self, workflow):
         steps = yaml.safe_load(workflow)["jobs"]["capacity"]["steps"]

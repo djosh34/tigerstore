@@ -122,7 +122,7 @@ jobs:
       # the tests' small rings, on CI's runners only (#602's ruling on #752).
       - name: Run under per-member cgroup limits
         run: |
-          sudo python3 scripts/past-ram.py --server "$RUNNER_TEMP/${{ matrix.kind }}" --driver "$RUNNER_TEMP/pastram" --kind '${{ matrix.kind }}' --mode '${{ matrix.mode }}' --quota '${{ matrix.quota }}' --disk-budget 17179869184 --go-memory 560MiB --preload-bytes '${{ matrix.preload || 0 }}' --seconds '${{ matrix.seconds || 180 }}' --out "$RUNNER_TEMP/past-ram"
+          sudo python3 scripts/past-ram.py --server "$RUNNER_TEMP/${{ matrix.kind }}" --driver "$RUNNER_TEMP/pastram" --kind '${{ matrix.kind }}' --mode '${{ matrix.mode }}' --quota '${{ matrix.quota }}' --disk-budget 17179869184 --go-memory 560MiB --preload-bytes '${{ matrix.preload || 0 }}' --value-scale 4 --seconds '${{ matrix.seconds || 180 }}' --out "$RUNNER_TEMP/past-ram"
       - name: Report measured outcome
         if: always()
         env:

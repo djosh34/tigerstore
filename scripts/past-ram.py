@@ -124,11 +124,30 @@ def classify(result, progress, samples=()):
     result.update(outcome=outcome, limit=limit, termination=failure, failure=None)
 
 
+def memory_bytes(text):
+    """GOMEMLIMIT's form: a byte count with an optional B, KiB, MiB or GiB."""
+    for suffix, shift in (("GiB", 30), ("MiB", 20), ("KiB", 10), ("B", 0)):
+        if text.endswith(suffix):
+            return int(text[:-len(suffix)]) << shift
+    return int(text)
+
+
+def server_budget(args):
+    """Tigerstore's memory budget: the flag, else GOMEMLIMIT; etcd has none."""
+    if args.kind != "tigerstore":
+        return 0
+    return args.memory if args.go_memory == "off" else memory_bytes(args.go_memory)
+
+
 def driver_command(args, endpoints, out):
     # The proof target is independent of where either reference limit stops.
+    # The values scale (#1036's ruling (a)): the same value bytes in fewer
+    # keys, under tigerstore's key cap; the driver names the budget if the
+    # cap refuses the preload anyway.
     return [str(Path(args.driver).resolve()), "-endpoints", endpoints,
             "-mode", args.mode, "-bytes", str(args.preload_bytes or args.memory * 31 // 10),
-            "-duration", f"{args.seconds}s", "-out", str(out)]
+            "-duration", f"{args.seconds}s", "-out", str(out),
+            "-value-scale", str(args.value_scale), "-budget", str(server_budget(args))]
 
 
 def main():
@@ -145,6 +164,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--preload-bytes", type=int, default=0, help="nonzero is a small adapter control, not the past-RAM proof")
     parser.add_argument("--limit-seconds", type=int, default=2700)
+    parser.add_argument("--value-scale", type=int, default=1, help="multiply every value's size: the same bytes in fewer keys, under tigerstore's key cap")
     args = parser.parse_args()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False)
