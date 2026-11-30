@@ -13,8 +13,7 @@ import (
 // growthOf is what a put or a Txn of kind grows st's tables by, with no
 // write held.
 func growthOf(st *store, kind uint8, msg []byte) int64 {
-	g, _ := st.putGrowth(kind, msg, 0)
-	return g
+	return st.putGrowth(kind, msg, capHold{}).bytes
 }
 
 // putOf is a PutRequest of key and value.
@@ -390,11 +389,14 @@ func TestDeletingEveryKeyAtTheCapStaysWithinIt(t *testing.T) {
 }
 
 // A burst of updates fills the history until the key cap refuses a new
-// key; a compaction's trim frees those slots, and the key is taken
-// again (#998, #1034's review): the cap counts history by the slots in
-// use, nhist less those freed, not by nhist, which a compaction never
-// brings down. Freed slots are taken again before the table grows.
-func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
+// key; a compaction's trim frees those slots, and updates take them
+// again without growing the tables (#998, #1034's review). The tables
+// are counted resident (the ruling on the shared count): the history's
+// freed slots stay resident at its high-water mark, so they give new
+// keys only the history entry each counts ahead, not the room for their
+// entries and slots. New keys get that room back only once a table gives
+// pages back, not here.
+func TestAfterABurstOfUpdatesAndACompactionUpdatesTakeTheFreedHistory(t *testing.T) {
 	n, _, l := capNode(t, 1<<20)
 	st := n.st
 	putValue(t, st, l, "/hot", "0")
@@ -410,17 +412,32 @@ func TestTheKeyCapClearsAfterABurstOfUpdatesAndACompaction(t *testing.T) {
 		}
 		putValue(t, st, l, "/hot", strconv.Itoa(updates))
 	}
-	high := st.nhist
+	high, resident := st.nhist, residentTables(st)
 	st.compact(st.rev)
 	for st.idleTrim() {
 	}
-	if st.nhist != high {
-		t.Fatalf("the history table's high-water mark moved from %d to %d", high, st.nhist)
+	if st.nhist != high || st.nfree+1 < uint32(updates) {
+		t.Fatalf("after the trim, %d history slots, %d free; want the %d updates' freed and the high-water mark kept", st.nhist, st.nfree, updates)
 	}
-	if _, refused := n.keyCapRefuses(kPut, newKey); refused {
-		t.Fatalf("after %d updates, a compaction and its trim, a new key is still refused: %d history slots, %d free", updates, st.nhist, st.nfree)
+	const again = 1000
+	for i := range again {
+		putValue(t, st, l, "/hot", "again-"+strconv.Itoa(i))
 	}
-	t.Logf("%d updates reached the cap; compacted and trimmed, %d of %d history slots free, and a new key is taken", updates, st.nfree, st.nhist)
+	if got := residentTables(st); got != resident {
+		t.Fatalf("%d updates after the compaction took the tables from %d to %d bytes, want the freed history taken again", again, resident, got)
+	}
+	fit := 0
+	for ; fit < 100; fit++ {
+		if _, refused := n.keyCapRefuses(kPut, putOf(fmt.Sprintf("/a-new-directory/key-%03d", fit), "v")); refused {
+			break
+		}
+		putValue(t, st, l, fmt.Sprintf("/a-new-directory/key-%03d", fit), "v")
+	}
+	if fit >= 100 {
+		t.Fatalf("%d new keys taken with the tables at the cap", fit)
+	}
+	t.Logf("%d updates reached the cap; compacted and trimmed, %d more updates took the freed slots (%d of %d in use after), the tables unchanged at %d bytes; %d new keys fit",
+		updates, again, high-st.nfree, high, resident, fit)
 }
 
 // Writes in flight whose new keys together pass half the hash index
@@ -461,5 +478,75 @@ func TestTheKeyCapCountsTheDoublingOfKeysInFlight(t *testing.T) {
 	}
 	if second.bytes < 2*index {
 		t.Fatalf("the second key, past half the index with the first held, holds %d bytes, want its doubling's peak, %d more", second.bytes, 2*index)
+	}
+}
+
+// A node filled to the key cap, emptied, compacted twice and trimmed, then
+// updated up to its cap, holds its tables resident within the cap, and
+// its slab's limit at the buffers' worst stays positive (the ruling on
+// the shared count, from #1038's review). Freed key ids and history
+// slots stay resident at their high-water marks: counted by the entries
+// in use, at 137 MiB the tables held 3.75 MB past the quarter, the slab's
+// limit -3.56 MB.
+func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fills a store to its key cap three times")
+	}
+	for _, c := range []struct {
+		budget  int64
+		members int
+	}{{83 << 20, 1}, {137 << 20, 3}, {256 << 20, 3}} {
+		t.Run(fmt.Sprintf("%dMiB", c.budget>>20), func(t *testing.T) {
+			n, _, l := capNode(t, 0)
+			st := n.st
+			st.setBudget(c.budget, 0)
+			limit := n.keyCap()
+			const hot = 1000
+			for i := range hot {
+				putValue(t, st, l, fmt.Sprintf("/hot/%04d", i), "0")
+			}
+			var keys []string
+			for i := 0; ; i++ {
+				key := fmt.Sprintf("/fill/%03d/key-%07d", i%100, i)
+				if _, refused := n.keyCapRefuses(kPut, putOf(key, "v")); refused {
+					break
+				}
+				putValue(t, st, l, key, "v")
+				keys = append(keys, key)
+			}
+			for _, key := range keys {
+				id, _ := st.find([]byte(key))
+				st.rev++
+				if _, _, err := st.del(id, st.rev, false); err != nil {
+					t.Fatal(err)
+				}
+				st.endApply()
+			}
+			// Two compactions, the second past the deletes' revision,
+			// each trimmed through.
+			for range 2 {
+				st.compact(st.rev)
+				for st.idleTrim() {
+				}
+				putValue(t, st, l, "/hot/0000", "x")
+			}
+			updates := 0
+			for st.tableBytes() < limit {
+				putValue(t, st, l, fmt.Sprintf("/hot/%04d", updates%hot), strconv.Itoa(updates))
+				if updates++; updates > 10_000_000 {
+					t.Fatal("ten million updates did not reach the cap")
+				}
+			}
+			resident := residentTables(st)
+			slab := c.budget - sizeFor(c.budget).worst(c.budget, startFollowers(c.members, false)) - resident
+			t.Logf("%d keys filled, emptied, compacted twice; %d updates to the cap: tables resident %d bytes, cap %d (%+d), slab's limit at the buffers' worst %d",
+				len(keys), updates, resident, limit, resident-limit, slab)
+			if resident > limit+int64(unsafe.Sizeof(histEnt{})) {
+				t.Errorf("the tables hold %d bytes resident, past the cap %d by %d", resident, limit, resident-limit)
+			}
+			if slab < 0 {
+				t.Errorf("the slab's limit at the buffers' worst is %d", slab)
+			}
+		})
 	}
 }

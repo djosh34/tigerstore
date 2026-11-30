@@ -60,40 +60,51 @@ func (n *node) keyCap() int64 {
 	return limit
 }
 
-// tableBytes is what the store's tables take, as the key cap counts them:
-// the key entries in use, the history entries in use and one more for
-// each live key, the hash index, and the key arena up to its top.
+// tableBytes is what the store's tables hold resident, as the key cap
+// counts them: the key table and the history up to their high-water
+// marks, the hash index, and the key arena up to its top. None of them
+// gives memory back: freed key ids and history slots stay resident, and
+// are only taken again before their table grows (#1038's review, the
+// ruling on the shared count: counted by the entries in use, a node
+// filled to the cap, emptied, compacted twice and then updated to the
+// line held 3.75 MB past the quarter at 137 MiB, its slab's limit at the
+// buffers' worst -3.56 MB).
 //   - A delete pushes its key's live state to the history, and deletes
-//     are never refused: each live key's entry is counted ahead, so
-//     deleting every key at the cap takes nothing past it (#998's
-//     re-check: counted only once pushed, the history of a DeleteRange of
-//     every key, 1.8 MB at 32,000 keys, took the tables past the cap).
-//   - Freed key and history entries are taken again before the tables
-//     grow, so the entries in use bound what the tables ever held, and a
-//     compaction's trim brings the count down: a refusal clears.
-//   - The arena is counted up to its top, as it is resident: its freed
-//     slots take only names of their size, and it moves down once a
-//     quarter of it is free (compactArena).
+//     are never refused: the history counts at least the entries in use
+//     and one more for each live key, so deleting every key at the cap
+//     takes nothing past it.
+//   - The arena moves down once a quarter of it is free (compactArena).
 //
 // So the tables' resident memory stays within the cap, but for the
-// history of updates since the last compaction (#998's ruling (a)):
-// updates of keys the store has push history too and are never refused,
-// and the count holds their entries only once pushed, until a
-// compaction's trim. That gap is #1034's.
-func (st *store) tableBytes() int64 {
-	return int64(st.nkeys-uint32(len(st.keyFree)))*int64(unsafe.Sizeof(keyEnt{})) +
-		(int64(st.nhist-st.nfree)+st.liveKeys)*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.top)
+// history of updates since the last compaction past the history's
+// high-water mark (#998's ruling (a)): updates of keys the store has push
+// history too and are never refused. That gap is #1034's.
+func (st *store) tableBytes() int64 { return st.tablesAfter(0, 0, 0) }
+
+// tablesAfter is tableBytes after newKeys new key entries, which take the
+// freed ids first and grow the key table only past them, pushes history
+// entries, which take the freed slots first and grow the history only
+// past them, and creates more live keys, each with its delete's entry
+// counted ahead. A write's growth is tablesAfter with the held writes'
+// counts and its own, less tablesAfter with the held writes' alone: two
+// writes in flight never count the same freed id or slot as theirs.
+func (st *store) tablesAfter(newKeys, pushes, creates int64) int64 {
+	const entry, hist = int64(unsafe.Sizeof(keyEnt{})), int64(unsafe.Sizeof(histEnt{}))
+	keys := int64(st.nkeys) + max(newKeys-int64(len(st.keyFree)), 0)
+	resident := int64(st.nhist) + max(pushes-int64(st.nfree), 0)
+	reserved := int64(st.nhist-st.nfree) + pushes + st.liveKeys + creates
+	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.top)
 }
 
 // keyGrowth adds up what new keys add to the tables as tableBytes counts
 // them.
 type keyGrowth struct {
 	st *store
-	// held is the new keys of the writes admitted and not yet applied
-	// (node.capKeys): the hash index doubles as they and these together
-	// pass half of it, which no applied count shows (#1036's review).
-	held  int64
+	// held is what the writes admitted and not yet applied hold
+	// (node.heldCap): the freed ids and slots they take, and the hash
+	// index's doublings as their new keys and these together pass half of
+	// it, which no applied count shows (#1036's review).
+	held  capHold
 	keys  [][]byte // the new keys counted, each once
 	back  [][]byte // the keys deleted and not yet trimmed put back, each once
 	dirs  [][]byte // the directories they make, each once
@@ -116,7 +127,6 @@ func (g *keyGrowth) add(key []byte) {
 			return
 		}
 		g.back = append(g.back, key)
-		g.extra += 2 * int64(unsafe.Sizeof(histEnt{}))
 		if !k.inTree {
 			g.dirsOf(key)
 		}
@@ -156,55 +166,67 @@ func (g *keyGrowth) slot(n int) {
 	g.extra += int64(size)
 }
 
-// bytes is the growth of the keys counted: their slots, a key entry and
-// the history entry its delete pushes for each new key, the history of
-// the keys put back, and the hash index's doublings their new keys cause
-// on top of those held, each at its peak with the index before it still
-// mapped. A slot is counted whole even where a freed one of its size is
-// taken again: the count only runs ahead of the arena then.
+// counts is what the keys counted hold: new keys, history pushes (a key
+// put back pushes its tombstone) and creates (new keys and keys put back
+// are live again).
+func (g *keyGrowth) counts() capHold {
+	n, back := int64(len(g.keys)), int64(len(g.back))
+	return capHold{keys: n, pushes: back, creates: n + back}
+}
+
+// bytes is the growth of the keys counted, on top of the held writes':
+// the tables past their free lists (tablesAfter), the slots of the keys
+// and their directories, counted whole even where a freed one of their
+// size is taken again (the arena is counted at its top, and the count
+// only runs ahead of it then), and the hash index's doublings the new
+// keys cause on top of those held, each at its peak with the index
+// before it still mapped.
 func (g *keyGrowth) bytes() int64 {
-	st := g.st
-	n := int64(len(g.keys))
-	grow := g.extra + n*int64(unsafe.Sizeof(keyEnt{})+unsafe.Sizeof(histEnt{}))
-	if n == 0 {
+	st, h, c := g.st, g.held, g.counts()
+	grow := g.extra + st.tablesAfter(h.keys+c.keys, h.pushes+c.pushes, h.creates+c.creates) -
+		st.tablesAfter(h.keys, h.pushes, h.creates)
+	if c.keys == 0 {
 		return grow
 	}
-	used := int64(st.nkeys) - int64(len(st.keyFree)) + g.held
+	used := int64(st.nkeys) - int64(len(st.keyFree)) + h.keys
 	size := int64(len(st.hash))
 	for 2*used > size {
 		size *= 2 // a doubling a held write counted
 	}
-	for ; 2*(used+n) > size; size *= 2 {
+	for ; 2*(used+c.keys) > size; size *= 2 {
 		grow += 2 * size * 8
 	}
 	return grow
 }
 
-// putGrowth is what a put or a Txn of kind would grow the tables by, with
-// held new keys admitted and not yet applied, and its new keys: a Txn's
-// branch that grows them more, with a nested Txn's either branch.
-func (st *store) putGrowth(kind uint8, msg []byte, held int64) (int64, int64) {
+// putGrowth is what a put or a Txn of kind would hold, on top of held:
+// its growth of the tables and its counts, a Txn's branch that grows
+// them more, with a nested Txn's either branch.
+func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 	switch kind {
 	case kPut:
 		var r putReq
 		if parsePut(msg, &r) != nil {
-			return 0, 0
+			return capHold{}
 		}
 		g := keyGrowth{st: st, held: held}
 		g.add(r.key)
-		return g.bytes(), int64(len(g.keys))
+		h := g.counts()
+		h.bytes = g.bytes()
+		return h
 	case kTxn:
-		var most, keys int64
+		var most capHold
 		for branch := 2; branch <= 3; branch++ {
 			g := keyGrowth{st: st, held: held}
 			txnPutKeys(msg, branch, &g)
-			if b := g.bytes(); b > most {
-				most, keys = b, int64(len(g.keys))
+			if b := g.bytes(); b > most.bytes {
+				most = g.counts()
+				most.bytes = b
 			}
 		}
-		return most, keys
+		return most
 	}
-	return 0, 0
+	return capHold{}
 }
 
 // txnPutKeys counts the keys of the puts in branch (2, success; 3,
@@ -239,8 +261,29 @@ func txnPutKeys(txn []byte, branch int, g *keyGrowth) {
 // capHold is the tables' growth held for the writes of this node's batch
 // seq.
 type capHold struct {
-	seq         uint64
-	bytes, keys int64
+	seq uint64
+	// bytes is the growth held; keys, pushes and creates what it takes
+	// of the tables' counts (tablesAfter): new keys, history pushes and
+	// live keys more.
+	bytes, keys, pushes, creates int64
+}
+
+// heldCap is what the writes admitted and not yet applied hold.
+func (n *node) heldCap() capHold {
+	return capHold{bytes: n.capHeld, keys: n.capKeys, pushes: n.capPushes, creates: n.capCreates}
+}
+
+// add adds o's growth and counts to h's.
+func (h *capHold) add(o capHold, sign int64) {
+	h.bytes += sign * o.bytes
+	h.keys += sign * o.keys
+	h.pushes += sign * o.pushes
+	h.creates += sign * o.creates
+}
+
+// setHeld makes n's held growth and counts h's.
+func (n *node) setHeld(h capHold) {
+	n.capHeld, n.capKeys, n.capPushes, n.capCreates = h.bytes, h.keys, h.pushes, h.creates
 }
 
 // keyCapRefuses reports whether a put or a Txn of kind would grow the
@@ -252,11 +295,11 @@ func (n *node) keyCapRefuses(kind uint8, msg []byte) (capHold, bool) {
 	if limit == 0 || (kind != kPut && kind != kTxn) {
 		return capHold{}, false
 	}
-	grow, keys := n.st.putGrowth(kind, msg, n.capKeys)
-	if grow == 0 {
-		return capHold{}, false
+	h := n.st.putGrowth(kind, msg, n.heldCap())
+	if h.bytes == 0 {
+		return h, false
 	}
-	return capHold{bytes: grow, keys: keys}, n.st.tableBytes()+n.capHeld+grow > limit
+	return h, n.st.tableBytes()+n.capHeld+h.bytes > limit
 }
 
 // refuseKeyCap answers a write the key cap refuses: the one place its
@@ -266,18 +309,18 @@ func (n *node) refuseKeyCap(c *client, s *stream) {
 	n.reject(c, s, requestErr(codeResourceExhausted, msgNoSpace))
 }
 
-// holdCap holds h's growth and new keys for the write just added to the
+// holdCap holds h's growth and counts for the write just added to the
 // open batch.
 func (n *node) holdCap(h capHold) {
-	n.capBatch.bytes += h.bytes
-	n.capBatch.keys += h.keys
-	n.capHeld += h.bytes
-	n.capKeys += h.keys
+	n.capBatch.add(h, 1)
+	held := n.heldCap()
+	held.add(h, 1)
+	n.setHeld(held)
 }
 
-// proposeCap moves the open batch's held growth to batch seq, proposed.
+// proposeCap moves the open batch's holds to batch seq, proposed.
 func (n *node) proposeCap(seq uint64) {
-	if n.capBatch.bytes == 0 && n.capBatch.keys == 0 {
+	if n.capBatch == (capHold{}) {
 		return
 	}
 	n.capBatch.seq = seq
@@ -285,16 +328,17 @@ func (n *node) proposeCap(seq uint64) {
 	n.capBatch = capHold{}
 }
 
-// appliedCap lets go of the growth held for this node's batch seq, which
+// appliedCap lets go of the holds for this node's batch seq, which
 // applied, and for its batches before: one from this node that has not
 // applied by then never does.
 func (n *node) appliedCap(seq uint64) {
+	held := n.heldCap()
 	k := 0
 	for ; k < len(n.capHolds) && n.capHolds[k].seq <= seq; k++ {
-		n.capHeld -= n.capHolds[k].bytes
-		n.capKeys -= n.capHolds[k].keys
+		held.add(n.capHolds[k], -1)
 	}
 	if k > 0 {
+		n.setHeld(held)
 		n.capHolds = append(n.capHolds[:0], n.capHolds[k:]...)
 	}
 }
@@ -307,8 +351,9 @@ func (n *node) appliedCap(seq uint64) {
 func (n *node) failedCap(seq uint64) {
 	for i, h := range n.capHolds {
 		if h.seq == seq {
-			n.capHeld -= h.bytes
-			n.capKeys -= h.keys
+			held := n.heldCap()
+			held.add(h, -1)
+			n.setHeld(held)
 			n.capHolds = append(n.capHolds[:i], n.capHolds[i+1:]...)
 			return
 		}

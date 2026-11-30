@@ -214,10 +214,12 @@ type node struct {
 	// yet applied or failed (keycap.go), and capKeys their new keys:
 	// capBatch for the open batch's, capHolds for each batch proposed, in
 	// order.
-	capHeld  int64
-	capKeys  int64
-	capBatch capHold
-	capHolds []capHold
+	capHeld    int64
+	capKeys    int64
+	capPushes  int64
+	capCreates int64
+	capBatch   capHold
+	capHolds   []capHold
 
 	// confState is the membership as of the applied index.
 	confState *pb.ConfState
