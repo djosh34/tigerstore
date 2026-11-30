@@ -229,7 +229,7 @@ func ringSegs(size int64) int64 {
 // leaves it out, and the sync claims nothing; it reports whether it
 // appended it. Only the loop calls it.
 func (w *wal) appendSynced() bool {
-	var b [recHead + 8]byte
+	var b [markLen]byte
 	done := w.done.Load()
 	binary.LittleEndian.PutUint32(b[4:], 8)
 	b[8] = recSynced
@@ -296,14 +296,32 @@ func claimsPast(b []byte, at, off int64) bool {
 	return false
 }
 
+// markLen is the length of a sync's mark (appendSynced).
+const markLen = recHead + 8
+
+// markRoom is the room a write keeps in the stage for its sync's mark:
+// markLen. A test sets it to 0 to write a ring as a binary before #915's
+// did, whose syncs left the mark out of a stage too full for it.
+var markRoom int64 = markLen
+
 // ringDamaged is damaged for a ring's log: the error of b, the log's bytes
 // at offset off on, whose first record does not check, read from segment k
 // up to at, where seg goes on (none past b when k is math.MaxInt64-1). It
 // is nil unless a sync's mark further on says the log is durable past
 // off: then a crash cannot have torn it, and the log is damaged (the head
 // of this file). The rest of segment k and the segments after it are read
-// a chunk at a time into chunk (#915).
-func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, at int64, chunk []byte) error {
+// a chunk at a time into chunk (#915). From bounded on, they are read up
+// to two stages past off: the helper writes one sync at a time, of a stage
+// at most, each durable before the next starts, and each ends in a mark
+// that claims the one before it. So a crash leaves nothing durable a stage
+// past a record it tore, and a record that completed is claimed by the
+// next sync's mark, within two stages (#915's write order, on the issue).
+// Before bounded, a binary before #915's may have written the log, whose
+// syncs left out their marks in a stage too full for them, any number in
+// a row; and a run before the last start may have lost its last sync's
+// mark in a crash, so that the next run's first mark claims its last
+// records from further on: they are read to the ring's end (marked).
+func ringDamaged(sys sysEnv, dir string, k, off, bounded int64, b []byte, seg *segFile, at int64, chunk []byte) error {
 	if claimsPast(b, off, off) {
 		return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 	}
@@ -315,8 +333,14 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 	// review).
 	const carry = recHead + 8 - 1
 	tail, end := slices.Clone(b[max(0, len(b)-carry):]), off+int64(len(b))
-	found := false
+	found, limit := false, int64(math.MaxInt64)
+	if off >= bounded {
+		limit = off + 2*maxStage() + markLen
+	}
 	check := func(p []byte, pAt int64) bool {
+		if pAt >= limit {
+			return false
+		}
 		if end == pAt {
 			// The seam: a mark that starts in the tail before p.
 			seam := append(slices.Clip(tail), p[:min(len(p), carry)]...)
@@ -332,13 +356,13 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 		return !found
 	}
 	base := k * segSize
-	if err := seg.chunks(at, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
+	if err := seg.chunksTo(at, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
 		if found {
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 		}
 		return err
 	}
-	for k++; ; k++ {
+	for k++; k*segSize < limit; k++ {
 		next, err := openSeg(sys, dir, k)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -347,7 +371,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 			return err
 		}
 		base := k * segSize
-		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
+		err = next.chunksTo(0, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
 		if cerr := next.close(); err == nil {
 			err = cerr
 		}
@@ -358,6 +382,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, b []byte, seg *segFile, a
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later segment's sync says the log is durable past it", ErrCorruptLog, off)
 		}
 	}
+	return nil
 }
 
 // logRing is the size of the log's ring for cfg: LogRing if set, else
@@ -691,4 +716,65 @@ func (n *node) ckptEvery() int64 {
 		return min(n.ckptLog, r.segs*r.segSize/4)
 	}
 	return n.ckptLog
+}
+
+// markedFile, in a ring's directory, says from where on in the log every
+// sync carries its mark (#915): this binary's writes, which keep room in
+// the stage for it. A binary before #915's left the mark out of a sync
+// whose stage was too full for it, any number of syncs in a row, so that
+// the mark that claims a record could lie anywhere further on; it knows
+// nothing of the file, and leaves it as it was. Each start writes the
+// file with its run, durably before it writes the log. A start whose
+// run follows the file's directly knows that only this binary wrote the
+// log since: every start of every binary counts its run durably before it
+// opens the log (nextRun), one of a binary before #915's too. The file
+// holds the last start's recovered end, and a ring's end is checked within
+// two stages from it on, to the ring's end before it: a crash may have
+// lost the mark of the last run's final sync, so this run's first mark
+// may be the first to claim that run's last records, from further on
+// (#977's review). The normal start is bounded so, as its log ends past
+// the last start's end. Any other start, a run of an older binary
+// between, checks the ring's end to the ring's end, as before #915.
+const markedFile = "marked"
+
+// readMarked returns where the start before run began to write the log in
+// dir, its recovered end, past which every record a crash left whole is
+// claimed by a mark within two stages; or math.MaxInt64 if the marked file
+// is missing, does not check, or is not the run before's. A file it cannot
+// read is an error.
+func readMarked(sys sysEnv, dir string, run uint64) (int64, error) {
+	b, err := sys.readFile(filepath.Join(dir, markedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return math.MaxInt64, nil
+	}
+	if err != nil {
+		// Not an absence: the start fails, as readRing's does (#977's
+		// review), and does not write over a file it could not read.
+		return 0, err
+	}
+	if len(b) != 2*8+4 || crc32.Checksum(b[:16], castagnoli) != binary.LittleEndian.Uint32(b[16:]) {
+		return math.MaxInt64, nil
+	}
+	from, was := int64(binary.LittleEndian.Uint64(b)), binary.LittleEndian.Uint64(b[8:])
+	if was+1 != run || from < 0 {
+		return math.MaxInt64, nil
+	}
+	return from, nil
+}
+
+// writeMarked writes the marked file of the log in dir: start run, of this
+// binary, begins to write the log at from. It is renamed into place, and
+// the directory synced.
+func writeMarked(sys sysEnv, dir string, from int64, run uint64) error {
+	b := binary.LittleEndian.AppendUint64(nil, uint64(from))
+	b = binary.LittleEndian.AppendUint64(b, run)
+	b = binary.LittleEndian.AppendUint32(b, crc32.Checksum(b, castagnoli))
+	path := filepath.Join(dir, markedFile)
+	if err := writeFileSynced(sys, path+".tmp", b); err != nil {
+		return err
+	}
+	if err := sys.rename(path+".tmp", path); err != nil {
+		return err
+	}
+	return syncDir(sys, dir)
 }

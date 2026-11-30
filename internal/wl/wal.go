@@ -240,8 +240,23 @@ func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *wal
 
 // openWALRing is openWAL with a ring of ring bytes (logring.go), 0 for
 // none: a log with no segment formats it. A log formatted before keeps
-// its ring, and one made without a ring keeps none.
+// its ring, and one made without a ring keeps none. Its ring's end is
+// checked to the ring's end.
 func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALRun(sys, dir, stage, ring, keep, from, 0, fn)
+}
+
+// openWALRun is openWALRing for the node's start run (nextRun), which
+// counts every start of every binary durably before it opens the log: the
+// ring's end is checked within two stages past where the last start, of
+// this binary, began to write it (marked). Run 0 is none: it is checked to
+// the ring's end.
+func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
+	if int64(stage) > maxStage() {
+		// A ring's end is found within two stages of the largest a node
+		// has past the record that ends it (ringDamaged).
+		return nil, fmt.Errorf("a log's stage of %d bytes, past the most of %d", stage, maxStage())
+	}
 	if err := mkdirSynced(sys, dir); err != nil {
 		return nil, err
 	}
@@ -267,9 +282,26 @@ func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn f
 	if info != nil && info.segSize != segSize {
 		return nil, fmt.Errorf("the log's ring has segments of %d bytes, this build %d", info.segSize, segSize)
 	}
-	end, err := scanWAL(sys, dir, from, fn)
+	bounded := int64(math.MaxInt64)
+	if info != nil && run > 0 {
+		if bounded, err = readMarked(sys, dir, run); err != nil {
+			return nil, fmt.Errorf("read the log's marked file: %w", err)
+		}
+	}
+	end, err := scanWALBounded(sys, dir, from, bounded, fn)
 	if err != nil {
 		return nil, err
+	}
+	if info != nil && run > 0 {
+		// Durably before this run writes the log. The bound is this
+		// start's end, not the earliest of this binary's: a crash may have
+		// lost the mark of the last run's last sync, and then this run's
+		// first mark is the first to claim that run's last records. It may
+		// lie more than two stages past one of them, so before this end the
+		// check reads to the ring's end (#977's review).
+		if err := writeMarked(sys, dir, end, run); err != nil {
+			return nil, fmt.Errorf("write the log's marked file: %w", err)
+		}
 	}
 
 	kick, err := sys.eventfd(false)
@@ -493,8 +525,9 @@ func (w *wal) rewriteTail(from, end int64) error {
 }
 
 // maxStage is the largest stage a process has (sizeFor), whatever its
-// memory budget.
-func maxStage() int64 { return int64(sizeFor(1 << 62).stage) }
+// memory budget: a ring's end is found within two of it (ringDamaged).
+// A test of a ring of small segments sets it smaller.
+var maxStage = func() int64 { return int64(sizeFor(1 << 62).stage) }
 
 // zeroFrom writes zeros durably over the segment at path from offset off
 // on (logring.go).
@@ -1054,9 +1087,9 @@ func (w *wal) gap() time.Duration {
 }
 
 // fits reports whether the stage has room for the records of ents and a
-// hard state.
+// hard state, and their sync's mark.
 func (w *wal) fits(ents []*pb.Entry) bool {
-	need := int64(recHead + 64)
+	need := int64(recHead+64) + markRoom
 	for _, e := range ents {
 		need += walEntHdr + int64(len(e.GetData()))
 	}
@@ -1098,7 +1131,9 @@ func (w *wal) write(ents []*pb.Entry, hs []byte) error {
 		w.iov = append(w.iov, b)
 		off += int64(len(b))
 	}
-	if off-w.done.Load() > w.stageLen-block {
+	// The stage keeps room for the sync's mark after them: a sync with
+	// none left a ring's end to be found past two stages (ringDamaged).
+	if off+markRoom-w.done.Load() > w.stageLen-block {
 		return errStageFull
 	}
 	for _, v := range w.iov {
@@ -1260,9 +1295,16 @@ func openSeg(sys sysEnv, dir string, k int64) (*segFile, error) {
 // in buf, which it reuses, each with where it starts in the segment, until
 // fn returns false or the segment ends.
 func (s *segFile) chunks(at int64, buf []byte, fn func(p []byte, at int64) bool) error {
-	p := buf[:min(int64(len(buf)), max(s.size-at, 0))]
-	for at < s.size {
-		n := min(int64(len(p)), s.size-at)
+	return s.chunksTo(at, s.size, buf, fn)
+}
+
+// chunksTo is chunks, reading nothing at or past stop: a read past what
+// its caller checks could only fail it (#977's review).
+func (s *segFile) chunksTo(at, stop int64, buf []byte, fn func(p []byte, at int64) bool) error {
+	stop = min(stop, s.size)
+	p := buf[:min(int64(len(buf)), max(stop-at, 0))]
+	for at < stop {
+		n := min(int64(len(p)), stop-at)
 		if _, err := s.f.ReadAt(p[:n], at); err != nil {
 			return fmt.Errorf("read the log at %d: %w", at, err)
 		}
@@ -1279,7 +1321,14 @@ func (s *segFile) close() error { return s.f.Close() }
 // scanWAL reads dir's records in order from offset from, where a record
 // starts, and calls fn, if any, with each, until the first that does not
 // check. It returns the log's end: the offset after the last good record.
+// A ring's end is checked to the ring's end (ringDamaged).
 func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (int64, error) {
+	return scanWALBounded(sys, dir, from, math.MaxInt64, fn)
+}
+
+// scanWALBounded is scanWAL, with a ring's end from bounded on checked
+// within two stages (ringDamaged, marked).
+func scanWALBounded(sys sysEnv, dir string, from, bounded int64, fn func(r *walRecord) error) (int64, error) {
 	var buf []byte
 	chunk := make([]byte, segChunk)
 	var r walRecord
@@ -1386,7 +1435,7 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 		}
 		if bad {
 			if ring != nil {
-				err = ringDamaged(sys, dir, k, off, buf, seg, read, chunk)
+				err = ringDamaged(sys, dir, k, off, bounded, buf, seg, read, chunk)
 			} else {
 				// An old log's damage reads what follows the record in
 				// its segment, as it did whole.
@@ -1416,7 +1465,7 @@ func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (i
 		}
 	}
 	if ring != nil {
-		if err := ringDamaged(sys, dir, math.MaxInt64-1, off, buf, nil, 0, nil); err != nil {
+		if err := ringDamaged(sys, dir, math.MaxInt64-1, off, bounded, buf, nil, 0, nil); err != nil {
 			return off, err
 		}
 	} else if chainAfter(buf, off) {
