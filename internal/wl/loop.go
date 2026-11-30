@@ -1220,8 +1220,10 @@ func (l *loop) run() error {
 		if n.wal.deferred {
 			n.wal.kick()
 		}
-		// The records this turn's reads built again go within the budget.
+		// The records this turn's reads built again go within the budget,
+		// and a move of the key arena down goes on a step (stepArena).
 		n.st.keepWithin()
+		n.st.stepArena()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)

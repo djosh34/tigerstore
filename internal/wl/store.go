@@ -89,12 +89,17 @@ type store struct {
 	mask    uint64
 	seed    maphash.Seed
 
-	kmem     *slab // key bytes
-	slab     *slab
-	hist     []histEnt
-	nhist    uint32
-	histFree uint32 // a list of free history slots, through prev
-	nfree    uint32 // the slots in histFree
+	kmem *slab // key bytes and directory paths (arena.go)
+	// amove is the key arena's move down in progress, if any (arenaMove).
+	amove *arenaMove
+	// arenaMoves counts the times the arena was moved down (moveArena),
+	// carried across a snapshot's install.
+	arenaMoves uint64
+	slab       *slab
+	hist       []histEnt
+	nhist      uint32
+	histFree   uint32 // a list of free history slots, through prev
+	nfree      uint32 // the slots in histFree
 	// trimKey is the next key whose history compaction trims, while
 	// trimming.
 	trimKey  uint32
@@ -285,6 +290,7 @@ func (st *store) intern(key []byte) (uint32, error) {
 	}
 	copy(st.kmem.mem[koff:], key)
 	st.keys[id] = keyEnt{koff: koff, klen: uint32(len(key)), dir: noDir}
+	st.arenaAlloc(koff, id)
 	putEntry(st.hash, maphash.Bytes(st.seed, key), id)
 	return id, nil
 }
@@ -638,7 +644,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
 	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.top) + int64(st.slab.top)
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves
@@ -849,7 +855,8 @@ func (st *store) del(id uint32, rev int64, wantPrev bool) ([]byte, bool, error) 
 }
 
 // endApply frees the records an apply replaced, keeps the rest within
-// the budget, and goes on with a compaction's trim.
+// the budget, goes on with a compaction's trim, and moves the key arena
+// down once enough of it is free (compactArena).
 func (st *store) endApply() {
 	for i := 0; i < len(st.freeLater); i += 2 {
 		st.slab.free(st.freeLater[i], int(st.freeLater[i+1]))
@@ -857,6 +864,10 @@ func (st *store) endApply() {
 	st.freeLater = st.freeLater[:0]
 	st.keepWithin()
 	st.trimSteps(trimStep)
+	// The trim frees the slots of the keys and directories it drops: past a
+	// quarter of the arena's used extent free, the arena is moved down and
+	// its room given back to names of any length (#998).
+	st.compactArena()
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the
