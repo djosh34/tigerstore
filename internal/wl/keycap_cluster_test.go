@@ -41,7 +41,7 @@ func TestAFloodOfNewKeysStopsAtTheKeyCap(t *testing.T) {
 				switch {
 				case err == nil:
 					taken.Add(1)
-				case errors.Is(err, rpctypes.ErrGRPCNoSpace), strings.Contains(err.Error(), "database space exceeded"):
+				case errors.Is(err, rpctypes.ErrNoSpace):
 					refused.Add(1)
 					return
 				default:
@@ -96,7 +96,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		var r putReq
 		if kind == kPut && parsePut(msg, &r) == nil && string(r.key) == "/keep" {
 			st := n.st
-			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys})
+			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, moving: st.amove != nil, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys})
 		}
 	}
 	testAdmit.Store(&hook)
@@ -124,7 +124,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	}
 	pad.Wait()
 	noSpace := func(err error) bool {
-		return err != nil && (errors.Is(err, rpctypes.ErrGRPCNoSpace) || strings.Contains(err.Error(), "database space exceeded"))
+		return errors.Is(err, rpctypes.ErrNoSpace)
 	}
 	var taken atomic.Int64
 	var wg sync.WaitGroup
@@ -245,6 +245,19 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The key can go in as soon as the trim frees room for it, before
+	// the arena's move, which starts once the trim is done and goes on a
+	// step a turn (#1028). Only once the move has ended do the tables
+	// count the arena moved down, with room for many more.
+	for waited := 0; ; waited++ {
+		if p := probe(fmt.Sprint("after the second compaction ", waited)); !p.trimming && !p.moving && p.arenaMoves > after1.arenaMoves {
+			break
+		}
+		if waited > 1500 {
+			t.Fatal("the second compaction's trim and the arena's move never ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	const more = 1000
 	for i := range more {
 		if _, err := cli.Put(ctx, fmt.Sprintf("%s-%04d", long, i), "v"); err != nil {
@@ -264,6 +277,7 @@ type storeSample struct {
 	rev        int64
 	histFree   uint32
 	trimming   bool
+	moving     bool
 	arenaMoves uint64
 	arenaTop   int
 	tables     int64

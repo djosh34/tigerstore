@@ -13,7 +13,7 @@ import "unsafe"
 // The check counts the tables as tableBytes does, and what the request
 // would add: a key the store has adds nothing, and a new key its entry,
 // the history entry its delete will push, and the slots of its bytes and
-// of the directories it makes. So a refusal clears once deletes and a
+// of the directories it makes, with what those hold on Go's heap. So a refusal clears once deletes and a
 // compaction's trim free entries, whatever the size of the next key, and
 // updates of keys the store has are never refused. The hash index's
 // doubling is counted at its peak, both copies mapped at once.
@@ -61,7 +61,8 @@ func (n *node) keyCap() int64 {
 
 // tableBytes is what the store's tables hold resident, as the key cap
 // counts them: the key table and the history up to their high-water
-// marks, the hash index, and the key arena up to its top. None of them
+// marks, the hash index, the key arena as resident (slab.resident), and
+// what the directories hold on Go's heap (tree.heapBytes). None of them
 // gives memory back: freed key ids and history slots stay resident, and
 // are only taken again before their table grows (#1038's review, the
 // ruling on the shared count: counted by the entries in use, a node
@@ -92,7 +93,7 @@ func (st *store) tablesAfter(newKeys, pushes, creates int64) int64 {
 	keys := int64(st.nkeys) + max(newKeys-int64(len(st.keyFree)), 0)
 	resident := int64(st.nhist) + max(pushes-int64(st.nfree), 0)
 	reserved := int64(st.nhist-st.nfree) + pushes + st.liveKeys + creates
-	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.resident())
+	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.resident()) + st.tree.heapBytes()
 }
 
 // keyGrowth adds up what new keys add to the tables as tableBytes counts
@@ -170,20 +171,24 @@ func (g *keyGrowth) slot(n int) {
 // are live again).
 func (g *keyGrowth) counts() capHold {
 	n, back := int64(len(g.keys)), int64(len(g.back))
-	return capHold{keys: n, pushes: back, creates: n + back}
+	return capHold{keys: n, pushes: back, creates: n + back, dirs: int64(len(g.dirs))}
 }
 
 // bytes is the growth of the keys counted, on top of the held writes':
 // the tables past their free lists (tablesAfter), the slots of the keys
 // and their directories, counted whole even where a freed one of their
-// size is taken again (the arena is counted at its top, and the count
+// size is taken again (the arena is counted as resident, and the count
 // only runs ahead of it then), and the hash index's doublings the new
 // keys cause on top of those held, each at its peak with the index
 // before it still mapped.
-func (g *keyGrowth) bytes() int64 {
-	st, h, c := g.st, g.held, g.counts()
-	grow := g.extra + st.tablesAfter(h.keys+c.keys, h.pushes+c.pushes, h.creates+c.creates) -
+func (g *keyGrowth) bytes() int64 { return g.bytesOf(g.counts(), g.extra) }
+
+// bytesOf is bytes for counts c and the arena's slots extra.
+func (g *keyGrowth) bytesOf(c capHold, extra int64) int64 {
+	st, h := g.st, g.held
+	grow := extra + st.tablesAfter(h.keys+c.keys, h.pushes+c.pushes, h.creates+c.creates) -
 		st.tablesAfter(h.keys, h.pushes, h.creates)
+	grow += st.tree.dirGrowth(h.dirs, c.dirs)
 	if c.keys == 0 {
 		return grow
 	}
@@ -199,8 +204,13 @@ func (g *keyGrowth) bytes() int64 {
 }
 
 // putGrowth is what a put or a Txn of kind would hold, on top of held:
-// its growth of the tables and its counts, a Txn's branch that grows
-// them more, with a nested Txn's either branch.
+// its growth of the tables and its counts. A Txn holds the most of each
+// count either branch takes, with a nested Txn's either branch, and the
+// growth of those counts with the larger branch's slots: as much as its
+// costlier branch, and a branch that takes freed ids or slots at no
+// bytes still holds them. Holding the costlier branch's counts alone, a
+// Txn that put a deleted key back in the free history held nothing, and
+// a put after it took the same slots (#1036's Astra review).
 func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 	switch kind {
 	case kPut:
@@ -215,14 +225,17 @@ func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 		return h
 	case kTxn:
 		var most capHold
+		var extra int64
 		for branch := 2; branch <= 3; branch++ {
 			g := keyGrowth{st: st, held: held}
 			txnPutKeys(msg, branch, &g)
-			if b := g.bytes(); b > most.bytes {
-				most = g.counts()
-				most.bytes = b
-			}
+			c := g.counts()
+			most.keys, most.pushes, most.creates = max(most.keys, c.keys), max(most.pushes, c.pushes), max(most.creates, c.creates)
+			most.dirs = max(most.dirs, c.dirs)
+			extra = max(extra, g.extra)
 		}
+		g := keyGrowth{st: st, held: held}
+		most.bytes = g.bytesOf(most, extra)
 		return most
 	}
 	return capHold{}
@@ -263,13 +276,13 @@ type capHold struct {
 	seq uint64
 	// bytes is the growth held; keys, pushes and creates what it takes
 	// of the tables' counts (tablesAfter): new keys, history pushes and
-	// live keys more.
-	bytes, keys, pushes, creates int64
+	// live keys more; dirs the directories it makes (tree.dirGrowth).
+	bytes, keys, pushes, creates, dirs int64
 }
 
 // heldCap is what the writes admitted and not yet applied hold.
 func (n *node) heldCap() capHold {
-	return capHold{bytes: n.capHeld, keys: n.capKeys, pushes: n.capPushes, creates: n.capCreates}
+	return capHold{bytes: n.capHeld, keys: n.capKeys, pushes: n.capPushes, creates: n.capCreates, dirs: n.capDirs}
 }
 
 // add adds o's growth and counts to h's.
@@ -278,11 +291,12 @@ func (h *capHold) add(o capHold, sign int64) {
 	h.keys += sign * o.keys
 	h.pushes += sign * o.pushes
 	h.creates += sign * o.creates
+	h.dirs += sign * o.dirs
 }
 
 // setHeld makes n's held growth and counts h's.
 func (n *node) setHeld(h capHold) {
-	n.capHeld, n.capKeys, n.capPushes, n.capCreates = h.bytes, h.keys, h.pushes, h.creates
+	n.capHeld, n.capKeys, n.capPushes, n.capCreates, n.capDirs = h.bytes, h.keys, h.pushes, h.creates, h.dirs
 }
 
 // keyCapRefuses reports whether a put or a Txn of kind would grow the

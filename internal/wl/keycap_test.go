@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"strconv"
 	"testing"
 	"unsafe"
@@ -565,5 +566,154 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 				t.Errorf("the slab's limit at the buffers' worst is %d, under its floor %d", slab, slabFloor(c.budget))
 			}
 		})
+	}
+}
+
+// A learner the cluster has takes the learner's place the line counts
+// its buffers for: it is counted once. Counted again, as a member and as
+// a learner the cluster may still add, a cluster of three voters and a
+// learner at the least budget that keeps it had a key cap below an empty
+// store's tables, which no delete could clear (#1036's Astra review).
+func TestALearnerTheClusterHasIsCountedOnceInTheLine(t *testing.T) {
+	n := gateNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	n.members = append(n.members, member{id: 4, format: baseFormat, run: 1, confirmed: 1, learner: true})
+	budget := leastBudget(startFollowers(3, false))
+	st.setBudget(budget, 0)
+	if f, want := n.lineFollowers(), startFollowers(3, false); f != want {
+		t.Fatalf("three voters and a learner count %d followers in the line, want %d: the learner's place once", f, want)
+	}
+	if c := n.keyCap(); c-emptyTables < keyCapFloor {
+		t.Fatalf("at %d MiB, three voters and a learner leave a key cap of %d bytes, %d past an empty store's tables, want at least %d", budget>>20, c, c-emptyTables, keyCapFloor)
+	}
+}
+
+// A Txn holds the most of each count either branch takes, as its bytes
+// are its costlier branch's: a branch that takes a freed slot or id holds
+// it even when its bytes are 0. Holding the counts of the branch with the
+// most bytes alone, a Txn that put a deleted key back in the room the
+// free history leaves held nothing, and a put admitted after it counted
+// the same free slots as its own (#1036's Astra review).
+func TestATxnHoldsWhatEitherBranchTakesAtNoBytes(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	for i := range 100 {
+		putValue(t, st, l, "/a", strconv.Itoa(i))
+	}
+	st.compact(st.rev)
+	st.trimSteps(1 << 30)
+	putValue(t, st, l, "/x", "v")
+	id, _ := st.find([]byte("/x"))
+	st.rev++
+	if _, _, err := st.del(id, st.rev, false); err != nil {
+		t.Fatal(err)
+	}
+	st.endApply()
+	put := st.putGrowth(kPut, putOf("/x", "v"), capHold{})
+	if put.bytes != 0 || put.pushes != 1 || put.creates != 1 {
+		t.Fatalf("the put back holds %+v, want 0 bytes, a push and a create", put)
+	}
+	for _, branch := range []int{2, 3} {
+		txn := appendBytesField(nil, branch, appendBytesField(nil, 2, putOf("/x", "v")))
+		if got := st.putGrowth(kTxn, txn, capHold{}); got != put {
+			t.Fatalf("a Txn putting the key back in branch %d holds %+v, want the put's %+v", branch, got, put)
+		}
+	}
+}
+
+// Go's heap for the tables stays within what the line leaves it, 5/4 of
+// goPerTable per table byte, whatever the keys' directories: shared by
+// many keys, or one directory, four deep, per key. A directory holds its
+// entry, its place in the directory index, its chunks and its child in
+// its parent on Go's heap, which the per-key goPerTable does not count:
+// with a directory per key, 1.4 bytes per table byte, until the tables
+// counted them (#1036's Astra review).
+func TestTheGoHeapOfTheTablesStaysWithinTheLinesShare(t *testing.T) {
+	for _, layout := range []struct {
+		name string
+		key  func(i int) string
+	}{
+		{"shared directories", func(i int) string { return fmt.Sprintf("/line/%02d/%08d", i%32, i) }},
+		{"a directory per key", func(i int) string { return fmt.Sprintf("/tenant%06d/jobs/batch/shard/record", i) }},
+	} {
+		st, l := newTestStore(t)
+		var m0, m1 runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m0)
+		t0 := st.tableBytes()
+		const n = 100_000
+		for i := range n {
+			putValue(t, st, l, layout.key(i), "v")
+		}
+		runtime.GC()
+		runtime.ReadMemStats(&m1)
+		tables, heap := st.tableBytes()-t0, int64(m1.HeapAlloc)-int64(m0.HeapAlloc)
+		t.Logf("%s: %d directories, tables %d bytes more, Go's heap %d more, %.3f bytes a table byte", layout.name, len(st.tree.dirs), tables, heap, float64(heap)/float64(tables))
+		if heap*1000 > tables*goPerTableMilli*5/4 {
+			t.Errorf("%s: Go's heap grew %d bytes with the tables' %d, past the line's 5/4 of %d.%03d a table byte", layout.name, heap, tables, goPerTableMilli/1000, goPerTableMilli%1000)
+		}
+		runtime.KeepAlive(l)
+		_ = st.close()
+	}
+}
+
+// The key cap counts the key arena as resident (slab.resident), not to
+// its top: after a move whose locked pages the system would not drop, the
+// arena holds them past its top (slab.held), and a new key is admitted
+// against them (#1036's Astra review).
+func TestTheKeyCapCountsTheArenaHeldPastItsTop(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	putValue(t, st, l, "/a/k", "v")
+	before, grow := st.tableBytes(), growthOf(st, kPut, putOf("/b/k", "v"))
+	st.kmem.held = st.kmem.top + 1<<20
+	if got := st.tableBytes(); got != before+1<<20 {
+		t.Fatalf("with the arena holding 1 MiB past its top, the tables count %d bytes, want %d", got, before+1<<20)
+	}
+	if g := growthOf(st, kPut, putOf("/b/k", "v")); g != grow {
+		t.Fatalf("a new key past the held pages grows the tables by %d bytes, want %d as before", g, grow)
+	}
+}
+
+// A Delete and then a Put of a live key, both admitted before either
+// applies, grow the tables as two updates of it do: two history entries,
+// and no key entry, directory or arena slot. So the put is admitted as an
+// update, which the cap never refuses, and its history is #1034's, as an
+// update's is (#1036's Astra review, finding 4; the manager's ruling on
+// it). Were the put to make an entry, a directory or a slot again, it
+// would have to count as a create.
+func TestADeleteThenAPutOfALiveKeyGrowsTwoHistoryEntries(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	putValue(t, st, l, "/registry/pods/default/a", "v")
+	putValue(t, st, l, "/registry/pods/default/b", "v")
+	if g := growthOf(st, kPut, putOf("/registry/pods/default/a", "w")); g != 0 {
+		t.Fatalf("a put of the live key, admitted behind its delete, counts %d bytes, want 0 as an update", g)
+	}
+	inUse := func() int64 { return int64(st.nhist - st.nfree) }
+	hist, reserved, keys, live, dirs, used := inUse(), inUse()+st.liveKeys, st.nkeys, st.liveKeys, len(st.tree.dirs)-len(st.tree.free), st.kmem.used
+	id, _ := st.find([]byte("/registry/pods/default/a"))
+	st.rev++
+	if _, _, err := st.del(id, st.rev, false); err != nil {
+		t.Fatal(err)
+	}
+	st.endApply()
+	putValue(t, st, l, "/registry/pods/default/a", "w")
+	if got := inUse() - hist; got != 2 {
+		t.Fatalf("the delete and the put took %d history entries, want 2", got)
+	}
+	if got := inUse() + st.liveKeys - reserved; got != 2 {
+		t.Fatalf("the history counted ahead grew by %d entries, want 2, as two updates'", got)
+	}
+	if st.nkeys != keys || st.liveKeys != live {
+		t.Fatalf("the key table went from %d to %d entries and %d to %d live keys, want neither changed", keys, st.nkeys, live, st.liveKeys)
+	}
+	if d := len(st.tree.dirs) - len(st.tree.free); d != dirs {
+		t.Fatalf("the live directories went from %d to %d, want none made", dirs, d)
+	}
+	if st.kmem.used != used {
+		t.Fatalf("the key arena's slots in use went from %d to %d bytes, want none taken", used, st.kmem.used)
 	}
 }
