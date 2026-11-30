@@ -190,6 +190,13 @@ type wal struct {
 	// syncs a mark alone once the log goes idle with its last records
 	// unclaimed (markIdle).
 	dataEnd, claimed int64
+	// hole is where the mark of the sync in flight, or of the last, lies
+	// in the stage, zeroed until that sync is durable, -1 for none: the
+	// next sync's first record (fillMark). Filled at once, the mark would
+	// go out in the same block as the sync's last records, which O_DIRECT
+	// writes whole, and a crash that kept its sector but not an earlier
+	// one would have it claim records the disk never kept.
+	hole int64
 	// wanted is the room a write or an append refused for want of it
 	// asked for (ringRefuses, leaderDrops, followerDrops), 0 once one
 	// fits: the ring is low while it lacks it.
@@ -248,13 +255,14 @@ func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn f
 
 // openWALRun is openWALRing for the node's start run (nextRun), which
 // counts every start of every binary durably before it opens the log: the
-// ring's end is checked within two stages past where the last start, of
-// this binary, began to write it (marked). Run 0 is none: it is checked to
+// ring's end is checked within a stage where this binary wrote it, two
+// where #977's did (marked, ringBound). Run 0 is none: it is checked to
 // the ring's end.
 func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
 	if int64(stage) > maxStage() {
-		// A ring's end is found within two stages of the largest a node
-		// has past the record that ends it (ringDamaged).
+		// A ring's end is found within the largest stage a node has, or
+		// two where #977's binary wrote it, past the record that ends it
+		// (ringDamaged).
 		return nil, fmt.Errorf("a log's stage of %d bytes, past the most of %d", stage, maxStage())
 	}
 	if err := mkdirSynced(sys, dir); err != nil {
@@ -282,24 +290,19 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	if info != nil && info.segSize != segSize {
 		return nil, fmt.Errorf("the log's ring has segments of %d bytes, this build %d", info.segSize, segSize)
 	}
-	bounded := int64(math.MaxInt64)
+	bound := fullScan
 	if info != nil && run > 0 {
-		if bounded, err = readMarked(sys, dir, run); err != nil {
+		if bound, err = readMarked(sys, dir, run); err != nil {
 			return nil, fmt.Errorf("read the log's marked file: %w", err)
 		}
 	}
-	end, err := scanWALBounded(sys, dir, from, bounded, fn)
+	end, err := scanWALBounded(sys, dir, from, bound, fn)
 	if err != nil {
 		return nil, err
 	}
 	if info != nil && run > 0 {
-		// Durably before this run writes the log. The bound is this
-		// start's end, not the earliest of this binary's: a crash may have
-		// lost the mark of the last run's last sync, and then this run's
-		// first mark is the first to claim that run's last records. It may
-		// lie more than two stages past one of them, so before this end the
-		// check reads to the ring's end (#977's review).
-		if err := writeMarked(sys, dir, end, run); err != nil {
+		// Durably before this run writes the log.
+		if err := writeMarked(sys, dir, ringBound{min(bound.twoStages, end), min(bound.oneStage, end)}, run); err != nil {
 			return nil, fmt.Errorf("write the log's marked file: %w", err)
 		}
 	}
@@ -315,7 +318,7 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	w := &wal{
 		sys: sys, dir: dir, kickFD: kick, wakeFD: wake, made: make(chan segment, 1),
 		stop: make(chan struct{}), madeDone: make(chan struct{}), helperDone: make(chan struct{}),
-		formatted: formatted,
+		formatted: formatted, hole: -1,
 	}
 	if w.stage, err = mmapBytes(stage); err != nil {
 		return nil, err
@@ -331,6 +334,13 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	next, err := w.reopen(keep, end)
 	if err != nil {
 		return nil, err
+	}
+	if w.ring != nil && markFirst {
+		// The run's first sync opens with a mark that claims the log the
+		// start read, which reopen made durable. Without it, the last
+		// sync of the run before was first claimed by this run's second
+		// sync, up to two stages past it, where a start checks one.
+		w.reserveMark()
 	}
 	go w.makeSegments(next)
 	go w.helper(end)
@@ -525,7 +535,8 @@ func (w *wal) rewriteTail(from, end int64) error {
 }
 
 // maxStage is the largest stage a process has (sizeFor), whatever its
-// memory budget: a ring's end is found within two of it (ringDamaged).
+// memory budget: a ring's end is found within one of it, two where #977's
+// binary wrote it (ringDamaged).
 // A test of a ring of small segments sets it smaller.
 var maxStage = func() int64 { return int64(sizeFor(1 << 62).stage) }
 
@@ -991,10 +1002,12 @@ func (w *wal) kick() {
 	if w.inflight {
 		return
 	}
-	if len(w.pending) == 0 && w.want.Load() >= w.off {
+	if len(w.pending) == 0 && (w.want.Load() >= w.off || w.hole >= 0 && w.off == w.hole+markLen) {
 		// Nothing is left for a sync deferred: another, the idle mark's
 		// (markIdle), took it. Kept, the loop would wake for it at once,
-		// on every turn, and never block (#821's hang under gosim).
+		// on every turn, and never block (#821's hang under gosim). The
+		// last sync's mark alone waits for the next sync, or the idle
+		// mark's.
 		w.deferred = false
 		return
 	}
@@ -1018,12 +1031,21 @@ func (w *wal) kick() {
 	case !slices.ContainsFunc(w.pending, func(j walJob) bool { return j.ents }):
 		w.stats.stateOnly++
 	}
-	if w.ring != nil {
+	switch {
+	case w.ring == nil:
+	case markFirst:
+		// The last sync is durable: its mark is this one's first record.
+		w.fillMark()
+	default:
 		w.appendSynced()
 	}
 	w.lastBytes = w.off - w.want.Load()
 	w.want.Store(w.off)
 	w.inflight = true
+	if w.ring != nil && markFirst {
+		// This sync's mark, the next one's first record (logring.go).
+		w.reserveMark()
+	}
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], 1)
 	_, _ = sysWrite(w.kickFD, b[:])
@@ -1131,8 +1153,9 @@ func (w *wal) write(ents []*pb.Entry, hs []byte) error {
 		w.iov = append(w.iov, b)
 		off += int64(len(b))
 	}
-	// The stage keeps room for the sync's mark after them: a sync with
-	// none left a ring's end to be found past two stages (ringDamaged).
+	// The stage keeps room for the sync's mark after them, which the next
+	// sync writes first (reserveMark): a sync with none left a ring's end
+	// to be found past the bound (ringDamaged).
 	if off+markRoom-w.done.Load() > w.stageLen-block {
 		return errStageFull
 	}
@@ -1323,12 +1346,12 @@ func (s *segFile) close() error { return s.f.Close() }
 // check. It returns the log's end: the offset after the last good record.
 // A ring's end is checked to the ring's end (ringDamaged).
 func scanWAL(sys sysEnv, dir string, from int64, fn func(r *walRecord) error) (int64, error) {
-	return scanWALBounded(sys, dir, from, math.MaxInt64, fn)
+	return scanWALBounded(sys, dir, from, fullScan, fn)
 }
 
-// scanWALBounded is scanWAL, with a ring's end from bounded on checked
-// within two stages (ringDamaged, marked).
-func scanWALBounded(sys sysEnv, dir string, from, bounded int64, fn func(r *walRecord) error) (int64, error) {
+// scanWALBounded is scanWAL, with a ring's end checked within bounded's
+// stages where this binary wrote it (ringDamaged, marked).
+func scanWALBounded(sys sysEnv, dir string, from int64, bounded ringBound, fn func(r *walRecord) error) (int64, error) {
 	var buf []byte
 	chunk := make([]byte, segChunk)
 	var r walRecord

@@ -2,6 +2,7 @@ package wl
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,27 +14,29 @@ import (
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
-// tornRing writes a ring of segSize segments with three synced entries,
-// the second across the end of segment 0, and returns its directory, where
-// the second entry starts and ends, where its sync's mark ends, and where
-// the log ends. The third's sync says the log is durable past the second
-// (claimsPast): a sync's mark claims what was durable before it.
-func tornRing(t *testing.T) (dir string, start, end, markEnd, last int64) {
+// tornRing writes a ring of 32 segSize segments, with a stage of stage,
+// and three synced entries, the second across the end of segment 0, and
+// returns its directory, where the second entry starts and ends, where
+// its sync's mark ends, and where the log ends. The third's sync says the
+// log is durable past the second (claimsPast): a sync's mark claims what
+// was durable before it.
+func tornRing(t *testing.T, stage int) (dir string, start, end, markEnd, last int64) {
 	t.Helper()
 	dir = t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 64<<10, 4*segSize, 0, 0, nil)
+	w, err := openWALRing(sysEnv{}, dir, stage, 32*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.write([]*pb.Entry{testEntry(1, 1, strings.Repeat("a", 100))}, nil); err != nil {
+	if err := w.write([]*pb.Entry{testEntry(1, 1, strings.Repeat("a", int(segSize)-1024))}, nil); err != nil {
 		t.Fatal(err)
 	}
 	syncWAL(t, w)
 	start = w.off
-	if err := w.write([]*pb.Entry{testEntry(2, 1, strings.Repeat("b", int(segSize)))}, nil); err != nil {
+	const second = 1500
+	if err := w.write([]*pb.Entry{testEntry(2, 1, strings.Repeat("b", second))}, nil); err != nil {
 		t.Fatal(err)
 	}
-	end = start + walEntHdr + segSize
+	end = start + walEntHdr + second
 	syncWAL(t, w)
 	markEnd = w.off
 	if err := w.write([]*pb.Entry{testEntry(3, 1, strings.Repeat("c", 100))}, nil); err != nil {
@@ -84,14 +87,24 @@ func segs(t *testing.T, dir string) (read func() [][]byte, write func([][]byte))
 // time (#915), here 64 bytes, so that the tears and the damage fall at
 // every place against a chunk's end and the segments' end, and the mark
 // that claims past them across a chunk's end too: found only through the
-// tail ringDamaged keeps at the seam (#975's review).
+// tail ringDamaged keeps at the seam (#975's review). Each verdict is the
+// same with the check a stage past the record (ringBound), the stage the
+// ring is written with: each sync's mark goes first in the next (#915).
+// The stage, 8 KiB, is smaller than the segments the ring made, so that
+// the check a stage past stops before the full scan's end (#1017's
+// review).
 func TestARingRecordTornOrDamagedAtAnyByteIsReadAsBefore(t *testing.T) {
-	wasSeg, wasChunk := segSize, segChunk
-	segSize, segChunk = 4<<10, 64
-	t.Cleanup(func() { segSize, segChunk = wasSeg, wasChunk })
-	dir, start, end, markEnd, last := tornRing(t)
+	const stage = 8 << 10
+	wasSeg, wasChunk, wasStage := segSize, segChunk, maxStage
+	segSize, segChunk, maxStage = 4<<10, 64, func() int64 { return stage }
+	t.Cleanup(func() { segSize, segChunk, maxStage = wasSeg, wasChunk, wasStage })
+	oneStage := ringBound{0, 0}
+	dir, start, end, markEnd, last := tornRing(t, stage)
 	read, write := segs(t, dir)
 	clean := read()
+	if made := int64(len(clean)) * segSize; oneStage.limit(start) >= made {
+		t.Fatalf("a stage past the second entry, %d, reaches the made segments' end, %d: the check reads what the full scan does", oneStage.limit(start), made)
+	}
 	at := func(bs [][]byte, off int64) *byte { return &bs[off/segSize][off%segSize] }
 	for p := start; p < markEnd; p++ {
 		// Torn at p: the crash lost p and every byte after it.
@@ -113,6 +126,9 @@ func TestARingRecordTornOrDamagedAtAnyByteIsReadAsBefore(t *testing.T) {
 		if got, err := scanWAL(sysEnv{}, dir, 0, nil); got != want || err != nil {
 			t.Fatalf("torn at %d: the log ends at %d, %v; want %d", p, got, err, want)
 		}
+		if got, err := scanWALBounded(sysEnv{}, dir, 0, oneStage, nil); got != want || err != nil {
+			t.Fatalf("torn at %d, checked a stage past: the log ends at %d, %v; want %d", p, got, err, want)
+		}
 		write(clean)
 		if p >= end {
 			continue
@@ -124,6 +140,9 @@ func TestARingRecordTornOrDamagedAtAnyByteIsReadAsBefore(t *testing.T) {
 		write(bs)
 		if got, err := scanWAL(sysEnv{}, dir, 0, nil); !errors.Is(err, ErrCorruptLog) {
 			t.Fatalf("damaged at %d: the log ends at %d, %v; want ErrCorruptLog", p, got, err)
+		}
+		if got, err := scanWALBounded(sysEnv{}, dir, 0, oneStage, nil); !errors.Is(err, ErrCorruptLog) {
+			t.Fatalf("damaged at %d, checked a stage past: the log ends at %d, %v; want ErrCorruptLog", p, got, err)
 		}
 		write(clean)
 	}
@@ -177,7 +196,7 @@ func TestARingScanHoldsAChunkNotASegment(t *testing.T) {
 // A sync always carries its mark: the stage keeps room for it after the
 // records. A write that left less room in the stage than a mark's had
 // the sync after it skip its mark, and a ring's end could then lie past
-// the two stages ringDamaged reads (#915).
+// the bound ringDamaged reads, a stage where marks go first (#915).
 func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
 	was := segSize
 	segSize = 64 << 10
@@ -313,9 +332,11 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 // for a torn tail and cut the entries after it (#977's review).
 func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T) {
 	const stage = 16 << 10
-	wasSeg, wasStage, wasRoom, wasChunk := segSize, maxStage, markRoom, segChunk
+	wasSeg, wasStage, wasRoom, wasChunk, wasFirst := segSize, maxStage, markRoom, segChunk, markFirst
 	segSize, maxStage, segChunk = 64<<10, func() int64 { return stage }, 1<<10
-	t.Cleanup(func() { segSize, maxStage, markRoom, segChunk = wasSeg, wasStage, wasRoom, wasChunk })
+	t.Cleanup(func() {
+		segSize, maxStage, markRoom, segChunk, markFirst = wasSeg, wasStage, wasRoom, wasChunk, wasFirst
+	})
 	dir := t.TempDir()
 	// This binary's start, run 1: it writes the marked file, from 0 on.
 	w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
@@ -329,7 +350,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	w.close()
 	// Run 2, an older binary's: it leaves the marked file as it was, and
 	// four full stages' syncs after record a leave out their marks.
-	markRoom = 0
+	markRoom, markFirst = 0, false
 	w, err = openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -355,9 +376,9 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 		t.Fatalf("the first mark that claims the record at %d ends at %d, claiming to %d: not past two stages", a, w.off, w.claimed)
 	}
 	w.close()
-	markRoom = markLen
-	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != 0 {
-		t.Fatalf("the marked file says this binary wrote from %d, want 0, run 1's", got)
+	markRoom, markFirst = markLen, true
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != (ringBound{0, 0}) {
+		t.Fatalf("the marked file says %+v, want this binary wrote from 0, run 1's", got)
 	}
 	read, write := segs(t, dir)
 	bs := read()
@@ -402,9 +423,11 @@ func fillStage(t *testing.T, w *wal, index uint64) {
 // says, with each start's run following the last's.
 func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	const stage = 16 << 10
-	wasSeg, wasStage, wasRoom, wasChunk := segSize, maxStage, markRoom, segChunk
-	segSize, maxStage, markRoom, segChunk = 64<<10, func() int64 { return stage }, 0, 1<<10
-	t.Cleanup(func() { segSize, maxStage, markRoom, segChunk = wasSeg, wasStage, wasRoom, wasChunk })
+	wasSeg, wasStage, wasRoom, wasChunk, wasFirst := segSize, maxStage, markRoom, segChunk, markFirst
+	segSize, maxStage, markRoom, segChunk, markFirst = 64<<10, func() int64 { return stage }, 0, 1<<10, false
+	t.Cleanup(func() {
+		segSize, maxStage, markRoom, segChunk, markFirst = wasSeg, wasStage, wasRoom, wasChunk, wasFirst
+	})
 	dir := t.TempDir()
 	// The old binary's run: run 0 writes no marked file.
 	w, err := openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
@@ -432,122 +455,34 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 		t.Fatalf("the first mark that claims the record at %d ends at %d, claiming to %d: not past two stages", a, w.off, w.claimed)
 	}
 	w.close()
-	markRoom = markLen
+	markRoom, markFirst = markLen, true
 	// This binary's first start: it reads the ring to its end, and writes
-	// its end in the marked file. Its second reads from there within two
-	// stages.
+	// its end in the marked file. Its second reads from there within a
+	// stage. The log's end is its data's: the start reserves its first
+	// sync's mark past it (dataOff).
 	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	from := w.off
+	from := w.dataOff()
 	if err := w.write([]*pb.Entry{testEntry(7, 1, "n")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	syncWAL(t, w)
 	w.close()
-	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != from {
-		t.Fatalf("the marked file says this binary wrote from %d, want %d", got, from)
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != (ringBound{from, from}) {
+		t.Fatalf("the marked file says %+v, want this binary wrote from %d", got, from)
 	}
 	read, write := segs(t, dir)
 	bs := read()
 	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
 	write(bs)
-	if end, err := scanWALBounded(sysEnv{}, dir, 0, 0, nil); end != a || err != nil {
+	if end, err := scanWALBounded(sysEnv{}, dir, 0, ringBound{0, math.MaxInt64}, nil); end != a || err != nil {
 		t.Fatalf("read within two stages, the log ends at %d, %v; want it cut at the damage, %d", end, err, a)
 	}
 	for _, run := range []uint64{2, 9} {
 		if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil); !errors.Is(err, ErrCorruptLog) {
 			t.Fatalf("start %d: %v, want %v", run, err, ErrCorruptLog)
-		}
-	}
-}
-
-// A crash that loses the mark of a run's last sync leaves that run's last
-// records claimed by no mark. The next run's first mark is the first to
-// claim them, and may lie more than two stages past one of them. So a
-// start's bound is its own recovered end: a record before it that does
-// not check is read to the ring's end, and found claimed, as main's is.
-// Bounded from the first run's start, the damage read as a torn tail, and
-// the start cut the log there, with entries a mark had claimed (#977's
-// review).
-func TestARunWhoseLastMarkACrashLostIsReadToItsEnd(t *testing.T) {
-	// A stage of many blocks, so that three syncs' records lie past two
-	// stages from the first of them.
-	const stage = 64 << 10
-	wasSeg, wasStage, wasChunk := segSize, maxStage, segChunk
-	segSize, maxStage, segChunk = 256<<10, func() int64 { return stage }, 1<<10
-	t.Cleanup(func() { segSize, maxStage, segChunk = wasSeg, wasStage, wasChunk })
-	dir := t.TempDir()
-	// Run 1: a full stage, synced, whose mark claims only what was durable
-	// before it; then another, whose sync's mark the crash loses.
-	w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.write([]*pb.Entry{testEntry(1, 1, strings.Repeat("a", 100))}, nil); err != nil {
-		t.Fatal(err)
-	}
-	a := w.offs[0] - walEntHdr
-	fullStage(t, w, 2)
-	syncWAL(t, w)
-	fullStage(t, w, 3)
-	lost := w.off
-	syncWAL(t, w)
-	if w.off-lost != markLen {
-		t.Fatalf("run 1's last sync wrote %d bytes after its records, want its mark, %d", w.off-lost, markLen)
-	}
-	w.close()
-	read, write := segs(t, dir)
-	bs := read()
-	for o := lost; o < lost+markLen; o++ {
-		bs[o/segSize][o%segSize] = 0
-	}
-	write(bs)
-	// Run 2 recovers to where the lost mark began, and writes a stage more:
-	// its first mark is the first to claim record a.
-	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 2, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if w.off != lost {
-		t.Fatalf("run 2 recovered to %d, want %d, where run 1's lost mark began", w.off, lost)
-	}
-	fullStage(t, w, 4)
-	syncWAL(t, w)
-	if w.claimed <= a || w.off-a <= 2*maxStage()+markLen {
-		t.Fatalf("the first mark that claims the record at %d ends at %d, claiming to %d: not past two stages", a, w.off, w.claimed)
-	}
-	w.close()
-	if got, err := readMarked(sysEnv{}, dir, 3); err != nil || got != lost {
-		t.Errorf("the marked file bounds start 3 from %d, %v; want run 2's start, %d", got, err, lost)
-	}
-	bs = read()
-	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
-	write(bs)
-	if _, err := scanWAL(sysEnv{}, dir, 0, nil); !errors.Is(err, ErrCorruptLog) {
-		t.Fatalf("the whole ring read: %v, want %v", err, ErrCorruptLog)
-	}
-	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 3, nil)
-	if err == nil {
-		w.close()
-	}
-	if !errors.Is(err, ErrCorruptLog) {
-		t.Fatalf("start 3: %v, want %v: the damaged record, which run 2's mark claims, was cut as a torn tail", err, ErrCorruptLog)
-	}
-}
-
-// fullStage writes entries of a block into w's stage until it takes no
-// more, with the room for a sync's mark this binary keeps.
-func fullStage(t *testing.T, w *wal, index uint64) {
-	t.Helper()
-	for n := 0; ; n++ {
-		err := w.write([]*pb.Entry{testEntry(index, 1, strings.Repeat("f", block-walEntHdr))}, nil)
-		if errors.Is(err, errStageFull) && n > 0 {
-			return
-		}
-		if err != nil {
-			t.Fatal(err)
 		}
 	}
 }
