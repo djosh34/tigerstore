@@ -15,8 +15,9 @@ import (
 // key: each directory caches the watchers whose prefix covers it, so an
 // event costs a load of that list. Events of one apply are kept as
 // references to the store's records, which stay valid until the apply
-// ends, and each watcher gets one WatchResponse with all of them,
-// written straight into its stream's records.
+// ends, and each watcher gets one WatchResponse for each revision of
+// them, with that revision in its header, as etcd's notify sends one for
+// each write (#822), written straight into its stream's records.
 
 type watcher struct {
 	active bool
@@ -52,10 +53,14 @@ type watcher struct {
 	// is sent in pieces.
 	liveBytes int
 	big       bool
+	// flushAt is its place in the apply's touched watchers (flushEvents).
+	flushAt int32
 }
 
 type event struct {
 	next int32
+	// w is the watcher it is for.
+	w    int32
 	del  bool
 	key  uint32
 	rev  int64
@@ -73,6 +78,8 @@ type watches struct {
 	// one's catch-up.
 	unsynced []int32
 	syncBuf  []event
+	// flushFrom is flushEvents' scratch.
+	flushFrom []int32
 	// progressWait are the streams whose progress request waits for a
 	// watch from a revision the store has not reached; the tick asks
 	// again.
@@ -254,6 +261,7 @@ func (w *watches) push(i int32, id uint32, del bool, rev int64, kv, prev []byte,
 
 // link appends ev to watcher x's (number i) events of the apply.
 func (w *watches) link(x *watcher, i int32, e event) {
+	e.w = i
 	ev := int32(len(w.events))
 	w.events = append(w.events, e)
 	if x.first < 0 {
@@ -507,20 +515,26 @@ func (n *node) closeWatchStream(c *client, s *stream) {
 	s.wids = s.wids[:0]
 }
 
-// flushEvents writes each watcher's events of the apply as one
-// WatchResponse.
+// flushEvents writes the watchers' events of the apply as one
+// WatchResponse a revision, a revision at a time for all of them, as
+// etcd's notify does for each write: the headers on a stream never go
+// back (#822).
 func (n *node) flushEvents() {
 	w := &n.w
-	for _, i := range w.touched {
+	// Where each watcher's events still to send start, -1 for none.
+	from := w.flushFrom[:0]
+	for k, i := range w.touched {
 		x := &w.ws[i]
-		x.queued = false
+		x.queued, x.flushAt = false, int32(k)
 		first := x.first
 		x.first, x.last, x.liveBytes = -1, -1, 0
 		if !x.active || first < 0 {
+			from = append(from, -1)
 			continue
 		}
 		c, s := n.clientOf(mkHandleRaw(x.sock, x.gen, x.sid))
 		if c == nil {
+			from = append(from, -1)
 			continue
 		}
 		if planted.On("B06a") {
@@ -531,40 +545,63 @@ func (n *node) flushEvents() {
 			// goes out ahead of the events it covers.
 			n.writeProgress(c, s, x.id)
 		}
-		size := sizeBytesField(1, n.hdrSize()) + sizeVarintField(2, uint64(x.id))
-		for e := first; e >= 0; e = w.events[e].next {
-			size += sizeBytesField(11, n.eventSize(x, &w.events[e]))
-		}
-		if c.slow() || !n.msgRoom(c, int64(5+size)) {
-			// Its client takes nothing now, or the reserve has no room
-			// for what passes its share: the watch catches up from these
-			// events once it does.
-			x.syncRev = w.events[first].rev
-			w.unsynced = append(w.unsynced, i)
-			continue
-		}
-		if x.fragment {
-			// Rare: a watch that asked for fragments goes the long way.
-			var evs []event
-			for e := first; e >= 0; e = w.events[e].next {
-				evs = append(evs, w.events[e])
-			}
-			n.writeEvents(c, s, x, evs)
-			continue
-		}
-		var mw msgW
-		mw.begin(c, s, size)
-		n.writeHdr(&mw)
-		writeVarintNZ(&mw, 2, uint64(x.id))
-		for e := first; e >= 0; e = w.events[e].next {
-			n.writeEvent(&mw, x, &w.events[e])
-		}
-		mw.end()
-		n.markDirty(&c.sock)
+		from = append(from, first)
 	}
+	// The apply recorded its events in order, a revision's together: a
+	// watcher's events of a revision go out where its first is.
+	for e := range w.events {
+		ev := &w.events[e]
+		if k := w.ws[ev.w].flushAt; from[k] == int32(e) {
+			from[k] = n.flushRev(ev.w, int32(e), ev.rev)
+		}
+	}
+	clear(from)
+	w.flushFrom = from[:0]
 	clear(w.events)
 	w.events = w.events[:0]
 	w.touched = w.touched[:0]
+}
+
+// flushRev writes watcher i's events of revision rev, from event first
+// on, as one WatchResponse at that revision, and returns where its events
+// of the next revision start, -1 for none. Past its client's room, the
+// watch catches up from rev instead, and gets no more of the apply.
+func (n *node) flushRev(i int32, first int32, rev int64) int32 {
+	w := &n.w
+	x := &w.ws[i]
+	c, s := n.clientOf(mkHandleRaw(x.sock, x.gen, x.sid))
+	size := sizeBytesField(1, n.hdrSizeAt(rev)) + sizeVarintField(2, uint64(x.id))
+	next := first
+	for ; next >= 0 && w.events[next].rev == rev; next = w.events[next].next {
+		size += sizeBytesField(11, n.eventSize(x, &w.events[next]))
+	}
+	if c.slow() || !n.msgRoom(c, int64(5+size)) {
+		// Its client takes nothing now, or the reserve has no room for
+		// what passes its share: the watch catches up from these events
+		// once it does.
+		x.syncRev = rev
+		w.unsynced = append(w.unsynced, i)
+		return -1
+	}
+	if x.fragment {
+		// Rare: a watch that asked for fragments goes the long way.
+		var evs []event
+		for e := first; e != next; e = w.events[e].next {
+			evs = append(evs, w.events[e])
+		}
+		n.writeEvents(c, s, x, evs, rev)
+		return next
+	}
+	var mw msgW
+	mw.begin(c, s, size)
+	n.writeHdrAt(&mw, rev)
+	writeVarintNZ(&mw, 2, uint64(x.id))
+	for e := first; e != next; e = w.events[e].next {
+		n.writeEvent(&mw, x, &w.events[e])
+	}
+	mw.end()
+	n.markDirty(&c.sock)
+	return next
 }
 
 // dropLastOfWrite is planted bug B06a: the list of events from first
@@ -668,7 +705,7 @@ func (n *node) syncWatchers() error {
 				if !n.msgRoom(c, int64(5+size)) {
 					return false
 				}
-				n.writeEvents(c, s, x, evs)
+				n.writeEvents(c, s, x, evs, n.st.rev)
 				return true
 			})
 			budget.bytes = all - (min(all, room) - budget.bytes)
@@ -973,15 +1010,15 @@ func (n *node) notifyProgress() {
 // fragments and the response would reach --max-request-bytes, as etcd's
 // sendFragments splits it: as many events a fragment as keep it under
 // the limit, at least one, each but the last marked as a fragment.
-func (n *node) writeEvents(c *client, s *stream, x *watcher, evs []event) {
+func (n *node) writeEvents(c *client, s *stream, x *watcher, evs []event, hdrRev int64) {
 	x.sent = true
-	hdr := sizeBytesField(1, n.hdrSize()) + sizeVarintField(2, uint64(x.id))
+	hdr := sizeBytesField(1, n.hdrSizeAt(hdrRev)) + sizeVarintField(2, uint64(x.id))
 	size := hdr
 	for i := range evs {
 		size += sizeBytesField(11, n.eventSize(x, &evs[i]))
 	}
 	if !x.fragment || size < maxRequestBytes || len(evs) < 2 {
-		n.writeResponse(c, s, x, evs, size, false)
+		n.writeResponse(c, s, x, evs, size, false, hdrRev)
 		return
 	}
 	for i := 0; i < len(evs); {
@@ -997,16 +1034,17 @@ func (n *node) writeEvents(c *client, s *stream, x *watcher, evs []event) {
 		if last {
 			part -= 2
 		}
-		n.writeResponse(c, s, x, evs[i:j], part, !last)
+		n.writeResponse(c, s, x, evs[i:j], part, !last, hdrRev)
 		i = j
 	}
 }
 
-// writeResponse writes one WatchResponse of x of size bytes with evs.
-func (n *node) writeResponse(c *client, s *stream, x *watcher, evs []event, size int, fragment bool) {
+// writeResponse writes one WatchResponse of x of size bytes with evs,
+// its header at revision hdrRev.
+func (n *node) writeResponse(c *client, s *stream, x *watcher, evs []event, size int, fragment bool, hdrRev int64) {
 	var mw msgW
 	mw.begin(c, s, size)
-	n.writeHdr(&mw)
+	n.writeHdrAt(&mw, hdrRev)
 	writeVarintNZ(&mw, 2, uint64(x.id))
 	if fragment {
 		mw.varintField(7, 1)
