@@ -141,3 +141,97 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 		t.Fatalf("the log ahead of the lagging member's alarm took its tables %d bytes past its line, past tablesMargin %d", over, int64(tablesMargin))
 	}
 }
+
+// slowQuorum starts three members at the least budget of three, every
+// log's write slowed to 20 ms, the third's own line own if not 0, and puts
+// the short keys. It returns the cluster, 64 clients through the first two
+// members, and the three nodes as their loops start.
+func slowQuorum(t *testing.T, ctx context.Context, own int64) (*testCluster, []*clientv3.Client, []*atomic.Pointer[node]) {
+	t.Helper()
+	testLogWriteDelay.Store(int64(20 * time.Millisecond))
+	t.Cleanup(func() { testLogWriteDelay.Store(0) })
+	nodes := []*atomic.Pointer[node]{{}, {}, {}}
+	testLoops = func(id uint64, l *loop) { nodes[id-1].Store(l.n) }
+	t.Cleanup(func() { testLoops = nil })
+	small := leastBudget(startFollowers(3, false))
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
+		tc.budget = small
+		tc.config = func(cfg *Config) {
+			if cfg.ID == 3 && own != 0 {
+				cfg.TablesLine = own
+			}
+		}
+	})
+	var clis []*clientv3.Client
+	for i := range 64 {
+		clis = append(clis, tc.clientOf(t, tc.endpoints[i%2]))
+	}
+	for i := range histKeys {
+		if _, err := clis[0].Put(ctx, shortKey(i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tc, clis, nodes
+}
+
+// The log ahead of a member's alarm's entry stays within the margin with
+// a slow quorum (#1034, #1038's ruling on the margin): three members at
+// the least budget of three, the third's own line just past an empty
+// store's tables and some 21 MiB below the line the others admit against
+// (Config.TablesLine), so that only its alarm stops the writes, and 4,096
+// clients through the first two, each with a Txn of 128 updates of 4-byte
+// keys with empty values in flight: the least log an update takes, some
+// 15 bytes, each 56 bytes of history. Before the shares of writes in
+// flight (inflight.go), 12.55 MiB at 137 MiB.
+func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a slow quorum and 4,096 clients")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	own := int64(9 << 20) // just past an empty store's 8 MiB hash index and 1,000 keys
+	tc, clis, nodes := slowQuorum(t, ctx, own)
+	const clients, ops = 4096, 128
+	taken, refused, busy := slowFlood(ctx, t, clis, clients, ops)
+	n := nodes[2].Load()
+	tc.stop(t)
+	tables := n.st.tableBytes()
+	t.Logf("the third member's own line %d bytes: %d updates taken, %d of %d clients refused NOSPACE, %d refusals of too many requests or timeouts; its tables at %d bytes, %+d past its own line, against tablesMargin %d",
+		own, taken, refused, clients, busy, tables, tables-own, int64(tablesMargin))
+	if refused != clients {
+		t.Fatalf("%d of %d clients were refused NOSPACE, after %d updates", refused, clients, taken)
+	}
+	if over := tables - own; over > tablesMargin {
+		t.Fatalf("the log ahead of the alarm took the tables %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
+	}
+}
+
+// Members admitting at once stay within the margin with a slow quorum,
+// every budget announced (#1038's ruling on the margin): three members at
+// the least budget of three, the same line on each, and 4,096 clients
+// through the first two as above. Each admitting member holds the growth
+// of its own writes in flight, not the other's; its share near the line
+// holds that. Before the shares, 3.42 MiB at 137 MiB.
+func TestMembersAdmittingAtOnceWithASlowQuorum(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a slow quorum and 4,096 clients")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	tc, clis, nodes := slowQuorum(t, ctx, 0)
+	const clients, ops = 4096, 128
+	taken, refused, busy := slowFlood(ctx, t, clis, clients, ops)
+	tc.stop(t)
+	line, most := tablesLineOf(leastBudget(startFollowers(3, false))), int64(0)
+	for _, p := range nodes {
+		most = max(most, p.Load().st.tableBytes())
+	}
+	t.Logf("line %d bytes: %d updates taken, %d of %d clients refused NOSPACE, %d refusals of too many requests or timeouts; the tables at most %d bytes, %+d past the line, against tablesMargin %d",
+		line, taken, refused, clients, busy, most, most-line, int64(tablesMargin))
+	if refused != clients {
+		t.Fatalf("%d of %d clients were refused NOSPACE, after %d updates", refused, clients, taken)
+	}
+	if over := most - line; over > tablesMargin {
+		t.Fatalf("members admitting at once took the tables %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
+	}
+}
