@@ -15,15 +15,22 @@ import (
 
 	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/mvcc"
+	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
 // checkLive checks that every call that started after the cluster healed
 // succeeded, but those a node's own trouble explains, and the brief busy
 // refusals that are answers (busyAnswered).
 func (s *Sim) checkLive(res *Result) error {
+	defer func() { simrun.Artifact("sim-out/diag740/trace.txt", []byte(simrun.Diagnostic740Text())) }()
 	live := 0
 	liveFrom := s.liveFrom()
 	answered := busyAnswered(res.History, liveFrom)
+	for i, r := range res.History {
+		if r.Err != nil && (r.Err.Error() == "etcdserver: too many requests" || errors.Is(r.Err, rpctypes.ErrGRPCRequestTooManyRequests)) {
+			simrun.Diagnostic740("DIAGBUSY i=%d client=%d node=%d call=%d ret=%d type=%T v3=%v serverIs=%v v3Is=%v answered=%v liveFrom=%d\n", i, r.Client, r.Node, r.Call, r.Return, r.Err, r.v3, errors.Is(r.Err, rpctypes.ErrGRPCRequestTooManyRequests), errors.Is(r.Err, rpctypes.ErrTooManyRequests), answered[i], liveFrom)
+		}
+	}
 	for i, r := range res.History {
 		if r.Call < liveFrom {
 			continue
