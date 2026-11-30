@@ -121,6 +121,7 @@ var hashLines []string
 // which a long run's history and disks need: built in memory first, a
 // seed of 20,000 objects took 14.8 GiB there (#416).
 func hashes(res *Result) string {
+	defer func() { simrun.Artifact("sim-out/diag740/trace.txt", []byte(simrun.Diagnostic740Text())) }()
 	sum := func(write func(io.Writer)) string {
 		h := sha256.New()
 		write(h)

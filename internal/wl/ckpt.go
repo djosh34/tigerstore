@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"hash/crc32"
 	"io"
 	"maps"
@@ -565,6 +566,8 @@ func (n *node) scanKeys(r *ckptRun) {
 	t := time.Now()
 	defer func() { n.turnCkpt.place, n.turnCkpt.rels = time.Since(t), len(r.rels) }()
 	r.cut = cutPoint(r.segLive, r.prevCut, r.prevFrom, cmp.Or(ckptCutUnit, segSize), r.force)
+	n.diag("CUT-POINT")
+	simrun.Diagnostic740("DIAGCUT node=%d idx=%d prevCut=%d prevFrom=%d cut=%d force=%v leftInLog=%d\n", n.id, r.meta.index, r.prevCut, r.prevFrom, r.cut, r.force, r.leftInLog)
 	k := 0
 	for _, v := range r.rels {
 		if inCkpt(v.src) || v.src < r.cut {

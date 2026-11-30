@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"slices"
 
 	"go.etcd.io/raft/v3"
@@ -62,6 +63,7 @@ func (n *node) leaderDrops(m *pb.Message, from uint64) bool {
 	if w == nil || w.ring == nil || m.GetType() != pb.MsgProp || n.rn.BasicStatus().RaftState != raft.StateLeader {
 		return false
 	}
+	n.diag("LEADER-PROP")
 	var need int64
 	puts := false
 	for _, e := range m.GetEntries() {
@@ -87,6 +89,8 @@ func (n *node) leaderDrops(m *pb.Message, from uint64) bool {
 		w.wanted = max(w.wanted, need+n.ringTaken())
 		n.nudgeRing()
 	}
+	n.diag("LEADER-DROP")
+	simrun.Diagnostic740("DIAGDROP node=%d from=%d need=%d puts=%v\n", n.id, from, need, puts)
 	n.stats.propsDropped++
 	// Only a node that knows the frame sends it: the rolling upgrade's old
 	// build sends none, as a release before this one.
@@ -127,6 +131,7 @@ func (n *node) isRefusal(f []byte) bool {
 // good (#818's review). The batch's bytes may be gone by then, the ring's
 // span taken back (dropForward), so its ops' flags were kept as it came.
 func (n *node) refused(f []byte) {
+	n.diag("FORWARDED-REFUSAL")
 	seq := binary.LittleEndian.Uint64(f[1:])
 	b := &n.fwd[seq&(fwdSlots-1)]
 	if b.seq != seq {

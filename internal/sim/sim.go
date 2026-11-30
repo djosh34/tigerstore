@@ -1929,6 +1929,7 @@ func (n *node) diskLines() []string {
 
 // tracef adds a line to the trace. The lock is held.
 func (s *Sim) tracef(format string, args ...any) {
+	simrun.Diagnostic740("FULLTRACE %9.3f ms %s\n", float64(s.now())/float64(Millisecond), fmt.Sprintf(format, args...))
 	if len(s.trace) == traceLines {
 		s.trace = slices.Delete(s.trace, 0, traceLines/4)
 	}

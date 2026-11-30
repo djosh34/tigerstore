@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"sync/atomic"
 	"time"
 
@@ -606,6 +607,10 @@ func rawWrite(kind uint8) bool {
 
 // reject answers a request that its check rejected.
 func (n *node) reject(c *client, s *stream, err error) {
+	if err == errTooManyRequests {
+		n.diag("REJECT")
+		simrun.Diagnostic740("DIAGREJECT node=%d client=%d stream=%d kind=%d\n", n.id, c.idx, s.id, s.kind)
+	}
 	if re, ok := errors.AsType[*requestError](err); ok {
 		n.replyError(c, s.id, re.code, re.msg)
 		return

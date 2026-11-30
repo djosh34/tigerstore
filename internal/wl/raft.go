@@ -199,6 +199,7 @@ func (n *node) unwait() error {
 // Raft's storage with where the log holds their data. A snapshot it
 // carries is installed first.
 func (n *node) appendNow(m *pb.Message) error {
+	defer n.diag("APPEND-END")
 	var hs []byte
 	var st *pb.HardState
 	if m.Term != nil {
@@ -636,6 +637,7 @@ func (n *node) maybeCkpt() error {
 		// The last found no room (dropCkpt).
 		return nil
 	}
+	n.diag("START-CKPT")
 	return n.startCkpt(index, term, off-walEntHdr)
 }
 

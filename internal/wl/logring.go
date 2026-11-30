@@ -689,7 +689,9 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 	case kTxn:
 		puts = txnCost(msg) != 0
 	}
+	n.diag("ADMIT")
 	if puts && w.ringShort() {
+		n.diag("REFUSE-SHORT")
 		if err := n.alarmRefusal(s.kind, msg); err != nil {
 			n.reject(c, s, err)
 			return true
@@ -720,6 +722,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 		n.reject(c, s, err)
 		return true
 	}
+	n.diag("REFUSE-ROOM")
 	w.wanted = max(w.wanted, need+n.ringTaken())
 	n.nudgeRing()
 	n.reject(c, s, errTooManyRequests)

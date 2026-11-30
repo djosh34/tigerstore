@@ -218,6 +218,7 @@ func (c *client) done(r *Record, resp proto.Message, err error) {
 	r.Return, r.Resp, r.Err = s.now(), resp, err
 	r.Ambiguous = err != nil && ambiguous(err)
 	var kerr error
+	simrun.Diagnostic740("DIAGCALL client=%d node=%d call=%d return=%d err=%v\n", r.Client, r.Node, r.Call, r.Return, r.Err)
 	simrun.Aside(func() { kerr = s.records.add(r) })
 	if kerr != nil {
 		s.fail("keeping call %d of client %d: %w", c.n, c.id, kerr)
