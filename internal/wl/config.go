@@ -122,6 +122,9 @@ type Config struct {
 	// on, as ckptHold does for every node: a test's one node whose log
 	// fills.
 	holdCkpt *atomic.Bool
+	// slabCap, if set, caps the store's slab limit, for the test that
+	// measures the least slab a node makes progress with (slabMin).
+	slabCap int64
 }
 
 // Member is one member of the cluster.

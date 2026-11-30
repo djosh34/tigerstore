@@ -7,8 +7,8 @@ import (
 
 // The tables' alarm (#1034): every node raises its own NOSPACE alarm
 // through Raft once the store's tables, counted as the key cap counts
-// them (tableBytes), pass their line, a quarter of its own budget less a
-// margin for writes in flight (tablesLineOf), as etcd's quota
+// them (tableBytes), pass their line, the tables' line of its own budget
+// less a margin for writes in flight (alarmLineOf), as etcd's quota
 // applier raises it on every member whose database passes the quota. The
 // key cap refuses new keys below that line, but updates of the keys the
 // store has are never refused there: each one keeps its key's earlier
@@ -36,31 +36,32 @@ import (
 // check that ends either skip runs as it ends (afterApply, and the loop
 // as an idle trim ends), so a skip never hides a pass.
 
-// tablesMargin is the room the line leaves below the quarter of the
-// budget the store keeps (keeps): the writes other members admit while a
-// member's alarm is on its way through the log still apply. Their history
-// took a member with a smaller budget than the others 2,264 bytes past
-// its line (TestASmallerMemberRaisesNoSpaceForTheCluster). Half the key
-// cap's floor keeps the line above the key cap, so that new keys are
-// refused at the cap, which raises no alarm, before this line.
+// tablesMargin is the room the alarm's line leaves below the tables'
+// line (tablesLineOf), the most the tables may take: the writes other
+// members admit while a member's alarm is on its way through the log
+// still apply. Their history took a member with a smaller budget than the
+// others 2,264 bytes past its line (TestTheMembersAdmitAtTheSmallestMembersLine).
+// Half the key cap's floor keeps the alarm's line above the key cap, so
+// that new keys are refused at the cap, which raises no alarm, first.
 const tablesMargin = keyCapFloor / 2
 
-// tablesLineOf is how much the store's tables may take on a node with
-// budget before it raises its NOSPACE alarm, 0 for no line.
-func tablesLineOf(budget int64) int64 {
+// alarmLineOf is how much the store's tables may take on a node with
+// budget and followers before it raises its NOSPACE alarm, 0 for no line:
+// the tables' line (tablesLineOf) less tablesMargin.
+func alarmLineOf(budget int64, followers int) int64 {
 	if budget <= 0 {
 		return 0
 	}
-	return max(budget/4-tablesMargin, 1)
+	return max(tablesLineOf(budget, followers)-tablesMargin, 1)
 }
 
-// tablesLine is this node's line, which its own alarm holds to:
+// tablesLine is this node's alarm's line, which its own alarm holds to:
 // Config.TablesLine, or its budget's.
 func (n *node) tablesLine() int64 {
 	if n.st.budget <= 0 {
 		return 0
 	}
-	return cmp.Or(n.linePinned, tablesLineOf(n.st.budget))
+	return cmp.Or(n.linePinned, alarmLineOf(n.st.budget, n.lineFollowers()))
 }
 
 // admitLine is the line the node admits writes against, and the member
@@ -70,7 +71,7 @@ func (n *node) tablesLine() int64 {
 func (n *node) admitLine() (int64, uint64) {
 	line, of := n.tablesLine(), n.id
 	for i := range n.members {
-		if l := tablesLineOf(n.members[i].budget); l > 0 && (line == 0 || l < line) {
+		if l := alarmLineOf(n.members[i].budget, n.lineFollowers()); l > 0 && (line == 0 || l < line) {
 			line, of = l, n.members[i].id
 		}
 	}

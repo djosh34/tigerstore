@@ -91,7 +91,7 @@ func TestTheHistoryOfAnUpdateIsCountedAsTheTablesGrow(t *testing.T) {
 // positive (the ruling on the shared count, the alarm's side of #1036's
 // TestUpdatesAfterAnEmptiedCapStayWithinTheBudget). Counted by the
 // entries in use, the freed key ids stayed resident under the history
-// the updates grew: 3.75 MB past the quarter at 137 MiB. Once the line
+// the updates grew: 3.75 MB past the quarter, the line then, at 137 MiB. Once the line
 // refuses, the node's own check raises its alarm: no freed history slot
 // is left.
 func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
@@ -101,11 +101,17 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 	for _, c := range []struct {
 		budget  int64
 		members int
-	}{{83 << 20, 1}, {137 << 20, 3}, {256 << 20, 3}} {
+	}{{leastBudget(startFollowers(1, false)), 1}, {leastBudget(startFollowers(3, false)), 3}, {256 << 20, 3}} {
 		t.Run(fmt.Sprintf("%dMiB", c.budget>>20), func(t *testing.T) {
 			n, _, l := capNode(t, 0)
 			st := n.st
 			st.setBudget(c.budget, 0)
+			// The node's members, for its line's followers (lineFollowers).
+			n.members = nil
+			for id := range c.members {
+				n.members = append(n.members, member{id: uint64(id + 1), budget: c.budget})
+			}
+			n.id = 1
 			line := n.tablesLine()
 			const hot = 1000
 			for i := range hot {
