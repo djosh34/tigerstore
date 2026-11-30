@@ -1157,6 +1157,12 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 	res.Report = s.report()
 	s.shutdown()
 	res.Trace = s.trace
+	if f != nil {
+		simrun.Artifact("sim-out/formation/trace.txt", []byte(strings.Join(f.trace, "\n")+"\n"))
+		for i, n := range f.nodes {
+			simrun.Artifact(fmt.Sprintf("sim-out/formation/node%d-disk.txt", i+1), []byte(strings.Join(n.diskLines(), "\n")+"\n"))
+		}
+	}
 	if err == nil {
 		err = s.failure()
 	}

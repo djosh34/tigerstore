@@ -670,6 +670,9 @@ func (n *node) sendPeer(m *pb.Message) {
 	if p == nil || p.dead {
 		return
 	}
+	if m.GetType() == pb.MsgApp {
+		n.logf("DIAG send App to=%d prev=%d ents=%d commit=%d queued=%d backlog=%d", m.GetTo(), m.GetIndex(), len(m.GetEntries()), m.GetCommit(), len(p.out)-p.ow, n.sizes.peerBacklog(len(n.peersOut)))
+	}
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
 		// The peer takes less than it is sent, as one that catches up:
 		// Raft probes it again instead of piling up appends here.
@@ -791,6 +794,9 @@ func waitsBehindHeld(f []byte) bool {
 // the appends sent to its peer, or the connection a heartbeat came on.
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	t := m.GetType()
+	if t == pb.MsgApp || t == pb.MsgAppResp {
+		n.logf("DIAG recv %s from=%d index=%d ents=%d reject=%v hint=%d commit=%d applied=%d last=%d", t, m.GetFrom(), m.GetIndex(), len(m.GetEntries()), m.GetReject(), m.GetRejectHint(), m.GetCommit(), n.applied, n.storage.lastIndex())
+	}
 	if t == pb.MsgAppResp {
 		if o := n.peersOut[p.from]; o != nil {
 			o.appSince = time.Time{}
