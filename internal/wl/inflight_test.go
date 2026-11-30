@@ -233,3 +233,57 @@ func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheShare(t *testing.T) 
 		t.Fatalf("with every budget announced, %d may be in flight, want the room's share, past the share %d", got, share)
 	}
 }
+
+// While the NOSPACE alarm is up, a write the share or the apply lag holds
+// back is answered with the alarm's NOSPACE, not too many requests, at
+// each of the four places they refuse (refuseBusy; #1039's review): the
+// lag and the share, for a Txn and for a put. Answered as busy, a client
+// learned NOSPACE only as a share of doomed writes went through: 615 of
+// 4,096 clients waited past 30 s. Without the alarm, each is refused as
+// too many requests, which its own counter counts.
+func TestTheAlarmAnswersBeforeTheShareAndTheLag(t *testing.T) {
+	txn := txnOf([]testOp{{2, putOf("/k", "v")}}, nil)
+	for _, c := range []struct {
+		name string
+		kind uint8
+		msg  []byte
+		lag  bool // the apply lag, else the share
+	}{
+		{"a Txn the apply lag holds back", kTxn, txn, true},
+		{"a Txn the share holds back", kTxn, txn, false},
+		{"a put the apply lag holds back", kPut, putOf("/k", "v"), true},
+		{"a put the share holds back", kPut, putOf("/k", "v"), false},
+	} {
+		for _, alarmed := range []bool{false, true} {
+			n, cl, l := capNode(t, 64<<20)
+			putValue(t, n.st, l, "/k", "v")
+			if c.lag {
+				n.commit = n.applied + maxApplyGap + 1
+			} else {
+				n.holdCap(capHold{bytes: n.inFlightAllowance()}) // the open batch's
+			}
+			if alarmed {
+				n.alarms = []alarm{{member: n.id, typ: alarmNoSpace}}
+				n.alarmsChanged()
+			}
+			busy := &n.stats.shareRefusals
+			if c.lag {
+				busy = &n.stats.lagRefusals
+			}
+			before, ops, refused := *busy, n.batchOps, n.gs.calls[c.kind].handled[codeResourceExhausted]
+			s := cl.newStream(1, c.kind)
+			if err := n.request(cl, s, c.msg); err != nil {
+				t.Fatal(err)
+			}
+			if n.batchOps != ops || n.gs.calls[c.kind].handled[codeResourceExhausted] != refused+1 {
+				t.Fatalf("%s, alarm %v: not refused as ResourceExhausted", c.name, alarmed)
+			}
+			switch counted := *busy - before; {
+			case alarmed && counted != 0:
+				t.Errorf("%s, with the NOSPACE alarm up: answered too many requests, want the alarm's NOSPACE", c.name)
+			case !alarmed && counted != 1:
+				t.Errorf("%s, with no alarm: not answered too many requests", c.name)
+			}
+		}
+	}
+}
