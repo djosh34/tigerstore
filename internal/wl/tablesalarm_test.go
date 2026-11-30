@@ -2,6 +2,7 @@ package wl
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 )
 
@@ -117,7 +118,7 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 			}
 			updates := 0
 			for ; ; updates++ {
-				msg := putOf(fmt.Sprintf("/hot/%04d", updates%hot), fmt.Sprint(updates))
+				msg := putOf(fmt.Sprintf("/hot/%04d", updates%hot), strconv.Itoa(updates))
 				h, refused := n.keyCapRefuses(kPut, msg)
 				if refused {
 					t.Fatalf("the key cap refused update %d", updates)
@@ -125,7 +126,7 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 				if n.tablesFull(&h) {
 					break
 				}
-				putValue(t, st, l, fmt.Sprintf("/hot/%04d", updates%hot), fmt.Sprint(updates))
+				putValue(t, st, l, fmt.Sprintf("/hot/%04d", updates%hot), strconv.Itoa(updates))
 				if updates > 10_000_000 {
 					t.Fatal("ten million updates did not reach the line")
 				}
