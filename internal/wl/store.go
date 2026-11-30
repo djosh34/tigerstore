@@ -142,6 +142,11 @@ type store struct {
 	// when they came, oldest first (keepFetched, trimFetched).
 	fetchedBytes int64
 	fetchedOrder []fetchedAt
+	// pins counts, by place, the ranges that wait for a value fetched or
+	// being fetched, and pinnedBytes their values' bytes: a pinned value is
+	// kept until every range that waits for it was served (#913).
+	pins        map[int64]int
+	pinnedBytes int64
 	// bad is the first value read back that did not match its checksum:
 	// the loop stops on it, and no read serves it (#708).
 	bad error
