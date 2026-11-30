@@ -152,8 +152,10 @@ func TestUpdatesStopAtTheTablesLine(t *testing.T) {
 
 // The tables' alarm clears after a compaction and a disarm (#1034), as
 // etcd's quota alarm does: a node of one member filled with history
-// until NOSPACE, then compacted at its revision, its alarm disarmed, and
-// an update is taken; its alarm stays down.
+// until NOSPACE. Disarmed with its tables still at the line, the next
+// update is refused and the alarm is up again. Compacted at its revision
+// and disarmed once, an update is taken once the trim ends, and the alarm
+// stays down.
 func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a node's tables with history: some 250,000 updates")
@@ -168,7 +170,26 @@ func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 	if refused != 64 {
 		t.Fatalf("%d of 64 clients were refused NOSPACE, after %d updates", refused, taken)
 	}
-	// A read takes the revision: writes are refused.
+	disarm := &clientv3.AlarmMember{MemberID: tc.ids[0], Alarm: pb.AlarmType_NOSPACE}
+	// Disarmed with the tables still at the line, the next update is
+	// refused, and the alarm is up again, as etcd's is at its next write
+	// over the quota.
+	if _, err := cli.AlarmDisarm(ctx, disarm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cli.Put(ctx, "/hist/0000", "still full"); !refusedNoSpace(err) {
+		t.Fatalf("an update after a disarm with the tables still at the line: %v, want NOSPACE", err)
+	}
+	alarms, err := cli.AlarmList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasNoSpace(alarms.Alarms, tc.ids[0]) {
+		t.Fatalf("after a disarm with the tables still at the line and an update refused, the alarms are %v, want the node's NOSPACE", alarms.Alarms)
+	}
+	// A compaction, then one disarm. Until the trim ends, an update is
+	// refused at admission with no alarm raised (refuseTables); then it is
+	// taken.
 	r, err := cli.Get(ctx, "/hist/0000")
 	if err != nil {
 		t.Fatal(err)
@@ -176,13 +197,12 @@ func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 	if _, err := cli.Compact(ctx, r.Header.Revision); err != nil {
 		t.Fatalf("a compaction under NOSPACE: %v", err)
 	}
-	disarm := &clientv3.AlarmMember{MemberID: tc.ids[0], Alarm: pb.AlarmType_NOSPACE}
+	if _, err := cli.AlarmDisarm(ctx, disarm); err != nil {
+		t.Fatal(err)
+	}
 	tries, until := 0, time.Now().Add(15*time.Second)
 	for {
 		tries++
-		if _, err := cli.AlarmDisarm(ctx, disarm); err != nil {
-			t.Fatal(err)
-		}
 		_, err := cli.Put(ctx, "/hist/0000", "after")
 		if err == nil {
 			break
@@ -191,7 +211,7 @@ func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 			t.Fatal(err)
 		}
 		if time.Now().After(until) {
-			t.Fatalf("an update still refused 15 s after the compaction, disarmed %d times", tries)
+			t.Fatalf("an update still refused 15 s after the compaction and the disarm (%d tries)", tries)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -200,27 +220,23 @@ func TestTheTablesAlarmClearsAfterCompactAndDisarm(t *testing.T) {
 			t.Fatalf("update %d after the disarm: %v", i, err)
 		}
 	}
-	alarms, err := cli.AlarmList(ctx)
-	if err != nil {
+	if alarms, err = cli.AlarmList(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if len(alarms.Alarms) != 0 {
-		t.Fatalf("after the compaction, the disarm and 100 updates, the alarms are %v, want none", alarms.Alarms)
+		t.Fatalf("after the compaction, one disarm and 100 updates, the alarms are %v, want none", alarms.Alarms)
 	}
-	t.Logf("%d updates filled the tables; an update was taken after the compaction at disarm %d", taken, tries)
+	t.Logf("%d updates filled the tables; after the compaction and one disarm, an update was taken at try %d", taken, tries)
 }
 
-// A member with a smaller budget than the others raises NOSPACE for the
-// cluster (#1034): three members, the third at the least budget of a
+// The members admit against the least line of those that announced a
+// budget (#1034): three members, the third at the least budget of a
 // cluster of three and the others at twice it, and 64 clients updating
-// through the first two alone. The third admits none of the writes, so
-// only its check after each apply sees its tables pass its line: its
-// alarm, through the log, stops the writes the others admit, and its
-// announced budget holds their admissions to its line. What the writes in
-// flight then took its tables past the line by is logged: tablesMargin
-// keeps room for it, and the slab's limit at the member's buffers' worst
-// stays positive.
-func TestASmallerMemberRaisesNoSpaceForTheCluster(t *testing.T) {
+// through the first two alone. Their admissions hold the history of the
+// writes not yet applied to the third's line, and stop there: what the
+// two admitting at once took its tables past the line by is logged, and
+// the slab's limit at its buffers' worst stays positive.
+func TestTheMembersAdmitAtTheSmallestMembersLine(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a member's tables with history: some 500,000 updates")
 	}
@@ -264,6 +280,145 @@ func TestASmallerMemberRaisesNoSpaceForTheCluster(t *testing.T) {
 	}
 	if worst < 0 {
 		t.Fatalf("the third member's slab's limit at its buffers' worst is %d bytes", worst)
+	}
+}
+
+// A member's own check raises its alarm for the cluster (#1034): three
+// members, the third's own line (Config.TablesLine) 4 MiB below the line
+// of the budget it announces, which the others admit against, and 64
+// clients updating through the first two alone. Nothing the others
+// check stops them before the third's line: its own check after each
+// apply raises its alarm, which it proposed itself, and the writes stop
+// short of the line they admit against. As for a member whose budget is
+// not announced, as during an upgrade, or one the others admit past.
+func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
+	if testing.Short() {
+		t.Skip("fills a member's tables with history: some 500,000 updates")
+	}
+	small := leastBudget(startFollowers(3, false))
+	own := tablesLineOf(small) - 4<<20
+	var third atomic.Pointer[node]
+	testLoops = func(id uint64, l *loop) {
+		if id == 3 {
+			third.Store(l.n)
+		}
+	}
+	t.Cleanup(func() { testLoops = nil })
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
+		tc.budget = small
+		tc.config = func(cfg *Config) {
+			if cfg.ID == 3 {
+				cfg.TablesLine = own
+			}
+		}
+	})
+	clis := []*clientv3.Client{tc.clientOf(t, tc.endpoints[0]), tc.clientOf(t, tc.endpoints[1])}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	putHistKeys(ctx, t, clis[0])
+	taken, refused := updateUntilNoSpace(ctx, t, clis, 3*tablesLineOf(small)/histEntBytes)
+	alarms, err := clis[0].AlarmList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := third.Load()
+	tc.stop(t)
+	tables, asked := n.st.tableBytes(), n.noSpaceAsked
+	t.Logf("the third member's own line %d bytes, the others' %d: %d updates taken through the others, %d of 64 clients refused; its tables at %d bytes (%+d past its own line); it asked for its alarm at index %d",
+		own, tablesLineOf(small), taken, refused, tables, tables-own, asked)
+	if refused != 64 {
+		t.Fatalf("%d of 64 clients were refused NOSPACE, after %d updates", refused, taken)
+	}
+	if !hasNoSpace(alarms.Alarms, 3) {
+		t.Fatalf("the alarms are %v, want the third member's NOSPACE", alarms.Alarms)
+	}
+	if asked == 0 {
+		t.Fatal("the third member never proposed its alarm: its own check did not raise it")
+	}
+	if tables >= tablesLineOf(small) {
+		t.Fatalf("the third member's tables reached %d bytes, the others' line %d: the others' admission stopped the writes, not its alarm", tables, tablesLineOf(small))
+	}
+}
+
+// How far past a member's line the log ahead of its alarm's entry takes
+// its tables with a slow quorum (#1034, #1038's review): three members at
+// the least budget of three, the third's own line 18 MiB below the line
+// the others admit against (Config.TablesLine), so that only its alarm
+// stops the writes, every log's write slowed to 20 ms, and 2,048 clients
+// through the first two each with a Txn of 64 updates in flight. What
+// the uncommitted proposals hold at most is budget/16 of log, at about
+// 29 bytes an update here, each 56 bytes of history; what the writes in
+// flight took the tables past the line by is logged.
+func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a slow quorum and 2,048 clients")
+	}
+	testLogWriteDelay.Store(int64(20 * time.Millisecond))
+	t.Cleanup(func() { testLogWriteDelay.Store(0) })
+	small := leastBudget(startFollowers(3, false))
+	own := int64(12 << 20) // past an empty store's 8 MiB hash index
+	var third atomic.Pointer[node]
+	testLoops = func(id uint64, l *loop) {
+		if id == 3 {
+			third.Store(l.n)
+		}
+	}
+	t.Cleanup(func() { testLoops = nil })
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
+		tc.budget = small
+		tc.config = func(cfg *Config) {
+			if cfg.ID == 3 {
+				cfg.TablesLine = own
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	var clis []*clientv3.Client
+	for i := range 32 {
+		clis = append(clis, tc.clientOf(t, tc.endpoints[i%2]))
+	}
+	putHistKeys(ctx, t, clis[0])
+	const clients, ops = 2048, 64
+	var taken, refused atomic.Int64
+	var wg sync.WaitGroup
+	for g := range clients {
+		cli := clis[g%len(clis)]
+		wg.Go(func() {
+			for i := 0; ctx.Err() == nil; i++ {
+				from := (g*ops + i*7) % histKeys
+				var puts []clientv3.Op
+				for k := range ops {
+					puts = append(puts, clientv3.OpPut(fmt.Sprintf("/hist/%04d", (from+k)%histKeys), "0123456789"))
+				}
+				_, err := cli.Txn(ctx).Then(puts...).Commit()
+				switch {
+				case err == nil:
+					taken.Add(ops)
+				case refusedNoSpace(err):
+					refused.Add(1)
+					return
+				case strings.Contains(err.Error(), "too many requests"):
+					time.Sleep(10 * time.Millisecond)
+				default:
+					t.Errorf("client %d's Txn %d: %v", g, i, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	n := third.Load()
+	tc.stop(t)
+	tables := n.st.tableBytes()
+	window := small / 16
+	t.Logf("budget %d MiB, the third member's own line %d bytes, the others' %d: %d updates taken, %d of %d clients refused; its tables at %d bytes, %+d past its own line; the uncommitted window is %d bytes of log, some %d bytes of history at 29 bytes an update",
+		small>>20, own, tablesLineOf(small), taken.Load(), refused.Load(), clients, tables, tables-own, window, window/29*histEntBytes)
+	if refused.Load() != clients {
+		t.Fatalf("%d of %d clients were refused NOSPACE, after %d updates", refused.Load(), clients, taken.Load())
+	}
+	if tables >= tablesLineOf(small) {
+		t.Fatalf("the third member's tables reached %d bytes, the others' line %d: the measure is cut short there, not at the log ahead of the alarm", tables, tablesLineOf(small))
 	}
 }
 
