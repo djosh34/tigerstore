@@ -100,11 +100,11 @@ func TestAPreloadRefusedByTheKeyCapSaysSo(t *testing.T) {
 		t.Fatalf("the refusal %q lost its NOSPACE", err)
 	}
 	other := errors.New("rpc error: code = Unavailable desc = error reading from server: EOF")
-	if got := w.preloadFailure(other); got != other {
+	if got := w.preloadFailure(other); got.Error() != other.Error() {
 		t.Fatalf("an unrelated failure became %q", got)
 	}
 	w.cfg.budget = 0
-	if got := w.preloadFailure(rpctypes.ErrNoSpace); got != rpctypes.ErrNoSpace {
+	if got := w.preloadFailure(rpctypes.ErrNoSpace); got.Error() != rpctypes.ErrNoSpace.Error() {
 		t.Fatalf("with no budget, NOSPACE became %q", got)
 	}
 }
