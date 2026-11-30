@@ -165,6 +165,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 	}
 	st.log = old.log
 	st.goLive = old.goLive
+	st.slabCap = old.slabCap
 	st.arenaMoves = old.arenaMoves
 	st.setBudget(old.budget, old.mapped)
 	if !keepOld {
