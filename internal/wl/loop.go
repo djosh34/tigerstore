@@ -1659,9 +1659,12 @@ func (l *loop) logStats() {
 		n.ring.stats.spans, n.rx.stats.spans, n.side.stats.spans, n.ring.stats.heap, n.rx.stats.heap, n.side.stats.heap,
 		n.storage.stats.letGo, n.storage.stats.reads)
 	l.logger.Printf("rings: sweeps %d; oldest held: %s / %s / %s", n.ring.stats.sweeps, n.ring.held(), n.rx.held(), n.side.held())
-	if line := n.tablesLine(); line != 0 {
+	if line := n.tablesLine(); line != 0 && n.stats.shareRefusals+n.stats.lagRefusals > 0 {
 		// The tables' line and the writes in flight held to it (#1034,
-		// #1039): the writes refused as too many requests so far.
+		// #1039): the writes refused as too many requests so far, once
+		// there are any. Logged every period, the line moved the
+		// simulator's trace pin, which takes the nodes' logs, with no
+		// write held back (#1039's ci).
 		l.logger.Printf("tables: %d MB of a line of %d MB; in flight %d KB of %d KB allowed, backlog %d pushes; refused as too many requests: in flight %d, apply lag %d",
 			n.st.tableBytes()>>20, line>>20, n.heldInFlight()>>10, n.inFlightAllowance()>>10, n.backlogPushes(), n.stats.shareRefusals, n.stats.lagRefusals)
 	}
