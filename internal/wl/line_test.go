@@ -68,7 +68,7 @@ func TestTheSlabsTopStaysWithinTheBudget(t *testing.T) {
 	st.setBudget(budget, sizeFor(budget).mapped())
 	value := strings.Repeat("v", 64<<10)
 	// To the limit, less two values: each apply lets records go past it.
-	for i := 0; int64(st.slab.used)+2*int64(len(value)) < st.limit; i++ {
+	for i := 0; st.slab.used+2*int64(len(value)) < st.limit; i++ {
 		if i > 4096 {
 			t.Fatalf("%d values did not fill the slab to its limit %d: %d used", i, st.limit, st.slab.used)
 		}
