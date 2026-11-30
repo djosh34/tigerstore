@@ -243,10 +243,15 @@ func (n *node) appendNow(m *pb.Message) error {
 		return err
 	}
 	n.nameEntries(ents, spanStored)
+	n.noteBacklog(ents)
 	if st != nil {
 		n.term = st.GetTerm()
 		n.commit = st.GetCommit()
 		n.storage.setHardState(st)
+		// The history committed and not yet applied counts ahead: a
+		// node that lags in applying raises its alarm as the crossing is
+		// committed (inflight.go).
+		n.checkTables()
 	}
 	if skip {
 		// Its record goes durable with the next sync or the idle mark

@@ -332,6 +332,10 @@ type node struct {
 	recoveredLast uint64
 	// linePinned is Config.TablesLine, 0 for the quarter (tablesLine).
 	linePinned int64
+	// backlog are the entries appended and not yet applied whose batches
+	// hold puts, in order, and backlogPuts their puts (inflight.go).
+	backlog     []backlogEnt
+	backlogPuts int64
 	// recoveredCommit is the commit index the start recovered: the
 	// applies up to it replay the log (checkTables).
 	recoveredCommit uint64
@@ -536,6 +540,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.applyLags() {
+			n.reject(c, s, errTooManyRequests)
+			return nil
+		}
 		if !n.quotaLeft(kTxn, msg) {
 			n.refuseNoSpace(c, s)
 			return nil
@@ -547,6 +555,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		if n.tablesFull(&h) {
 			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h.bytes) {
+			n.reject(c, s, errTooManyRequests)
 			return nil
 		}
 		if n.ringRefuses(c, s, msg) {
@@ -564,6 +576,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.applyLags() {
+			n.reject(c, s, errTooManyRequests)
+			return nil
+		}
 		if !n.quotaLeft(s.kind, msg) {
 			n.refuseNoSpace(c, s)
 			return nil
@@ -575,6 +591,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		if n.tablesFull(&h) {
 			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h.bytes) {
+			n.reject(c, s, errTooManyRequests)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {

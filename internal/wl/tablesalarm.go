@@ -77,15 +77,19 @@ func (n *node) admitLine() (int64, uint64) {
 	return line, of
 }
 
-// checkTables raises this member's NOSPACE alarm if the store's tables
-// passed its line and no freed history entry is left to take.
+// checkTables raises this member's NOSPACE alarm if the store's tables,
+// with the history the entries committed and not yet applied push
+// (backlogPushes), pass its line and no freed history entry is left to
+// take. It runs as the commit advances too, so a node that lags in
+// applying raises its alarm as the crossing is committed (inflight.go).
 func (n *node) checkTables() {
 	st := n.st
 	line := n.tablesLine()
 	if line == 0 || n.applied < n.recoveredCommit || st.trimming {
 		return
 	}
-	if st.tableBytes() > line && st.nfree == 0 {
+	pushes := n.backlogPushes()
+	if st.tablesAfter(0, pushes, 0) > line && int64(st.nfree) <= pushes {
 		n.raiseNoSpace()
 	}
 }
