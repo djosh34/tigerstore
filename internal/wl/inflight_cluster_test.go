@@ -3,6 +3,7 @@ package wl
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,10 +217,88 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 	held := sampleHeld(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
+	// SCRATCH (#1042): every member's outcome of every batch.
+	var releasedAt atomic.Uint64
+	var logMu sync.Mutex
+	applyLog := map[uint64][]scratchApply{}
+	logFn := func(id uint64, r scratchApply) {
+		logMu.Lock()
+		applyLog[id] = append(applyLog[id], r)
+		logMu.Unlock()
+	}
+	scratchApplyLog.Store(&logFn)
+	holdFn := func(msg string) { t.Logf("SCRATCH %s", msg) }
+	scratchHoldLog.Store(&holdFn)
+	t.Cleanup(func() { scratchHoldLog.Store(nil) })
+	t.Cleanup(func() { scratchApplyLog.Store(nil) })
+	defer func() {
+		logMu.Lock()
+		defer logMu.Unlock()
+		byIndex := func(id uint64) map[uint64]scratchApply {
+			m := map[uint64]scratchApply{}
+			for _, r := range applyLog[id] {
+				m[r.index] = r
+			}
+			return m
+		}
+		one, three := byIndex(1), byIndex(3)
+		var first uint64
+		for _, r := range applyLog[1] {
+			if o, ok := three[r.index]; ok && (o.ok != r.ok || o.refused != r.refused || o.alarmAtStart != r.alarmAtStart) && (first == 0 || r.index < first) {
+				first = r.index
+			}
+		}
+		var alarmAt [4]uint64
+		for id := uint64(1); id <= 3; id++ {
+			for _, r := range applyLog[id] {
+				if r.alarms > 0 && alarmAt[id] == 0 {
+					alarmAt[id] = r.index
+				}
+			}
+		}
+		t.Logf("SCRATCH batches applied: %d, %d, %d; first alarm entry at %v; first index where members 1 and 3 differ: %d", len(applyLog[1]), len(applyLog[2]), len(applyLog[3]), alarmAt[1:], first)
+		var missing []uint64
+		for _, r := range applyLog[1] {
+			if _, ok := three[r.index]; !ok {
+				missing = append(missing, r.index)
+			}
+		}
+		slices.Sort(missing)
+		t.Logf("SCRATCH indexes member 1 applied and member 3 never did: %d of them: %v", len(missing), missing)
+		for _, idx := range missing {
+			t.Logf("SCRATCH missing index %d on member 1: %+v", idx, one[idx])
+		}
+		t.Logf("SCRATCH member 3's applies released at its applied index %d", releasedAt.Load())
+		// Member 3's batches in order, around the first missing one.
+		if len(missing) > 0 {
+			for k, r := range applyLog[3] {
+				if r.index+3 >= missing[0] && r.index <= missing[len(missing)-1]+3 {
+					t.Logf("SCRATCH member 3's batch %d in order: index %d", k, r.index)
+				}
+			}
+		}
+		if first != 0 {
+			for i := first - 3; i <= first+3; i++ {
+				t.Logf("SCRATCH index %d: member 1 %+v; member 3 %+v", i, one[i], three[i])
+			}
+			// How the differences add up.
+			var d1, d3 int
+			for idx, r := range one {
+				if o, ok := three[idx]; ok {
+					d1 += r.ok
+					d3 += o.ok
+				}
+			}
+			t.Logf("SCRATCH ops applied over the indexes both applied: member 1 %d, member 3 %d", d1, d3)
+		}
+	}()
 	tc, clis, nodes, own, theirs := slowQuorum(t, ctx, true)
 	holding.Store(true)
 	clients, ops := floodClients(), 128
 	f := slowFlood(ctx, t, clis, clients, ops)
+	if m := nodes[2].Load(); m != nil {
+		releasedAt.Store(m.applied)
+	}
 	holding.Store(false)
 	// A linearizable read through the third waits until it applied what
 	// was committed.
@@ -237,6 +316,60 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 	}
 	n := nodes[2].Load()
 	tc.stop(t)
+	// SCRATCH (#1042): each member's store, its content and its layout.
+	for i, p := range nodes {
+		m := p.Load()
+		st := m.st
+		var sum uint64
+		for id := range st.keys {
+			k := &st.keys[id]
+			if k.create == 0 {
+				continue
+			}
+			// Summed key by key, so that the order of the key ids, which
+			// a snapshot's rebuild may change, does not count.
+			var h uint64 = 14695981039346656037
+			for _, b := range st.key(uint32(id)) {
+				h = (h ^ uint64(b)) * 1099511628211
+			}
+			h = (h ^ uint64(k.mod)) * 1099511628211
+			h = (h ^ uint64(k.ver)) * 1099511628211
+			h = (h ^ uint64(k.vsum)) * 1099511628211
+			sum += h
+		}
+		t.Logf("SCRATCH member %d: applied %d rev %d | live keys %d, history in use %d, live bytes %d, history bytes %d, quota size %d, content sum %x | tables %d: key entries %d (free %d), history slots %d (free %d), hash %d, key arena top %d | snapshots installed %d, checkpoints %d",
+			i+1, m.applied, st.rev, st.liveKeys, st.nhist-st.nfree, st.liveBytes, st.histBytes, st.quotaSize(), sum,
+			st.tableBytes(), st.nkeys, len(st.keyFree), st.nhist, st.nfree, len(st.hash), st.kmem.top, m.stats.snapsInstalled, m.stats.ckpts)
+	}
+	// SCRATCH (#1042): replay the third member's log alone, from the
+	// start, through the same apply code: it starts again on its data
+	// dir with the others stopped, and applies what it recovered.
+	scratchApplyLog.Store(nil)
+	testHoldApply.Store(nil)
+	liveRev, liveApplied := n.st.rev, n.applied
+	tc.startNode(t, 2)
+	var r *node
+	for last, still := uint64(0), 0; still < 20; time.Sleep(100 * time.Millisecond) {
+		r = nodes[2].Load()
+		if r == nil || r == n {
+			continue
+		}
+		if a := r.applied; a == last && a != 0 {
+			still++
+		} else {
+			last, still = a, 0
+		}
+	}
+	tc.stopNode(t, 2)
+	logMu.Lock()
+	var oneRev int64
+	for _, rec := range applyLog[1] {
+		if rec.index == r.applied {
+			oneRev = rec.rev
+		}
+	}
+	logMu.Unlock()
+	t.Logf("SCRATCH replay of the third member's log: applied %d, rev %d (live it had applied %d at rev %d); member 1 at index %d had rev %d", r.applied, r.st.rev, liveApplied, liveRev, r.applied, oneRev)
 	tables, together := n.st.tableBytes(), held.check(t)
 	t.Logf("the third member's line %d bytes, the others' %d: its applies held, %s; once applied, its tables at %d bytes, %+d past its line, against tablesMargin %d; the members held at most %d bytes in flight together",
 		own, theirs, f, tables, tables-own, int64(tablesMargin), together)

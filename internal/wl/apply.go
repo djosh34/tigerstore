@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -65,6 +66,14 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 	// The identity a kCaller op names for the write after it.
 	var caller authInfo
 	named := false
+	// SCRATCH (#1042): what this batch applied and refused, by index.
+	rec := scratchApply{index: index, alarmAtStart: n.noSpace}
+	defer func() {
+		rec.rev = n.st.rev
+		if f := scratchApplyLog.Load(); f != nil {
+			(*f)(n.id, rec)
+		}
+	}()
 	for i := range nops {
 		kind := data[p]
 		l := int(binary.LittleEndian.Uint32(data[p+1:]))
@@ -136,6 +145,17 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 		// A read-only Txn is etcd's to serve without an apply.
 		if op := applyOp(kind); op >= 0 && (kind != kTxn || n.txnWrote) {
 			applied = append(applied, appliedOp{op, err == nil})
+		}
+		switch {
+		case kind == kAlarm:
+			rec.alarms++
+		case err == nil:
+			rec.ok++
+		default:
+			rec.refused++
+			if rec.firstErr == "" {
+				rec.firstErr = err.Error()
+			}
 		}
 		if re, ok := errors.AsType[*requestError](err); ok {
 			// Every node applies the same bytes and rejects them alike.
@@ -962,3 +982,14 @@ func (n *node) writeResponses(w *msgW, ok bool, res []opRes, r0, r1 int, kvs [][
 		}
 	}
 }
+
+// SCRATCH (#1042): a batch's outcome, for the test's comparison.
+type scratchApply struct {
+	index               uint64
+	ok, refused, alarms int
+	alarmAtStart        bool
+	rev                 int64
+	firstErr            string
+}
+
+var scratchApplyLog atomic.Pointer[func(id uint64, r scratchApply)]

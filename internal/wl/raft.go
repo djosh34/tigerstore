@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"log"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -51,6 +53,30 @@ func (n *node) ready() error {
 	if f := testHoldApply.Load(); len(n.heldApplies) > 0 && (f == nil || !(*f)(n)) {
 		held := n.heldApplies
 		n.heldApplies = nil
+		// SCRATCH (#1042): which held entries' bytes changed while held.
+		var ents, changed, notBatch int
+		var firstChanged uint64
+		scratchHeldMu.Lock()
+		for _, m := range held {
+			sums := scratchHeld[m]
+			delete(scratchHeld, m)
+			for i, e := range m.GetEntries() {
+				ents++
+				if i < len(sums) && crc32.ChecksumIEEE(e.GetData()) != sums[i] {
+					changed++
+					if firstChanged == 0 {
+						firstChanged = e.GetIndex()
+					}
+					if len(e.GetData()) > 0 && !isBatch(e.GetData()) {
+						notBatch++
+					}
+				}
+			}
+		}
+		scratchHeldMu.Unlock()
+		if f := scratchHoldLog.Load(); f != nil {
+			(*f)(fmt.Sprintf("node %d released %d held applies, %d entries: %d changed while held (first at index %d), %d of them no longer a batch", n.id, len(held), ents, changed, firstChanged, notBatch))
+		}
 		for _, m := range held {
 			if err := n.storageApply(m); err != nil {
 				return err
@@ -428,6 +454,14 @@ var testHoldApply atomic.Pointer[func(n *node) bool]
 func (n *node) storageApply(m *pb.Message) error {
 	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
 		n.heldApplies = append(n.heldApplies, m)
+		// SCRATCH (#1042): the held entries' bytes as they were held.
+		var sums []uint32
+		for _, e := range m.GetEntries() {
+			sums = append(sums, crc32.ChecksumIEEE(e.GetData()))
+		}
+		scratchHeldMu.Lock()
+		scratchHeld[m] = sums
+		scratchHeldMu.Unlock()
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
@@ -1151,3 +1185,10 @@ func (n *node) rxCopy(p []byte, s span) []byte {
 // dropBatches, from WL_DROP_BATCHES, loses some follower batches on the way
 // to the other peers, to test that the leader then carries them.
 var dropBatches = os.Getenv("WL_DROP_BATCHES") != ""
+
+// SCRATCH (#1042): the held entries' checksums, and where to report.
+var (
+	scratchHeldMu  sync.Mutex
+	scratchHeld    = map[*pb.Message][]uint32{}
+	scratchHoldLog atomic.Pointer[func(string)]
+)
