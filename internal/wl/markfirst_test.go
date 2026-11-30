@@ -280,7 +280,19 @@ func TestARunsFirstSyncClaimsTheLogItsStartRead(t *testing.T) {
 	r := w.offs[0] - walEntHdr
 	fillToStage(t, w, 3)
 	syncWAL(t, w)
+	hole := w.hole
 	w.close()
+	if hole < 0 {
+		t.Fatal("run 2's last sync left no place for its mark")
+	}
+	// The close leaves the mark's place zeroed: the mark a crash lost. A
+	// stop that wrote it would leave this test showing nothing (#1017's
+	// review).
+	for _, c := range diskBytes(t, dir, hole, markLen) {
+		if c != 0 {
+			t.Fatalf("run 2's close wrote at %d, the place of its last sync's mark: want it zeroed, as a crash leaves it", hole)
+		}
+	}
 	// Run 3: a sync of a whole stage, then one more.
 	w = open(3)
 	fillToStage(t, w, 1000)
