@@ -174,11 +174,18 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	for _, b := range *rings.Load() {
 		ringsResident += residentOf(t, b)
 	}
-	mem, err := unix.Mmap(-1, 0, int(mapped-ringsResident), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
-	if err != nil {
-		t.Fatal(err)
+	// A run whose writes went round the rings has them, and the stage,
+	// resident whole: nothing of the mapped memory is left to map, and a
+	// mapping of no bytes is refused (EINVAL, a dispatched ci's runner on
+	// #1036 and #1039).
+	var mem []byte
+	if rest := mapped - ringsResident; rest > 0 {
+		var err error
+		if mem, err = unix.Mmap(-1, 0, int(rest), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON); err != nil {
+			t.Fatalf("mapping the %d bytes of the buffers' %d mapped that are not resident: %v", rest, mapped, err)
+		}
+		defer func() { _ = unix.Munmap(mem) }()
 	}
-	defer func() { _ = unix.Munmap(mem) }()
 	for i := 0; i < len(mem); i += pageSize {
 		mem[i] = 1
 	}
