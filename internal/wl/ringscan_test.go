@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
@@ -218,10 +219,12 @@ func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
 			break
 		}
 	}
-	before := w.off
+	// What was durable before the kick: the helper may make more durable
+	// before the check below reads it (#977's review).
+	before, done := w.off, w.done.Load()
 	w.kick()
-	if w.off != before+markLen || w.claimed != w.done.Load() {
-		t.Fatalf("the sync of a full stage wrote %d bytes after the records, claimed %d of %d durable; want its mark, %d bytes", w.off-before, w.claimed, w.done.Load(), markLen)
+	if w.off != before+markLen || w.claimed != done {
+		t.Fatalf("the sync of a full stage wrote %d bytes after the records, claimed %d of %d durable; want its mark, %d bytes", w.off-before, w.claimed, done, markLen)
 	}
 	syncWAL(t, w)
 }
@@ -270,11 +273,18 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 		}
 	}
 	syncWAL(t, w)
-	w.close()
-	files, err := filepath.Glob(filepath.Join(dir, "*.seg"))
-	if err != nil {
-		t.Fatal(err)
+	// The segments ahead are made off the helper: wait for them before
+	// the close stops it (#977's review).
+	var files []string
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if files, err = filepath.Glob(filepath.Join(dir, "*.seg")); err != nil {
+			t.Fatal(err)
+		}
+		if len(files) >= 3 || time.Now().After(deadline) {
+			break
+		}
 	}
+	w.close()
 	if len(files) < 3 {
 		t.Fatalf("the ring has %d segments made, want the one written and the two made ahead", len(files))
 	}
@@ -367,7 +377,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	}
 	w.close()
 	markRoom, markFirst = markLen, true
-	if got := readMarked(sysEnv{}, dir, 2); got != (ringBound{0, 0}) {
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != (ringBound{0, 0}) {
 		t.Fatalf("the marked file says %+v, want this binary wrote from 0, run 1's", got)
 	}
 	read, write := segs(t, dir)
@@ -460,7 +470,7 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	}
 	syncWAL(t, w)
 	w.close()
-	if got := readMarked(sysEnv{}, dir, 2); got != (ringBound{from, from}) {
+	if got, err := readMarked(sysEnv{}, dir, 2); err != nil || got != (ringBound{from, from}) {
 		t.Fatalf("the marked file says %+v, want this binary wrote from %d", got, from)
 	}
 	read, write := segs(t, dir)

@@ -39,7 +39,7 @@ func (n *node) memStats() memStats {
 		slabTop:  int64(st.slab.top),
 		slabUsed: st.slab.used,
 		tree:     st.tree.bytes(),
-		ch:       int64(cap(st.changes)) * int64(unsafe.Sizeof(change{})),
+		ch:       st.changesHeld(),
 	}
 	for _, x := range n.socks {
 		if s := sockOf(x); s != nil {

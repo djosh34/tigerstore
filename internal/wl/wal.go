@@ -292,7 +292,9 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	}
 	bound := fullScan
 	if info != nil && run > 0 {
-		bound = readMarked(sys, dir, run)
+		if bound, err = readMarked(sys, dir, run); err != nil {
+			return nil, fmt.Errorf("read the log's marked file: %w", err)
+		}
 	}
 	end, err := scanWALBounded(sys, dir, from, bound, fn)
 	if err != nil {
@@ -1316,9 +1318,16 @@ func openSeg(sys sysEnv, dir string, k int64) (*segFile, error) {
 // in buf, which it reuses, each with where it starts in the segment, until
 // fn returns false or the segment ends.
 func (s *segFile) chunks(at int64, buf []byte, fn func(p []byte, at int64) bool) error {
-	p := buf[:min(int64(len(buf)), max(s.size-at, 0))]
-	for at < s.size {
-		n := min(int64(len(p)), s.size-at)
+	return s.chunksTo(at, s.size, buf, fn)
+}
+
+// chunksTo is chunks, reading nothing at or past stop: a read past what
+// its caller checks could only fail it (#977's review).
+func (s *segFile) chunksTo(at, stop int64, buf []byte, fn func(p []byte, at int64) bool) error {
+	stop = min(stop, s.size)
+	p := buf[:min(int64(len(buf)), max(stop-at, 0))]
+	for at < stop {
+		n := min(int64(len(p)), stop-at)
 		if _, err := s.f.ReadAt(p[:n], at); err != nil {
 			return fmt.Errorf("read the log at %d: %w", at, err)
 		}
@@ -1394,8 +1403,7 @@ func scanWALBounded(sys sysEnv, dir string, from int64, bounded ringBound, fn fu
 				// The log ends before where its checkpoint left it: what
 				// lay between was older than the checkpoint and not yet
 				// durable.
-				_ = seg.close()
-				return from, nil
+				return from, seg.close()
 			}
 			at = from % segSize
 		}
@@ -1461,7 +1469,9 @@ func scanWALBounded(sys sysEnv, dir string, from int64, bounded ringBound, fn fu
 					err = damaged(sys, dir, k, short, off, buf)
 				}
 			}
-			_ = seg.close()
+			if cerr := seg.close(); err == nil {
+				err = cerr
+			}
 			if err == nil && heldOff >= 0 && tornRecord(buf) {
 				// Planted (B04b): the record before a torn tail is cut
 				// too.

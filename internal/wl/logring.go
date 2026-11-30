@@ -446,7 +446,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, bounded ringBound, b []by
 		return !found
 	}
 	base := k * segSize
-	if err := seg.chunks(at, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
+	if err := seg.chunksTo(at, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) }); err != nil || found {
 		if found {
 			return fmt.Errorf("%w: the record at log offset %d does not check, and a later sync says the log is durable past it", ErrCorruptLog, off)
 		}
@@ -461,7 +461,7 @@ func ringDamaged(sys sysEnv, dir string, k, off int64, bounded ringBound, b []by
 			return err
 		}
 		base := k * segSize
-		err = next.chunks(0, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
+		err = next.chunksTo(0, limit-base, chunk, func(p []byte, pAt int64) bool { return check(p, base+pAt) })
 		if cerr := next.close(); err == nil {
 			err = cerr
 		}
@@ -842,11 +842,19 @@ const (
 // record that does not check (ringBound): fullScan if the marked file is
 // not the run before's, or is missing or does not check. A file of
 // #977's binary bounds the log from its offset on by two stages.
-func readMarked(sys sysEnv, dir string, run uint64) ringBound {
+func readMarked(sys sysEnv, dir string, run uint64) (ringBound, error) {
 	b, err := sys.readFile(filepath.Join(dir, markedFile))
-	if err != nil || len(b) != markedV1 && len(b) != markedV2 ||
+	if errors.Is(err, os.ErrNotExist) {
+		return fullScan, nil
+	}
+	if err != nil {
+		// Not an absence: the start fails, as readRing's does (#977's
+		// review), and does not write over a file it could not read.
+		return ringBound{}, err
+	}
+	if len(b) != markedV1 && len(b) != markedV2 ||
 		crc32.Checksum(b[:len(b)-4], castagnoli) != binary.LittleEndian.Uint32(b[len(b)-4:]) {
-		return fullScan
+		return fullScan, nil
 	}
 	two, was := int64(binary.LittleEndian.Uint64(b)), binary.LittleEndian.Uint64(b[len(b)-12:])
 	one := int64(math.MaxInt64)
@@ -854,9 +862,9 @@ func readMarked(sys sysEnv, dir string, run uint64) ringBound {
 		one = int64(binary.LittleEndian.Uint64(b[8:]))
 	}
 	if was+1 != run || two < 0 || one < two {
-		return fullScan
+		return fullScan, nil
 	}
-	return ringBound{two, one}
+	return ringBound{two, one}, nil
 }
 
 // writeMarked writes the marked file of the log in dir, of the second
