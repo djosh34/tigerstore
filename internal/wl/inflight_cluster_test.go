@@ -1,0 +1,138 @@
+package wl
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	clientv3 "go.etcd.io/etcd/client/v3"
+)
+
+// shortKey is the i-th of the slow floods' keys: 4 bytes.
+func shortKey(i int) string { return fmt.Sprintf("h%03d", i%histKeys) }
+
+// slowFlood has clients, spread over clis, each keep a Txn of ops updates
+// of the short keys, with empty values, in flight until each is refused
+// NOSPACE. A refusal as too many requests is waited out. It returns the
+// updates taken, the clients refused NOSPACE, and the refusals as too
+// many requests.
+func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients, ops int) (taken, refused, busy int64) {
+	t.Helper()
+	var tk, rf, bs atomic.Int64
+	var wg sync.WaitGroup
+	for g := range clients {
+		cli := clis[g%len(clis)]
+		wg.Go(func() {
+			for i := 0; ctx.Err() == nil; i++ {
+				from := g*ops + i*7
+				puts := make([]clientv3.Op, 0, ops)
+				for k := range ops {
+					puts = append(puts, clientv3.OpPut(shortKey(from+k), ""))
+				}
+				_, err := cli.Txn(ctx).Then(puts...).Commit()
+				switch {
+				case err == nil:
+					tk.Add(int64(ops))
+				case refusedNoSpace(err):
+					rf.Add(1)
+					return
+				case strings.Contains(err.Error(), "too many requests"):
+					bs.Add(1)
+					time.Sleep(10 * time.Millisecond)
+				default:
+					t.Errorf("client %d's Txn %d: %v", g, i, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return tk.Load(), rf.Load(), bs.Load()
+}
+
+// A member that lags in applying raises its alarm as the crossing of its
+// line is committed, so the log ahead of its alarm's entry stays within
+// the margin (#1038's ruling on the margin): three members at the least
+// budget of three, the third's own line 21 MiB below the line the others
+// admit against (Config.TablesLine), so that only its alarm stops the
+// writes, and its applies held while 4,096 clients through the first two
+// each keep a Txn of 128 updates of 4-byte keys with empty values in
+// flight, every log's write slowed to 20 ms. Its tables, once it applied
+// what was committed, stay within tablesMargin of its line. Before, its
+// check ran only after its applies: the others' writes ran to their own
+// line, 21 MiB past its own, before anything stopped them.
+func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a slow quorum, a lagging member and 4,096 clients")
+	}
+	testLogWriteDelay.Store(int64(20 * time.Millisecond))
+	t.Cleanup(func() { testLogWriteDelay.Store(0) })
+	var holding atomic.Bool
+	hold := func(n *node) bool { return n.id == 3 && holding.Load() }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+	small := leastBudget(startFollowers(3, false))
+	own := int64(9 << 20) // just past an empty store's 8 MiB hash index and 1,000 keys
+	var third atomic.Pointer[node]
+	testLoops = func(id uint64, l *loop) {
+		if id == 3 {
+			third.Store(l.n)
+		}
+	}
+	t.Cleanup(func() { testLoops = nil })
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
+		tc.budget = small
+		tc.config = func(cfg *Config) {
+			if cfg.ID == 3 {
+				cfg.TablesLine = own
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	var clis []*clientv3.Client
+	for i := range 64 {
+		clis = append(clis, tc.clientOf(t, tc.endpoints[i%2]))
+	}
+	for i := range histKeys {
+		if _, err := clis[0].Put(ctx, shortKey(i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holding.Store(true)
+	const clients, ops = 4096, 128
+	taken, refused, busy := slowFlood(ctx, t, clis, clients, ops)
+	holding.Store(false)
+	// A linearizable read through the third waits until it applied what
+	// was committed.
+	third3 := tc.rawClient(t, tc.endpoints[2])
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := third3.Get(ctx, shortKey(0)); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the third member never served a read after its applies went on: %v", err)
+		}
+	}
+	alarms, err := clis[0].AlarmList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := third.Load()
+	tc.stop(t)
+	tables := n.st.tableBytes()
+	t.Logf("budget %d MiB, the third member's own line %d bytes, the others' %d: its applies held, %d updates taken, %d of %d clients refused NOSPACE, %d refusals of too many requests; once applied, its tables at %d bytes, %+d past its own line, against tablesMargin %d",
+		small>>20, own, tablesLineOf(small), taken, refused, clients, busy, tables, tables-own, int64(tablesMargin))
+	if refused != clients {
+		t.Fatalf("%d of %d clients were refused NOSPACE, after %d updates", refused, clients, taken)
+	}
+	if !hasNoSpace(alarms.Alarms, 3) {
+		t.Fatalf("the alarms are %v, want the third member's NOSPACE", alarms.Alarms)
+	}
+	if over := tables - own; over > tablesMargin {
+		t.Fatalf("the log ahead of the lagging member's alarm took its tables %d bytes past its line, past tablesMargin %d", over, int64(tablesMargin))
+	}
+}

@@ -350,9 +350,8 @@ func TestAMembersOwnCheckRaisesItsNoSpaceForTheCluster(t *testing.T) {
 // of 4 bytes with empty values: the least log an update takes, some 15
 // bytes, each 56 bytes of history. The uncommitted proposals hold at most
 // budget/16 of log. What the writes in flight took the tables past the
-// line by is logged: 12.55 MiB at 137 MiB, past tablesMargin, which holds
-// the path where every budget is announced (#1038's margin, for the
-// manager's ruling).
+// line by is logged, and held within tablesMargin by each member's share
+// of writes in flight (inflight.go): 12.55 MiB at 137 MiB before.
 func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a slow quorum and 4,096 clients")
@@ -429,6 +428,9 @@ func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	}
 	if tables >= tablesLineOf(small) {
 		t.Fatalf("the third member's tables reached %d bytes, the others' line %d: the measure is cut short there, not at the log ahead of the alarm", tables, tablesLineOf(small))
+	}
+	if over := tables - own; over > tablesMargin {
+		t.Fatalf("the log ahead of the alarm took the tables %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
 	}
 }
 
