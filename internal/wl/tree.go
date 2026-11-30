@@ -154,6 +154,7 @@ func (t *tree) ensure(path []byte) (uint32, error) {
 		d = uint32(len(t.dirs))
 		t.dirs = append(t.dirs, e)
 	}
+	t.st.arenaAlloc(poff, d|arenaDir)
 	t.put(path, d)
 	pl := t.dirs[parent].plen
 	t.insertChild(parent, path[pl:], d|dirBit)

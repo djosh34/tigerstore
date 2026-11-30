@@ -90,6 +90,8 @@ type store struct {
 	seed    maphash.Seed
 
 	kmem *slab // key bytes and directory paths (arena.go)
+	// amove is the key arena's move down in progress, if any (arenaMove).
+	amove *arenaMove
 	// arenaMoves counts the times the arena was moved down (moveArena),
 	// carried across a snapshot's install.
 	arenaMoves uint64
@@ -288,6 +290,7 @@ func (st *store) intern(key []byte) (uint32, error) {
 	}
 	copy(st.kmem.mem[koff:], key)
 	st.keys[id] = keyEnt{koff: koff, klen: uint32(len(key)), dir: noDir}
+	st.arenaAlloc(koff, id)
 	putEntry(st.hash, maphash.Bytes(st.seed, key), id)
 	return id, nil
 }
@@ -641,7 +644,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
 	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.top) + int64(st.slab.top)
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves

@@ -11,4 +11,4 @@ func unixMunmap([]byte) error { return nil }
 // the pages read as zeros after.
 const pageSize = 4096
 
-func dropPages(b []byte) { clear(b) }
+func dropPages(b []byte) bool { clear(b); return true }

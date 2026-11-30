@@ -135,6 +135,9 @@ func TestTheArenaMovesDownAndGivesItsRoomBack(t *testing.T) {
 	}
 	delAndCompact(t, st, n, keep)
 	st.endApply()
+	for st.amove != nil {
+		st.stepArena()
+	}
 	if st.arenaMoves == moved {
 		t.Fatalf("the arena did not move: %d of its %d bytes in use", st.kmem.used, st.kmem.top)
 	}
@@ -180,14 +183,31 @@ func TestTheArenaStaysWhileLittleOfItIsFree(t *testing.T) {
 // the catch-up and the range keep key ids across turns, not slices of the
 // arena.
 func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
+	// A move of a few slots a turn: it goes on over many of the range's and
+	// the catch-up's turns (stepArena).
+	wasStep := arenaStep
+	arenaStep = 32
+	t.Cleanup(func() { arenaStep = wasStep })
 	loopOf := watchLoops(t)
-	tc := newTestClusterOf(t, 1, nil)
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = leastBudget(startFollowers(1, false)) })
 	c := tc.clientOf(t, tc.endpoints[0])
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	const keys = 3000 // of 1 KiB, 3 MB a reply: past one message (oneShot)
-	key := func(i int) string { return fmt.Sprintf("/range/%04d", i) }
-	value := func(i int, round string) string { return fmt.Sprintf("%04d%s", i, round) + strings.Repeat("v", 1020) }
+	// Three times one message (oneShot) of 1 KiB values: the reply goes in
+	// pieces, and the catch-up over several turns.
+	var oneShot int64
+	{
+		got := make(chan int64, 1)
+		l := loopOf(tc.ids[0])
+		l.post(func() error { got <- l.n.oneShot(); return nil })
+		oneShot = <-got
+	}
+	keys := int(3 * oneShot / 1024)
+	if keys > 60000 {
+		t.Fatalf("one message is %d bytes at the least budget: %d keys of 1 KiB to pass it thrice", oneShot, keys)
+	}
+	key := func(i int) string { return fmt.Sprintf("/range/%06d", i) }
+	value := func(i int, round string) string { return fmt.Sprintf("%06d%s", i, round) + strings.Repeat("v", 1018) }
 	// Two sets of holes among the keys, one for each forced move: each a
 	// sixth of the arena or less when it is freed, under compactArena's
 	// quarter, so only the forced moves move it.
@@ -196,12 +216,12 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i%4 == 0 {
-			if _, err := c.Put(ctx, fmt.Sprintf("/hole/a/%04d", i), "h"); err != nil {
+			if _, err := c.Put(ctx, fmt.Sprintf("/hole/a/%06d", i), "h"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if i%4 == 2 {
-			if _, err := c.Put(ctx, fmt.Sprintf("/hole/b/%04d", i), "h"); err != nil {
+			if _, err := c.Put(ctx, fmt.Sprintf("/hole/b/%06d", i), "h"); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -224,20 +244,60 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 		}
 	}
 	l := loopOf(tc.ids[0])
-	move := func(t *testing.T) {
+	// move starts a move of the arena once ready says the reply or the
+	// catch-up has sent part of what it sends, with more to come; the loop
+	// then steps it, a few slots a turn, while they go on. done waits for
+	// its end and checks the arena moved down.
+	type started struct{ top int }
+	move := func(t *testing.T, ready func(n *node) bool) started {
 		t.Helper()
-		got := make(chan [3]uint64, 1)
-		l.post(func() error {
-			st := l.n.st
-			before, moves := st.kmem.top, st.arenaMoves
-			st.moveArena()
-			got <- [3]uint64{uint64(before), uint64(st.kmem.top), st.arenaMoves - moves}
-			return nil
-		})
-		r := <-got
-		if r[2] != 1 || r[1] >= r[0] {
-			t.Fatalf("the forced move took the arena's top from %d to %d", r[0], r[1])
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			got := make(chan started, 1)
+			l.post(func() error {
+				if !ready(l.n) || l.n.st.amove != nil {
+					got <- started{top: -1}
+					return nil
+				}
+				got <- started{top: l.n.st.kmem.top}
+				l.n.st.startArenaMove()
+				return nil
+			})
+			if s := <-got; s.top >= 0 {
+				return s
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the reply or catch-up never had part sent and part to come")
+			}
 		}
+	}
+	done := func(t *testing.T, s started, moves uint64) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			got := make(chan [2]uint64, 1)
+			l.post(func() error {
+				st := l.n.st
+				if st.amove != nil {
+					got <- [2]uint64{0, 0}
+					return nil
+				}
+				got <- [2]uint64{st.arenaMoves, uint64(st.kmem.top)}
+				return nil
+			})
+			if r := <-got; r[0] != 0 {
+				if r[0] != moves+1 || int(r[1]) >= s.top {
+					t.Fatalf("the move took the arena's top from %d to %d, %d moves", s.top, r[1], r[0]-moves)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the move did not end")
+			}
+		}
+	}
+	movesNow := func() uint64 {
+		got := make(chan uint64, 1)
+		l.post(func() error { got <- l.n.st.arenaMoves; return nil })
+		return <-got
 	}
 
 	t.Run("watch", func(t *testing.T) {
@@ -251,8 +311,16 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeMsg(t, fr, 1, req, false)
-		time.Sleep(200 * time.Millisecond) // the node writes what the window takes
-		move(t)
+		moves := movesNow()
+		// The catch-up has sent some events, and has more to send.
+		s := move(t, func(n *node) bool {
+			for _, x := range n.w.ws {
+				if x.active && x.syncRev > from {
+					return len(n.w.unsynced) > 0
+				}
+			}
+			return false
+		})
 		got := 0
 		var data []byte
 		readFrames(t, conn, func(f http2.Frame) bool {
@@ -280,6 +348,7 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 			}
 			return got < keys
 		})
+		done(t, s, moves)
 	})
 
 	// The watch is done: the second holes are freed below the keys, with a
@@ -294,8 +363,16 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeMsg(t, fr, 1, req, true)
-		time.Sleep(200 * time.Millisecond)
-		move(t)
+		moves := movesNow()
+		// The reply has had records written, and has more to write.
+		s := move(t, func(n *node) bool {
+			for _, b := range n.bigs {
+				if b.begun && b.taken > 0 && b.taken < b.n {
+					return true
+				}
+			}
+			return false
+		})
 		var p rangeParser
 		got := 0
 		p.kv = func(kv *mvccpb.KeyValue) error {
@@ -308,6 +385,7 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 		if status := readCall(t, conn, 1, p.add); status != "0" || got != keys {
 			t.Fatalf("grpc-status %s, %d records of %d", status, got, keys)
 		}
+		done(t, s, moves)
 	})
 }
 
@@ -343,20 +421,36 @@ func TestACheckpointCopiesItsKeysAcrossAnArenaMove(t *testing.T) {
 	if err := n.startCkpt(42, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	turns, top := 0, st.kmem.top
+	// A move of a few thousand slots a turn, started once the checkpoint
+	// has handed a chunk of keys to its writer and has keys still to
+	// encode, and stepped once a turn while it goes on (#1028's review).
+	wasStep := arenaStep
+	arenaStep = 4096
+	t.Cleanup(func() { arenaStep = wasStep })
+	top, moves := st.kmem.top, st.arenaMoves
+	started, during := false, 0
 	for n.ckpt != nil {
 		if err := n.ckptStep(n.ckpt.sent > 0); err != nil {
 			t.Fatal(err)
 		}
-		if turns++; turns == 1 {
-			st.moveArena()
-			if st.kmem.top >= top {
-				t.Fatalf("the forced move left the arena's top at %d, from %d", st.kmem.top, top)
-			}
+		switch r := n.ckpt; {
+		case r == nil:
+		case !started && r.phase == ckptKeys && r.sent > 0 && r.next < r.end:
+			st.startArenaMove()
+			started = true
+		case st.amove != nil:
+			st.stepArena()
+			during++
 		}
 	}
-	if turns < 3 {
-		t.Fatalf("the checkpoint took %d turns: the move came after it was encoded", turns)
+	for st.amove != nil {
+		st.stepArena()
+	}
+	if !started || during == 0 {
+		t.Fatalf("the move started %v and took %d steps while the checkpoint encoded its keys", started, during)
+	}
+	if st.arenaMoves != moves+1 || st.kmem.top >= top {
+		t.Fatalf("the move took the arena's top from %d to %d, %d moves", top, st.kmem.top, st.arenaMoves-moves)
 	}
 	f, err := os.Open(filepath.Join(n.ckptDir, ckptName(42)))
 	if err != nil {
@@ -380,19 +474,56 @@ func TestACheckpointCopiesItsKeysAcrossAnArenaMove(t *testing.T) {
 	if live := scanKeys(loaded, "/hole/", "/hole0"); len(live) != 0 {
 		t.Fatalf("%d deleted keys load from the checkpoint", len(live))
 	}
+	// The checkpoint taken across the move loads to the state it was taken
+	// from: offsets are no part of it.
+	if got, want := loaded.stateHash(), st.stateHash(); got != want {
+		t.Fatalf("the checkpoint taken across a move loads to state %x, the store holds %x", got, want)
+	}
 }
 
-// TestAnArenaMoveFitsATurn measures, with WL_ARENA_MEASURE set, the turn
-// of an apply that moves the arena, at the key counts of the 171 MiB and
-// 2 GiB caps in #998's design (about 160,000 keys, and twelve times that),
-// with key ids shuffled against offsets: a fill of 40-byte keys, half of
-// them deleted at random (a move), keys of 100 bytes in the freed ids,
-// then random deletes until a quarter of the arena is free. Each apply's
-// end runs its trim and, once enough is free, the move: the slowest must
-// stay under the slow-turn line (slowTurn).
+// TestAnArenaMoveFitsATurn measures, with WL_ARENA_MEASURE set, each step
+// of a move of the arena (stepArena), a step a turn:
+//   - keys only, at the key counts of the 171 MiB and 2 GiB caps in #998's
+//     design (about 160,000 keys, and twelve times that), with key ids
+//     shuffled against offsets: a fill of 40-byte keys, half of them deleted
+//     at random, keys of 100 bytes in the freed ids, then random deletes
+//     until a quarter of the arena is free;
+//   - directories, at about the largest tables the key cap allows at 2 GiB
+//     (#1028's review): 320,000 keys, each under 24 directories of its own,
+//     some 8 million slots, every third key's deleted.
+//
+// The slowest step must stay under the slow-turn line (slowTurn).
 func TestAnArenaMoveFitsATurn(t *testing.T) {
 	if os.Getenv("WL_ARENA_MEASURE") == "" {
 		t.Skip("a measurement: set WL_ARENA_MEASURE")
+	}
+	measure := func(t *testing.T, name string, st *store) {
+		t.Helper()
+		st.endApply()
+		if st.amove == nil {
+			t.Fatal("the arena did not start a move")
+		}
+		top, slots := st.kmem.top, 0
+		var slowest, sorting time.Duration
+		steps := 0
+		for st.amove != nil {
+			m := st.amove
+			wasSorted := m.sorted
+			at := time.Now()
+			st.stepArena()
+			d := time.Since(at)
+			if !wasSorted && m.sorted {
+				// The step that ends the collection and sorts the slots.
+				sorting, slots = d, len(m.slots)
+			}
+			slowest = max(slowest, d)
+			steps++
+		}
+		t.Logf("%s: arena %d MiB to %d MiB, %d slots collected, %d steps of %d slots: slowest %v, the sort %v; tables %d MiB",
+			name, top>>20, st.kmem.top>>20, slots, steps, arenaStep, slowest, sorting, (st.outside()-st.mapped-int64(st.slab.top))>>20)
+		if slowest >= slowTurn {
+			t.Errorf("%s: a step of the move took %v, past the slow-turn line of %v", name, slowest, slowTurn)
+		}
 	}
 	for _, c := range []struct {
 		name string
@@ -416,6 +547,9 @@ func TestAnArenaMoveFitsATurn(t *testing.T) {
 			st.compact(st.rev)
 			st.trimSteps(1 << 30)
 			st.endApply()
+			for st.amove != nil {
+				st.stepArena()
+			}
 			for i := range c.keys / 2 {
 				k := name(c.keys+i, 100)
 				putValue(t, st, l, k, "v")
@@ -431,31 +565,35 @@ func TestAnArenaMoveFitsATurn(t *testing.T) {
 				freed += int64(size)
 				del(t, st, live[k])
 			}
-			moves, keys, top := st.arenaMoves, st.nkeys-uint32(len(st.keyFree)), st.kmem.top
+			st.rev++
 			st.compact(st.rev)
-			var slowest, moveTurn time.Duration
-			for applies := 0; st.arenaMoves == moves; applies++ {
-				if applies > 10_000 {
-					t.Fatal("the arena did not move")
-				}
-				at := time.Now()
-				st.endApply()
-				d := time.Since(at)
-				slowest = max(slowest, d)
-				if st.arenaMoves != moves {
-					moveTurn = d
-				}
-			}
-			// The move alone, again, on the arena as it is now.
-			at := time.Now()
-			st.moveArena()
-			alone := time.Since(at)
-			t.Logf("%s: %d live keys, %d deleted, arena %d MiB to %d MiB: the apply's end that moved took %v (slowest %v), a move alone %v", c.name, keys, k, top>>20, st.kmem.top>>20, moveTurn, slowest, alone)
-			if moveTurn >= slowTurn {
-				t.Errorf("%s: the apply that moved the arena took %v, past the slow-turn line of %v", c.name, moveTurn, slowTurn)
-			}
+			st.trimSteps(1 << 30)
+			measure(t, c.name, st)
 		})
 	}
+	t.Run("dirs2GiB", func(t *testing.T) {
+		st, l := newTestStore(t)
+		const keys = 320_000
+		path := func(i int) string {
+			var b strings.Builder
+			fmt.Fprintf(&b, "/k%06d", i)
+			for d := range 24 {
+				fmt.Fprintf(&b, "/%c%c", 'a'+d, 'a'+i%26)
+			}
+			b.WriteString("/x")
+			return b.String()
+		}
+		for i := range keys {
+			putValue(t, st, l, path(i), "v")
+		}
+		for i := 0; i < keys; i += 3 {
+			del(t, st, path(i))
+		}
+		st.rev++
+		st.compact(st.rev)
+		st.trimSteps(1 << 30)
+		measure(t, "dirs2GiB", st)
+	})
 }
 
 // del deletes key from st at its next revision, as an apply does.
