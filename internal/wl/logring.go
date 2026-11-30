@@ -728,11 +728,13 @@ func (n *node) ckptEvery() int64 {
 // run follows the file's directly knows that only this binary wrote the
 // log since: every start of every binary counts its run durably before it
 // opens the log (nextRun), one of a binary before #915's too. The file
-// keeps its offset from start to start so, and a ring's end is checked
-// within two stages from it on: once this binary has written a lap of the
-// ring, everywhere. Any other start, a run of an older binary between,
-// writes the log's end there, and the start checks the ring's end to the
-// ring's end, as before #915.
+// holds the last start's recovered end, and a ring's end is checked within
+// two stages from it on, to the ring's end before it: a crash may have
+// lost the mark of the last run's final sync, so this run's first mark
+// may be the first to claim that run's last records, from further on
+// (#977's review). The normal start is bounded so, as its log ends past
+// the last start's end. Any other start, a run of an older binary
+// between, checks the ring's end to the ring's end, as before #915.
 const markedFile = "marked"
 
 // readMarked returns where the start before run began to write the log in

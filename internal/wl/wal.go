@@ -248,8 +248,8 @@ func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn f
 
 // openWALRun is openWALRing for the node's start run (nextRun), which
 // counts every start of every binary durably before it opens the log: the
-// ring's end is checked within two stages where this binary, and those of
-// the runs before it, wrote it (marked). Run 0 is none: it is checked to
+// ring's end is checked within two stages past where the last start, of
+// this binary, began to write it (marked). Run 0 is none: it is checked to
 // the ring's end.
 func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
 	if int64(stage) > maxStage() {
