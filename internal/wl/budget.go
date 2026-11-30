@@ -98,7 +98,7 @@ func keeps(budget int64, followers int) bool {
 const emptyTables = hashStart * 8
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 135 MiB for a cluster of three. For up to 8 followers
+// with followers: 140 MiB for a cluster of three. For up to 8 followers
 // it keeps every budget above it, and every smaller cluster
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.

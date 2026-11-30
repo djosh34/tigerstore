@@ -7,12 +7,13 @@ package wl
 // A flat quarter of the budget refused the k8s bench at 3 GiB (bench run
 // 46331377851) at 716 MB of tables, though the node fit its budget.
 //
-//	line + worst + goPerTable*line*5/4 + slabFloor = budget
+//	line + worst + goPerTable*line*5/4 + slabFloor + slabSlack = budget
 //
 // The slab can be evicted and the tables cannot. With every buffer at its
 // worst (sizes.worst, which counts their Go heap and the quarter more Go
 // collects in), Go's heap for the tables at the line, and the slab at its
-// floor, the node still fits its budget. The line is that sum solved for
+// floor and the most its top stands past its limit, the node still fits
+// its budget. The line is that sum solved for
 // the tables, at every budget, with no floor of its own (C3): a budget
 // whose line leaves the key cap too small is below the least
 // (leastBudget).
@@ -32,6 +33,14 @@ func slabMin() int64 { return int64(pageSize) }
 // worst, and the slab gives way to them only then.
 func slabFloor(budget int64) int64 { return max(budget/24, slabMin()) }
 
+// slabSlack is the most the slab's top stands past its limit before
+// shrinkSlab gives it back (store.topMax): a 32nd of the budget. The
+// store's limit takes what the rest of the budget leaves, so at the line,
+// with the buffers at their worst, the slab's top may stand past the
+// budget by that much, resident (#1036's node test, and the ruling (a) on
+// it).
+func slabSlack(budget int64) int64 { return budget / 32 }
+
 // goPerTableMilli is Go's live heap per table byte, in thousandths,
 // measured on the k8s bench at 3 GiB (#1036's body): over the 2,687
 // memory samples of runs 46230475257 and 46331377851 (tables from 64 to
@@ -48,12 +57,13 @@ const goPerTableMilli = 588
 
 // tablesLineOf is the line of a node with budget and followers, or 0 for
 // a node with no budget: the most tables t for which t, the buffers at
-// their worst, 5/4 of goPerTable*t and slabFloor fit the budget.
+// their worst, 5/4 of goPerTable*t, slabFloor and slabSlack fit the
+// budget.
 func tablesLineOf(budget int64, followers int) int64 {
 	if budget <= 0 {
 		return 0
 	}
-	room := budget - sizeFor(budget).worst(budget, followers) - slabFloor(budget)
+	room := budget - sizeFor(budget).worst(budget, followers) - slabFloor(budget) - slabSlack(budget)
 	return max(room*1000/(1000+goPerTableMilli*5/4), 0)
 }
 

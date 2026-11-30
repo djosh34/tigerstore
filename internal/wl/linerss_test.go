@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"runtime/metrics"
 	"strconv"
@@ -45,7 +46,28 @@ func TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a node's tables to its line, in a process of its own")
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget$", "-test.v", "-test.timeout=10m")
+	// The node's process is this test binary, built without the race
+	// detector: its shadow memory, two or more times what instrumented
+	// code touches, the store's mapped tables too, is the detector's, not
+	// the node's, which never runs with it, and no part of the budget
+	// counts it. Under -race, as CI's test jobs run, the test builds the
+	// binary again without it.
+	bin := os.Args[0]
+	if raceOn {
+		bin = filepath.Join(t.TempDir(), "wl.test")
+		var flags []string
+		for f := range strings.FieldsSeq(os.Getenv("GOFLAGS")) {
+			if f != "-race" {
+				flags = append(flags, f)
+			}
+		}
+		build := exec.Command("go", "test", "-c", "-o", bin, ".")
+		build.Env = append(os.Environ(), "GOFLAGS="+strings.Join(flags, " "))
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building the test binary without the race detector: %v\n%s", err, out)
+		}
+	}
+	cmd := exec.Command(bin, "-test.run=^TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget$", "-test.v", "-test.timeout=10m")
 	cmd.Env = append(os.Environ(), "WL_LINE_CHILD=1")
 	out, err := cmd.CombinedOutput()
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -126,7 +148,11 @@ func lineRSSChild(t *testing.T) {
 	// failed, so the side ring stays as mapped). What they hold on Go's
 	// heap (worst counts a quarter more of it, for Go to collect in,
 	// which Go's memory limit keeps) the test holds on top of what the
-	// node's buffers hold now.
+	// node's buffers hold now: taken a 256th of the budget at a time, so
+	// that each step lowers the slab's limit by far less than the most
+	// its top may stand past it (slabSlack). The store lets records go to
+	// its limit, and keeps the pages to the slab's top, resident, until
+	// the top passes the limit by that much: the slab at its worst too.
 	followers := startFollowers(1, false)
 	z := sizeFor(lineRSSBudget)
 	mapped := z.mapped()
@@ -143,9 +169,21 @@ func lineRSSChild(t *testing.T) {
 	for i := 0; i < len(mem); i += pageSize {
 		mem[i] = 1
 	}
-	ballast := make([]byte, heap)
-	for i := 0; i < len(ballast); i += 4096 {
-		ballast[i] = 1
+	var ballast [][]byte
+	for held := int64(0); held < heap; {
+		step := min(lineRSSBudget/256, heap-held)
+		b := make([]byte, step)
+		for i := 0; i < len(b); i += 4096 {
+			b[i] = 1
+		}
+		ballast, held = append(ballast, b), held+step
+		runtime.GC()
+		for i := range 8 {
+			if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", i%32, i), value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(120 * time.Millisecond)
 	}
 	var most, anon, file, goMapped, goObjects int64
 	deadline := time.Now().Add(20 * time.Second)
@@ -168,12 +206,10 @@ func lineRSSChild(t *testing.T) {
 		t.Fatalf("the tables reached %d bytes, short of the line %d", tables.Load(), line.Load())
 	}
 	// The budget counts what the node maps and allocates, not its
-	// binary's pages: the file-backed part is left out. The slab's top may
-	// stand past its limit by a 32nd of the budget before shrinkSlab gives
-	// it back (topMax), and the test's client shares the process.
-	if most := int64(lineRSSBudget + lineRSSBudget/32); anon > most {
-		t.Errorf("with the tables at the line and the buffers at their worst, the node's process held %d KiB anonymous resident, past its budget of %d MiB and the slab's 32nd past its limit by %d KiB",
-			anon>>10, lineRSSBudget>>20, (anon-most)>>10)
+	// binary's pages: the file-backed part is left out.
+	if anon > lineRSSBudget {
+		t.Errorf("with the tables at the line and the buffers and the slab at their worst, the node's process held %d KiB anonymous resident, past its budget of %d MiB by %d KiB",
+			anon>>10, lineRSSBudget>>20, (anon-lineRSSBudget)>>10)
 	}
 }
 
