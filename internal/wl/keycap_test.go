@@ -389,21 +389,19 @@ func TestDeletingEveryKeyAtTheCapStaysWithinIt(t *testing.T) {
 }
 
 // A burst of updates fills the history until the key cap refuses a new
-// key; a compaction's trim frees those slots, and updates take them
-// again without growing the tables (#998, #1034's review). The tables
-// are counted resident (the ruling on the shared count): the history's
-// freed slots stay resident at its high-water mark, so they give new
-// keys only the history entry each counts ahead, not the room for their
-// entries and slots. New keys get that room back only once a table gives
-// pages back, not here.
-func TestAfterABurstOfUpdatesAndACompactionUpdatesTakeTheFreedHistory(t *testing.T) {
+// key; a compaction's trim frees those slots, the history moves down and
+// gives their pages back, and new keys are taken again, by the thousand
+// (#1036's ruling (b)). Counted resident, the freed slots gave new keys
+// nothing: a table that never gave memory back kept the cap shut to new
+// keys after a burst of updates, whatever compacted.
+func TestABurstOfUpdatesAndACompactionGiveNewKeysRoomBack(t *testing.T) {
 	n, _, l := capNode(t, 1<<20)
 	st := n.st
 	putValue(t, st, l, "/hot", "0")
-	newKey := putOf("/a-new-directory/a-new-key", "v")
+	newKey := func(i int) string { return fmt.Sprintf("/a-new-directory/key-%05d", i) }
 	updates := 0
 	for {
-		if _, refused := n.keyCapRefuses(kPut, newKey); refused {
+		if _, refused := n.keyCapRefuses(kPut, putOf(newKey(0), "v")); refused {
 			break
 		}
 		updates++
@@ -412,32 +410,34 @@ func TestAfterABurstOfUpdatesAndACompactionUpdatesTakeTheFreedHistory(t *testing
 		}
 		putValue(t, st, l, "/hot", strconv.Itoa(updates))
 	}
-	high, resident := st.nhist, residentTables(st)
+	const size = int(unsafe.Sizeof(histEnt{}))
+	high, tables := st.nhist, st.tableBytes()
+	mem := unsafe.Slice((*byte)(unsafe.Pointer(&st.hist[0])), int(high)*size)
+	pages := resident(t, mem)
 	st.compact(st.rev)
 	for st.idleTrim() {
 	}
-	if st.nhist != high || st.nfree+1 < uint32(updates) {
-		t.Fatalf("after the trim, %d history slots, %d free; want the %d updates' freed and the high-water mark kept", st.nhist, st.nfree, updates)
+	if st.histMoves == 0 || st.nhist >= high/2 {
+		t.Fatalf("after the compaction, %d history moves, %d slots from %d", st.histMoves, st.nhist, high)
 	}
-	const again = 1000
-	for i := range again {
-		putValue(t, st, l, "/hot", "again-"+strconv.Itoa(i))
+	if got := resident(t, mem); got >= pages/2 {
+		t.Fatalf("the history's resident pages went from %d to %d, want them given back", pages, got)
 	}
-	if got := residentTables(st); got != resident {
-		t.Fatalf("%d updates after the compaction took the tables from %d to %d bytes, want the freed history taken again", again, resident, got)
+	if got := st.tableBytes(); got >= tables-int64(high-st.nhist)*int64(size)/2 {
+		t.Fatalf("the tables count %d bytes, from %d: the history's pages given back are not counted", got, tables)
 	}
 	fit := 0
-	for ; fit < 100; fit++ {
-		if _, refused := n.keyCapRefuses(kPut, putOf(fmt.Sprintf("/a-new-directory/key-%03d", fit), "v")); refused {
+	for ; fit < 1000; fit++ {
+		if _, refused := n.keyCapRefuses(kPut, putOf(newKey(fit), "v")); refused {
 			break
 		}
-		putValue(t, st, l, fmt.Sprintf("/a-new-directory/key-%03d", fit), "v")
+		putValue(t, st, l, newKey(fit), "v")
 	}
-	if fit >= 100 {
-		t.Fatalf("%d new keys taken with the tables at the cap", fit)
+	if fit < 1000 {
+		t.Fatalf("after the burst, the compaction and the move, %d new keys were taken, want 1000", fit)
 	}
-	t.Logf("%d updates reached the cap; compacted and trimmed, %d more updates took the freed slots (%d of %d in use after), the tables unchanged at %d bytes; %d new keys fit",
-		updates, again, high-st.nfree, high, resident, fit)
+	t.Logf("%d updates reached the cap; compacted, the history moved from %d slots to %d, its resident pages from %d to %d, the tables from %d to %d bytes; 1000 new keys taken",
+		updates, high, st.nhist, pages, resident(t, mem), tables, st.tableBytes())
 }
 
 // Writes in flight whose new keys together pass half the hash index

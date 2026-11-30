@@ -90,6 +90,8 @@ type store struct {
 	seed    maphash.Seed
 
 	kmem *slab // key bytes and directory paths (arena.go)
+	// histMoves counts the times the history was moved down (moveHist).
+	histMoves uint64
 	// arenaMoves counts the times the arena was moved down (moveArena),
 	// carried across a snapshot's install.
 	arenaMoves uint64
@@ -860,8 +862,11 @@ func (st *store) endApply() {
 	st.trimSteps(trimStep)
 	// The trim frees the slots of the keys and directories it drops: past a
 	// quarter of the arena's used extent free, the arena is moved down and
-	// its room given back to names of any length (#998).
+	// its room given back to names of any length (#998), and once its
+	// trim is done and a quarter of the history is free, the history is
+	// moved down and its pages given back (#1036's ruling (b)).
 	st.compactArena()
+	st.compactHist()
 }
 
 // idleTrim goes on with a compaction's trim on a turn of the loop with
@@ -876,6 +881,7 @@ func (st *store) idleTrim() bool {
 	}
 	st.trimSteps(trimStep)
 	st.compactArena()
+	st.compactHist()
 	return st.trimming
 }
 
