@@ -223,6 +223,7 @@ func run(ctx context.Context, cfg Config) error {
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
 	n.storage.heldMax = n.sizes.held
+	n.st.slabCap = cfg.SlabCap
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {
 		return err

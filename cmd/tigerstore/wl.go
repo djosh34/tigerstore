@@ -7,6 +7,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +32,13 @@ func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config,
 		CORS: ec.CORS, HostWhitelist: ec.HostWhitelist, Pprof: ec.EnablePprof,
 		Logger:         log.New(os.Stderr, "tigerstore-wl ", log.LstdFlags|log.Lmicroseconds|log.LUTC),
 		TraceLargePuts: os.Getenv("TIGERSTORE_TRACE_LARGE_PUTS") == "1",
+	}
+	// Measurement only (measure/740-slab-floor, never merged): a binary
+	// named cap<N> holds its slab's limit to N MiB, so one bench run
+	// measures several caps as targets of their own.
+	if mib, err := strconv.ParseInt(strings.TrimPrefix(filepath.Base(os.Args[0]), "cap"), 10, 64); err == nil && strings.HasPrefix(filepath.Base(os.Args[0]), "cap") {
+		cfg.SlabCap = mib << 20
+		cfg.Logger.Printf("measurement: the slab's limit is held to %d MiB", mib)
 	}
 	// https and unixs URLs serve TLS; http and unix URLs serve clients
 	// without it, as etcd's do.

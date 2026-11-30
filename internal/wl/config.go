@@ -45,7 +45,10 @@ type Config struct {
 	// that bootstraps the cluster, is refused (leastBudget,
 	// startFollowers).
 	MemoryBudget int64
-	Logger       *log.Logger
+	// SlabCap, measurement only (measure/740-slab-floor, never merged):
+	// the most the slab's limit may be, 0 for none.
+	SlabCap int64
+	Logger  *log.Logger
 	// TraceLargePuts logs the local receive/propose/commit/apply/reply
 	// timeline of Put and Txn messages >=1 MiB. Off by default; intended
 	// for difftest diagnostics, including requests refused before apply.

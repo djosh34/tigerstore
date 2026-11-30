@@ -202,6 +202,9 @@ jobs:
             (cd "$RUNNER_TEMP/$target" && go build -o "$GITHUB_WORKSPACE/bin/$target" ./cmd/tigerstore)
             echo "$target $ref $(git -C "$RUNNER_TEMP/$target" rev-parse HEAD)" >> commits.txt
           done
+          # Measurement only (measure/740-slab-floor): the candidate under
+          # the names cap<N>, each holding its slab's limit to N MiB.
+          for c in 128 256 512 1024; do cp bin/candidate bin/cap$c; done
           cat commits.txt
       - run: scripts/dev-certs.sh certs
       - run: sudo modprobe sch_netem
