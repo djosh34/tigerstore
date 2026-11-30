@@ -96,7 +96,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		var r putReq
 		if kind == kPut && parsePut(msg, &r) == nil && string(r.key) == "/keep" {
 			st := n.st
-			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys})
+			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys, histMoves: st.histMoves})
 		}
 	}
 	testAdmit.Store(&hook)
@@ -199,8 +199,11 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if after1.histFree+uint32(probes) < uint32(taken.Load()) {
-		t.Fatalf("after the first compaction's trim, %d history slots are free (%d probes since), want the %d the deletes pushed", after1.histFree, probes, taken.Load())
+	// The deletes' history is freed, and with a quarter of the history
+	// free, moved down and its pages given back (moveHist): in use, only
+	// the probes' own.
+	if inUse := int(after1.nhist) - 1 - int(after1.histFree); inUse > probes+8 {
+		t.Fatalf("after the first compaction's trim, %d history slots in use (%d probes since), want the %d the deletes pushed freed", inUse, probes, taken.Load())
 	}
 	// New keys get the room the freed history now covers: the live
 	// keys' delete entries, counted ahead, fit in the freed slots. They
@@ -243,6 +246,18 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The key went in once the trim freed some ids; the rest of its room,
+	// the arena's move, comes at the trim's end. Probes are updates: they
+	// apply, and the trim goes on with them as with idle turns.
+	for wait := time.Now().Add(15 * time.Second); ; {
+		if p := probe("the second compaction's trim"); !p.trimming && p.arenaMoves > after1.arenaMoves {
+			break
+		}
+		if time.Now().After(wait) {
+			t.Fatal("the second compaction's trim did not end, or the arena did not move, in 15 s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	const more = 1000
 	for i := range more {
 		if _, err := cli.Put(ctx, fmt.Sprintf("%s-%04d", long, i), "v"); err != nil {
@@ -253,8 +268,8 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	if after2.arenaMoves <= after1.arenaMoves || after2.arenaTop >= after1.arenaTop {
 		t.Fatalf("after the second compaction the arena moved %d times, top %d bytes; before, %d and %d", after2.arenaMoves, after2.arenaTop, after1.arenaMoves, after1.arenaTop)
 	}
-	t.Logf("%d short keys filled the cap; after the delete and the first compaction, %d history slots free and %d new keys of %d bytes taken in the room they leave the live keys; after the second, the key went in at try %d and %d more after it, the arena down from %d to %d bytes",
-		taken.Load(), after1.histFree, first, len(long), tries, more, after1.arenaTop, after2.arenaTop)
+	t.Logf("%d short keys filled the cap; after the delete and the first compaction, the history at %d slots (%d free, %d moves) and %d new keys of %d bytes taken; after the second, the key went in at try %d and %d more after it, the arena down from %d to %d bytes",
+		taken.Load(), after1.nhist, after1.histFree, after1.histMoves, first, len(long), tries, more, after1.arenaTop, after2.arenaTop)
 }
 
 // storeSample is what a store holds, sampled on its loop.
@@ -270,4 +285,5 @@ type storeSample struct {
 	keyFree    int
 	nhist      uint32
 	live       int64
+	histMoves  uint64
 }
