@@ -255,6 +255,7 @@ func run(ctx context.Context, cfg Config) error {
 			_ = l.self.Close()
 		}
 	}()
+	logger.Printf("DIAG recovered WAL end=%d from=%d run=%d", n.wal.off, from, n.run)
 	n.storage.log = n.wal
 	n.st.log = n.wal
 	if err := n.st.checkLogValues(from); err != nil {
