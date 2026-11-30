@@ -509,7 +509,7 @@ var ringHoldCut atomic.Bool
 // while every write is refused, until it ends.
 var ckptHold atomic.Bool
 
-// testAdmit, if set, sees each put, delete, compaction and lease write a
+// testAdmit, if set, sees each put, Txn, delete, compaction and lease write a
 // node takes from a client, on its loop, before the ring and the alarms
 // judge it, and each MemberPromote a follower forwards: what the node
 // held then (TestAPutAfterADisarmIsTakenByAFollowerThatLags,

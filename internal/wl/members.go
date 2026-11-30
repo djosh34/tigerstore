@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -348,13 +349,27 @@ const publishEvery = time.Second
 
 // publish proposes the node's announcement: its name, client URLs, newest
 // format and run, and the epoch it confirms, while it has one to make.
+// testUnannounced, if set, is a node that announces no budget: a test's
+// member whose budget the others do not know, as an older release's
+// during an upgrade (#1039's alarm-only path).
+var testUnannounced atomic.Uint64
+
+// announcedBudget is the budget this node announces: its own, or none for
+// testUnannounced.
+func (n *node) announcedBudget() int64 {
+	if testUnannounced.Load() == n.id {
+		return 0
+	}
+	return n.st.budget
+}
+
 func (n *node) publish() {
 	i := n.memberAt(n.id)
 	if i < 0 || n.now.Before(n.publishAt) || !n.announces(&n.members[i]) {
 		return
 	}
 	n.publishAt = n.now.Add(publishEvery)
-	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.st.budget}
+	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.announcedBudget()}
 	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(&self, n.formatEpoch))
 }
 

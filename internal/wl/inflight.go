@@ -57,15 +57,40 @@ func (n *node) tooManyInFlight(grow int64) bool {
 }
 
 // inFlightAllowance is the growth this node's writes in flight may hold:
-// its share of the margin, or, far from its line, its share of the room
-// left there, the line less the tables with the history committed and
-// not yet applied, whichever is more. Far from the line the members
-// together hold at most the room; near it, v shares of the margin. The
-// share alone, 1 MiB with three voters, refused the k8s bench's bulk load
-// as too many requests (#1039's quick bench).
+// its share of the margin, or, far from the line it admits against, its
+// share of the room left there, the line less the tables with the history
+// committed and not yet applied, whichever is more. Far from the line
+// the members together hold at most the room; near it, v shares of the
+// margin. The share alone, 1 MiB with three voters, refused the k8s
+// bench's bulk load as too many requests (#1039's quick bench).
+//
+// Only with every voter's budget announced: a member's line no one knows
+// is not the line the room is left below, and with the room the others
+// held in flight past it, 7.6 MiB at 137 MiB (#1039's slow quorum). The
+// share alone holds them then.
 func (n *node) inFlightAllowance() int64 {
-	room := n.tablesLine() - n.st.tablesAfter(0, n.backlogPushes(), 0)
-	return max(n.tablesShare(), room/int64(max(n.voters(), 1)))
+	share := n.tablesShare()
+	if !n.everyBudgetKnown() {
+		return share
+	}
+	line, _ := n.admitLine()
+	room := line - n.st.tablesAfter(0, n.backlogPushes(), 0)
+	return max(share, room/int64(max(n.voters(), 1)))
+}
+
+// everyBudgetKnown reports whether every voter announced its budget.
+func (n *node) everyBudgetKnown() bool {
+	voters := 0
+	for i := range n.members {
+		if n.members[i].learner {
+			continue
+		}
+		voters++
+		if n.members[i].budget <= 0 {
+			return false
+		}
+	}
+	return voters > 0
 }
 
 // heldInFlight is the growth this node holds for its writes in flight: the

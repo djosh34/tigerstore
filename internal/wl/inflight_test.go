@@ -102,6 +102,12 @@ func TestTheBacklogCountsTheCommittedPutsNotYetApplied(t *testing.T) {
 func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
 	share := n.tablesShare()
+	// A voter with no budget announced: the share alone.
+	n.members = []member{{id: n.id}}
+	if got := n.inFlightAllowance(); got != share {
+		t.Fatalf("with a voter's budget unannounced, %d may be in flight, want the share %d", got, share)
+	}
+	n.members[0].budget = n.st.budget
 	room := n.tablesLine() - n.st.tableBytes()
 	if got := n.inFlightAllowance(); got != room || room <= share {
 		t.Fatalf("far from the line (%d bytes of room, a share of %d), %d may be in flight, want the room", room, share, got)
@@ -174,5 +180,36 @@ func TestARefusalInFlightClearsOnceItsBatchesTimeOut(t *testing.T) {
 	}
 	if n.tooManyInFlight(histEntSize) {
 		t.Fatal("a write was refused for a batch that timed out")
+	}
+}
+
+// What the members may hold in flight together stays within the room left
+// or v shares of the margin, whichever is more, and v shares fit the
+// margin (#1038's ruling on the margin, the scaling #1039's bench asked
+// for): for clusters of 1 to 7 voters, and rooms from past the line to
+// far from it, v times a member's allowance is at most max(room, v·share),
+// and v·share at most tablesMargin.
+func TestTheMembersInFlightStayWithinTheRoomOrTheMargin(t *testing.T) {
+	n, _, _ := capNode(t, 0)
+	tables := n.st.tableBytes()
+	for v := 1; v <= 7; v++ {
+		n.members = make([]member, v)
+		for i := range n.members {
+			n.members[i].budget = n.st.budget
+		}
+		share := n.tablesShare()
+		if int64(v)*share > tablesMargin {
+			t.Fatalf("%d voters: %d shares of %d bytes pass tablesMargin %d", v, v, share, int64(tablesMargin))
+		}
+		for _, room := range []int64{-1 << 20, 0, share / 2, share, int64(v) * share, 4 << 20, 64 << 20, 1 << 30} {
+			n.linePinned = tables + room
+			if room+tables <= 0 {
+				continue
+			}
+			all := int64(v) * n.inFlightAllowance()
+			if limit := max(room, int64(v)*share); all > limit {
+				t.Errorf("%d voters, %d bytes of room: together they may hold %d bytes, past max(room, v·share) = %d", v, room, all, limit)
+			}
+		}
 	}
 }

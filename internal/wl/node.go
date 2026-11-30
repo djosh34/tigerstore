@@ -561,6 +561,9 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, errTooManyRequests)
 			return nil
 		}
+		if f := testAdmit.Load(); f != nil {
+			(*f)(n, kTxn, msg)
+		}
 		if n.ringRefuses(c, s, msg) {
 			return nil
 		}
