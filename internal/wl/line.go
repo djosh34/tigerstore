@@ -52,7 +52,11 @@ func slabSlack(budget int64) int64 { return budget / 32 }
 // profile), and a 16-byte change for each revision since the last trim
 // (about 20 with the slice's room), at most 0.36 bytes per table byte for
 // any mix of puts and deletes. The fit's 0.588 is above it, and is kept
-// above 741 MB of tables (#1036's body says what bounds the rest).
+// above 741 MB of tables (#1036's body says what bounds the rest). What
+// grows with the directories, their entries, index and chunks, the tables
+// count themselves (tree.heapBytes): with a directory per key, four deep,
+// it took Go's heap to 1.4 bytes a table byte, and a node at the line
+// 39 MiB past its budget of 256 MiB (#1036's Astra review).
 const goPerTableMilli = 588
 
 // tablesLineOf is the line of a node with budget and followers, or 0 for
@@ -68,7 +72,10 @@ func tablesLineOf(budget int64, followers int) int64 {
 }
 
 // lineFollowers is the followers this node's line counts its buffers for:
-// the other members, and the learners the cluster may add.
+// the other members, and the learners the cluster may still add. A
+// learner it has takes one of those places: counted twice, three voters
+// and a learner at their least budget had a key cap below an empty
+// store's tables (#1036's Astra review).
 func (n *node) lineFollowers() int {
-	return max(len(n.members)-1, 0) + maxLearners
+	return max(len(n.members)-1, 0) + max(maxLearners-n.learners(), 0)
 }

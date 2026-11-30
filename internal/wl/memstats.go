@@ -35,11 +35,11 @@ func (n *node) memStats() memStats {
 		keys:     int64(st.nkeys) * int64(unsafe.Sizeof(keyEnt{})),
 		hash:     int64(len(st.hash)) * 8,
 		hist:     int64(st.nhist) * int64(unsafe.Sizeof(histEnt{})),
-		arena:    int64(st.kmem.top),
+		arena:    int64(st.kmem.resident()),
 		slabTop:  int64(st.slab.top),
 		slabUsed: st.slab.used,
 		tree:     st.tree.bytes(),
-		ch:       int64(cap(st.changes)) * int64(unsafe.Sizeof(change{})),
+		ch:       st.changesHeld(),
 	}
 	for _, x := range n.socks {
 		if s := sockOf(x); s != nil {

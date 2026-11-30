@@ -90,6 +90,8 @@ type store struct {
 	seed    maphash.Seed
 
 	kmem *slab // key bytes and directory paths (arena.go)
+	// amove is the key arena's move down in progress, if any (arenaMove).
+	amove *arenaMove
 	// histMoves counts the times the history was moved down (moveHist).
 	histMoves uint64
 	// arenaMoves counts the times the arena was moved down (moveArena),
@@ -179,8 +181,11 @@ type store struct {
 	liveKeys int64
 
 	// changes is every change by revision, the index of watches from a
-	// past revision.
-	changes []change
+	// past revision. changesDead is how many changes retrim dropped from
+	// its front without a copy: the backing array still holds them, until
+	// a copy or an append's growth lets it go (addChange, retrim).
+	changes     []change
+	changesDead int
 
 	// Records replaced or deleted during an apply, freed once its
 	// replies and watch events are written.
@@ -289,6 +294,7 @@ func (st *store) intern(key []byte) (uint32, error) {
 	}
 	copy(st.kmem.mem[koff:], key)
 	st.keys[id] = keyEnt{koff: koff, klen: uint32(len(key)), dir: noDir}
+	st.arenaAlloc(koff, id)
 	putEntry(st.hash, maphash.Bytes(st.seed, key), id)
 	return id, nil
 }
@@ -649,7 +655,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
 	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.top) + int64(st.slab.top)
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves
@@ -821,7 +827,7 @@ func (st *store) put(id uint32, value []byte, lease int64, rev int64, voff int64
 	k.rec, k.rlen = off, uint32(n)
 	k.create, k.mod, k.ver, k.lease = create, rev, ver, lease
 	k.voff, k.vlen, k.vsum = voff, uint32(len(value)), valueSum(value)
-	st.changes = append(st.changes, change{rev: rev, key: id})
+	st.addChange(change{rev: rev, key: id})
 	return prev, nil
 }
 
@@ -855,7 +861,7 @@ func (st *store) del(id uint32, rev int64, wantPrev bool) ([]byte, bool, error) 
 	k.rec, k.rlen = 0, 0
 	k.create, k.mod, k.ver, k.lease = 0, rev, 0, 0
 	k.voff, k.vlen, k.vsum = 0, 0, 0
-	st.changes = append(st.changes, change{rev: rev, key: id, del: true})
+	st.addChange(change{rev: rev, key: id, del: true})
 	return prev, true, nil
 }
 
@@ -879,19 +885,21 @@ func (st *store) endApply() {
 }
 
 // idleTrim goes on with a compaction's trim on a turn of the loop with
-// nothing else to do, trimStep keys, and moves the key arena down once
-// enough of it is free (compactArena). It reports whether trimming goes
-// on. Only applies trimmed: once the keys were deleted and compacted, an
-// idle node kept their entries and slots, and the key cap refused new
-// keys until enough other writes applied (#998).
+// nothing else to do, trimStep keys, starts a move of the key arena down
+// once enough of it is free (compactArena), and moves the history down
+// once enough of it is free (compactHist). It reports whether there
+// is more to do: the trim goes on, or a move does, which the loop steps a
+// turn at a time (stepArena). Only applies trimmed: once the keys were
+// deleted and compacted, an idle node kept their entries and slots, and
+// the key cap refused new keys until enough other writes applied (#998).
+// Waiting a tick a step, an idle node's largest move took some 28 s.
 func (st *store) idleTrim() bool {
-	if !st.trimming {
-		return false
+	if st.trimming {
+		st.trimSteps(trimStep)
+		st.compactArena()
+		st.compactHist()
 	}
-	st.trimSteps(trimStep)
-	st.compactArena()
-	st.compactHist()
-	return st.trimming
+	return st.trimming || st.amove != nil
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the
@@ -1105,16 +1113,40 @@ func (st *store) heldReads() int {
 	return n
 }
 
+// changesDeadShare bounds the changes retrim dropped without a copy to a
+// quarter of those left (changesDead).
+const changesDeadShare = 4
+
 // retrim drops the change index before trimRev and starts trimming the
-// histories to it.
+// histories to it. It reslices, and copies what is left once the changes
+// dropped without a copy (changesDead) pass a quarter of it. A reslice
+// keeps the dropped prefix in the backing array, and retrims one after
+// another, each dropping half or less, held a multiple of the changes
+// left (#1041). A copy at every retrim would copy every change left at
+// each read's release; this copies at most changesDeadShare changes for
+// each one dropped.
 func (st *store) retrim() {
 	i, _ := slices.BinarySearchFunc(st.changes, st.trimRev(), func(ch change, r int64) int { return cmp.Compare(ch.rev, r) })
-	if i > len(st.changes)/2 {
-		st.changes = append([]change(nil), st.changes[i:]...)
-	} else {
-		st.changes = st.changes[i:]
+	st.changes, st.changesDead = st.changes[i:], st.changesDead+i
+	if st.changesDead > len(st.changes)/changesDeadShare {
+		st.changes, st.changesDead = append([]change(nil), st.changes...), 0
 	}
 	st.trimKey, st.trimming = 0, true
+}
+
+// addChange appends a change to the index. An append to a full slice
+// moves what it holds to a new array, without the dropped prefix.
+func (st *store) addChange(ch change) {
+	if len(st.changes) == cap(st.changes) {
+		st.changesDead = 0
+	}
+	st.changes = append(st.changes, ch)
+}
+
+// changesHeld is what the change index's backing array holds, in bytes:
+// the changes dropped without a copy, and its capacity past them.
+func (st *store) changesHeld() int64 {
+	return int64(st.changesDead+cap(st.changes)) * int64(unsafe.Sizeof(change{}))
 }
 
 // hold keeps everything a read at the compacted revision needs, while a

@@ -37,10 +37,12 @@ const lineRSSBudget = 256 << 20
 // the test's client and Go's runtime must stay within the budget; the
 // binary's file-backed pages, which no part of the budget counts, are
 // logged apart. It runs in a process of its own, so that the resident
-// memory is the node's.
+// memory is the node's. It runs with the keys in 32 directories, and with
+// a directory per key, four deep, whose directories hold more of Go's
+// heap than the keys (tree.heapBytes; #1036's Astra review).
 func TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget(t *testing.T) {
-	if os.Getenv("WL_LINE_CHILD") != "" {
-		lineRSSChild(t)
+	if layout := os.Getenv("WL_LINE_CHILD"); layout != "" {
+		lineRSSChild(t, lineLayouts[layout])
 		return
 	}
 	if testing.Short() {
@@ -67,20 +69,31 @@ func TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget(t *testing.T) {
 			t.Fatalf("building the test binary without the race detector: %v\n%s", err, out)
 		}
 	}
-	cmd := exec.Command(bin, "-test.run=^TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget$", "-test.v", "-test.timeout=10m")
-	cmd.Env = append(os.Environ(), "WL_LINE_CHILD=1")
-	out, err := cmd.CombinedOutput()
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if strings.Contains(line, "linerss_test.go") {
-			t.Log(strings.TrimSpace(line))
-		}
-	}
-	if err != nil {
-		t.Fatalf("the node's process: %v", err)
+	for _, layout := range []string{"shared", "dirs"} {
+		t.Run(layout, func(t *testing.T) {
+			cmd := exec.Command(bin, "-test.run=^TestATableAtTheLineAndBuffersAtTheirWorstFitTheBudget$", "-test.v", "-test.timeout=10m")
+			cmd.Env = append(os.Environ(), "WL_LINE_CHILD="+layout)
+			out, err := cmd.CombinedOutput()
+			for line := range strings.SplitSeq(string(out), "\n") {
+				if strings.Contains(line, "linerss_test.go") {
+					t.Log(strings.TrimSpace(line))
+				}
+			}
+			if err != nil {
+				t.Fatalf("the node's process: %v", err)
+			}
+		})
 	}
 }
 
-func lineRSSChild(t *testing.T) {
+// lineLayouts are the node test's keys, the gth client's ith: in 32
+// directories, or each in a directory of its own, four deep.
+var lineLayouts = map[string]func(g, i int) string{
+	"shared": func(g, i int) string { return fmt.Sprintf("/line/%02d/%08d", g, i) },
+	"dirs":   func(g, i int) string { return fmt.Sprintf("/t%02d%07d/jobs/batch/shard/record", g, i) },
+}
+
+func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	var tables, line, slabTop, slabLimit, goLive atomic.Int64
 	var rings atomic.Pointer[[][]byte]
 	hook := func(n *node, _ uint8, _ []byte) {
@@ -106,11 +119,11 @@ func lineRSSChild(t *testing.T) {
 	for g := range 32 {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil; i++ {
-				_, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", g, i), value)
+				_, err := cli.Put(ctx, key(g, i), value)
 				switch {
 				case err == nil:
 					keys.Add(1)
-				case errors.Is(err, rpctypes.ErrGRPCNoSpace), strings.Contains(err.Error(), "database space exceeded"):
+				case errors.Is(err, rpctypes.ErrNoSpace):
 					return
 				default:
 					t.Errorf("client %d's put %d: %v", g, i, err)
@@ -130,7 +143,7 @@ func lineRSSChild(t *testing.T) {
 	for g := range 32 {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil && tables.Load() < line.Load(); i++ {
-				if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", g, i%1000), value); err != nil {
+				if _, err := cli.Put(ctx, key(g, i%1000), value); err != nil {
 					t.Errorf("client %d's update %d: %v", g, i, err)
 					return
 				}
@@ -161,11 +174,18 @@ func lineRSSChild(t *testing.T) {
 	for _, b := range *rings.Load() {
 		ringsResident += residentOf(t, b)
 	}
-	mem, err := unix.Mmap(-1, 0, int(mapped-ringsResident), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON)
-	if err != nil {
-		t.Fatal(err)
+	// A run whose writes went round the rings has them, and the stage,
+	// resident whole: nothing of the mapped memory is left to map, and a
+	// mapping of no bytes is refused (EINVAL, a dispatched ci's runner on
+	// #1036 and #1039).
+	var mem []byte
+	if rest := mapped - ringsResident; rest > 0 {
+		var err error
+		if mem, err = unix.Mmap(-1, 0, int(rest), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON); err != nil {
+			t.Fatalf("mapping the %d bytes of the buffers' %d mapped that are not resident: %v", rest, mapped, err)
+		}
+		defer func() { _ = unix.Munmap(mem) }()
 	}
-	defer func() { _ = unix.Munmap(mem) }()
 	for i := 0; i < len(mem); i += pageSize {
 		mem[i] = 1
 	}
@@ -179,7 +199,7 @@ func lineRSSChild(t *testing.T) {
 		ballast, held = append(ballast, b), held+step
 		runtime.GC()
 		for i := range 8 {
-			if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", i%32, i), value); err != nil {
+			if _, err := cli.Put(ctx, key(i%32, i), value); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -188,7 +208,7 @@ func lineRSSChild(t *testing.T) {
 	var most, anon, file, goMapped, goObjects int64
 	deadline := time.Now().Add(20 * time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
-		if _, err := cli.Put(ctx, fmt.Sprintf("/line/%02d/%08d", i%32, i%1000), value); err != nil {
+		if _, err := cli.Put(ctx, key(i%32, i%1000), value); err != nil {
 			t.Fatal(err)
 		}
 		if a, f := rssParts(t); time.Until(deadline) < 10*time.Second && a > anon {
