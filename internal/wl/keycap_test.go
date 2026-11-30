@@ -157,8 +157,17 @@ func capNode(t *testing.T, room int64) (*node, *client, *memLog) {
 	n.st = st
 	n.sizes = sizeFor(171 << 20)
 	n.quota = -1
-	// A budget whose cap leaves room past the tables now.
-	st.setBudget(4*(st.tableBytes()+room+keyCapFloor), 0)
+	// The least budget whose cap leaves room past the tables now.
+	want, f := st.tableBytes()+room, n.lineFollowers()
+	lo, hi := int64(1), int64(1)<<40
+	for lo < hi {
+		if mid := lo + (hi-lo)/2; keyCapOf(mid, f) >= want {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	st.setBudget(lo, 0)
 	c := newClient(&handoff{fd: -1, plain: true}, n)
 	c.takeBufs()
 	c.idx, c.gen = 0, 1
@@ -202,8 +211,8 @@ func TestTheKeyCapHoldsTheGrowthOfWritesNotYetApplied(t *testing.T) {
 	if admittedKeys == 0 || int64(admittedKeys) >= 2*room/64 {
 		t.Fatalf("%d new keys admitted in one turn: want the cap to stop them", admittedKeys)
 	}
-	if held := n.capHeld; n.st.tableBytes()+held > n.st.keyCap() {
-		t.Fatalf("the tables (%d) and the growth held (%d) pass the cap %d", n.st.tableBytes(), held, n.st.keyCap())
+	if held := n.capHeld; n.st.tableBytes()+held > n.keyCap() {
+		t.Fatalf("the tables (%d) and the growth held (%d) pass the cap %d", n.st.tableBytes(), held, n.keyCap())
 	}
 	if n.capHeld < int64(admittedKeys)*(per-per/2) {
 		t.Fatalf("%d bytes held for %d keys admitted", n.capHeld, admittedKeys)
@@ -266,8 +275,8 @@ func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
 	n.st = st
 	st.setBudget(2<<30, 0)
 	n.run = 1
-	if n.keyCap() != keyCapOf(2<<30) {
-		t.Fatalf("with no member's budget announced, the cap is %d, want this node's %d", n.keyCap(), keyCapOf(2<<30))
+	if n.keyCap() != keyCapOf(2<<30, n.lineFollowers()) {
+		t.Fatalf("with no member's budget announced, the cap is %d, want this node's %d", n.keyCap(), keyCapOf(2<<30, n.lineFollowers()))
 	}
 	// Mid-upgrade, or with no budget set, a member's budget is unknown (0):
 	// it is left out. Member 3 alone announces one, smaller than this
@@ -276,8 +285,8 @@ func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
 	if err := n.applyMemberAttrs(appendAnnouncement(&a3, 0), 10); err != nil {
 		t.Fatal(err)
 	}
-	if n.keyCap() != keyCapOf(1<<30) {
-		t.Fatalf("with member 3's budget alone announced, the cap is %d, want member 3's %d", n.keyCap(), keyCapOf(1<<30))
+	if n.keyCap() != keyCapOf(1<<30, n.lineFollowers()) {
+		t.Fatalf("with member 3's budget alone announced, the cap is %d, want member 3's %d", n.keyCap(), keyCapOf(1<<30, n.lineFollowers()))
 	}
 	for id, budget := range map[uint64]int64{1: 2 << 30, 2: 512 << 20, 3: 1 << 30} {
 		a := member{id: id, format: baseFormat, run: 1, budget: budget}
@@ -285,8 +294,8 @@ func TestTheKeyCapIsTheSmallestMembersCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n.keyCap() != keyCapOf(512<<20) {
-		t.Fatalf("the cap is %d, want member 2's, the smallest, %d", n.keyCap(), keyCapOf(512<<20))
+	if n.keyCap() != keyCapOf(512<<20, n.lineFollowers()) {
+		t.Fatalf("the cap is %d, want member 2's, the smallest, %d", n.keyCap(), keyCapOf(512<<20, n.lineFollowers()))
 	}
 	cm, err := (&ckptReader{r: bufio.NewReader(bytes.NewReader(n.encodeMembers(nil)))}).readMembers()
 	if err != nil {
@@ -335,8 +344,8 @@ func TestAMembersBudgetFromBeforeTheFieldIsUnknown(t *testing.T) {
 	if err := n.applyMemberAttrs(appendVarintField(old, fieldEpoch, 0), 10); err != nil {
 		t.Fatal(err)
 	}
-	if n.members[1].budget != 0 || n.keyCap() != keyCapOf(1<<30) {
-		t.Fatalf("member 2 announced no budget: budget %d, cap %d, want unknown and this node's %d", n.members[1].budget, n.keyCap(), keyCapOf(1<<30))
+	if n.members[1].budget != 0 || n.keyCap() != keyCapOf(1<<30, n.lineFollowers()) {
+		t.Fatalf("member 2 announced no budget: budget %d, cap %d, want unknown and this node's %d", n.members[1].budget, n.keyCap(), keyCapOf(1<<30, n.lineFollowers()))
 	}
 }
 
@@ -484,10 +493,12 @@ func TestTheKeyCapCountsTheDoublingOfKeysInFlight(t *testing.T) {
 // A node filled to the key cap, emptied, compacted twice and trimmed, then
 // updated up to its cap, holds its tables resident within the cap, and
 // its slab's limit at the buffers' worst stays positive (the ruling on
-// the shared count, from #1038's review). Freed key ids and history
+// the shared count, from #1038's review), and the slab keeps its floor
+// with Go's heap for the tables (tablesLineOf). Freed key ids and history
 // slots stay resident at their high-water marks: counted by the entries
 // in use, at 137 MiB the tables held 3.75 MB past the quarter, the slab's
-// limit -3.56 MB.
+// limit -3.56 MB. The least budgets are one member's and three's, 115 and
+// 154 MiB since #1036's line.
 func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a store to its key cap three times")
@@ -495,11 +506,12 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 	for _, c := range []struct {
 		budget  int64
 		members int
-	}{{83 << 20, 1}, {137 << 20, 3}, {256 << 20, 3}} {
+	}{{115 << 20, 1}, {154 << 20, 3}, {256 << 20, 3}} {
 		t.Run(fmt.Sprintf("%dMiB", c.budget>>20), func(t *testing.T) {
 			n, _, l := capNode(t, 0)
 			st := n.st
 			st.setBudget(c.budget, 0)
+			n.members = make([]member, c.members)
 			limit := n.keyCap()
 			const hot = 1000
 			for i := range hot {
@@ -538,14 +550,16 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 				}
 			}
 			resident := residentTables(st)
-			slab := c.budget - sizeFor(c.budget).worst(c.budget, startFollowers(c.members, false)) - resident
-			t.Logf("%d keys filled, emptied, compacted twice; %d updates to the cap: tables resident %d bytes, cap %d (%+d), slab's limit at the buffers' worst %d",
-				len(keys), updates, resident, limit, resident-limit, slab)
+			// What the budget leaves the slab with the buffers at their
+			// worst and Go's heap for the tables (tablesLineOf).
+			slab := c.budget - sizeFor(c.budget).worst(c.budget, startFollowers(c.members, false)) - resident - resident*goPerTableMilli/1000*5/4
+			t.Logf("%d keys filled, emptied, compacted twice; %d updates to the cap: tables resident %d bytes, cap %d (%+d), slab's limit at the buffers' worst %d, its floor %d",
+				len(keys), updates, resident, limit, resident-limit, slab, slabFloor(c.budget))
 			if resident > limit+int64(unsafe.Sizeof(histEnt{})) {
 				t.Errorf("the tables hold %d bytes resident, past the cap %d by %d", resident, limit, resident-limit)
 			}
-			if slab < 0 {
-				t.Errorf("the slab's limit at the buffers' worst is %d", slab)
+			if slab < slabFloor(c.budget) {
+				t.Errorf("the slab's limit at the buffers' worst is %d, under its floor %d", slab, slabFloor(c.budget))
 			}
 		})
 	}

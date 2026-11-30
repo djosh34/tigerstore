@@ -132,6 +132,8 @@ type store struct {
 
 	leases map[int64]*lease
 	log    logReader
+	// slabCap is Config.slabCap: a test's cap on the slab's limit.
+	slabCap int64
 	// ckpts are the checkpoint files values may lie in, by the generation
 	// bit of their offsets: the newest one, and the one being written.
 	ckpts   [2]ckptFile
@@ -624,6 +626,9 @@ func (st *store) setBudget(budget, mapped int64) {
 // other sizes before shrinkSlab brings it down (topMax).
 func (st *store) relimit() {
 	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)
+	if st.slabCap > 0 {
+		st.limit = min(st.limit, st.slabCap)
+	}
 }
 
 // goShare is the least of the budget kept for Go's heap and runtime: an
