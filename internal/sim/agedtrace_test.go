@@ -32,6 +32,21 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #915 changed both (trace acb60125d77f6460, history f6f2cbf7aa5e1458
+// before): a start reads its log's segments with a seek and in chunks,
+// not whole. The fork's traces are the same up to 4087 ms, where node 3
+// refuses a misread log either way, but the misread's flipped byte, drawn
+// from the run's random stream as the segment is read, lands in another
+// record. The aging's trace is the same.
+// #915's follow-up changed both (trace da49d004eb38222e, history
+// a71a4c0a9b94f717 before): each sync's mark goes first in the next sync,
+// in a place the sync before left zeroed, and the marked file is 8 bytes
+// longer. With the mark last and #977's shorter file, the run gives the
+// pin before.
+// #1017's review changed both again (trace c66b30f9bc8a2d0b, history
+// 3bc885424ac0fb13 before): a run's first sync opens with a mark, and a
+// job with no records ends at the log's data, not past the next sync's
+// mark. With neither, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +60,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace 41268f62b7217d7c history 93fcbf48b3ad0503"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
