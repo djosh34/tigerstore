@@ -497,8 +497,8 @@ func TestTheKeyCapCountsTheDoublingOfKeysInFlight(t *testing.T) {
 // with Go's heap for the tables (tablesLineOf). Freed key ids and history
 // slots stay resident at their high-water marks: counted by the entries
 // in use, at 137 MiB the tables held 3.75 MB past the quarter, the slab's
-// limit -3.56 MB. The least budgets are one member's and three's, 115 and
-// 154 MiB since #1036's line.
+// limit -3.56 MB. The least budgets are one member's and three's, 120 and
+// 161 MiB since #1036's line.
 func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("fills a store to its key cap three times")
@@ -506,7 +506,7 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 	for _, c := range []struct {
 		budget  int64
 		members int
-	}{{115 << 20, 1}, {154 << 20, 3}, {256 << 20, 3}} {
+	}{{120 << 20, 1}, {161 << 20, 3}, {256 << 20, 3}} {
 		t.Run(fmt.Sprintf("%dMiB", c.budget>>20), func(t *testing.T) {
 			n, _, l := capNode(t, 0)
 			st := n.st

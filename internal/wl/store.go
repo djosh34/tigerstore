@@ -621,9 +621,13 @@ func (st *store) setBudget(budget, mapped int64) {
 // most half the slab, whose size is fixed (slabBytes): past it the slab
 // filled before the records let go, and the node stopped (#776). The
 // slab's top then has room to grow past the limit with freed slots of
-// other sizes before shrinkSlab brings it down (topMax).
+// other sizes before shrinkSlab brings it down (topMax): the limit leaves
+// that room (slabSlack) out of what the budget leaves the slab, so that
+// the top stays within the budget (the manager's ruling (a)+(b) on
+// #1036; without it, as Go's need grew, the store held more than its
+// budget, TestTheSlabsTopStaysWithinTheBudget).
 func (st *store) relimit() {
-	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)
+	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
 	if st.slabCap > 0 {
 		st.limit = min(st.limit, st.slabCap)
 	}
@@ -908,7 +912,7 @@ func (st *store) keepWithin() {
 // while the records stay within the limit, and without the bound filled
 // a slab whose limit the budget let pass it (#776).
 func (st *store) topMax() int64 {
-	return min(st.limit+st.budget/32, int64(len(st.slab.mem))*3/4)
+	return min(st.limit+slabSlack(st.budget), int64(len(st.slab.mem))*3/4)
 }
 
 // trimStep is the most keys one apply trims the history of.
