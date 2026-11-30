@@ -14,15 +14,15 @@ import (
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
-// diskBytes reads n bytes of the ring in dir at log offset off, from its
-// segment's file.
-func diskBytes(t *testing.T, dir string, off, n int64) []byte {
+// markBytes reads a mark's bytes of the ring in dir at log offset off,
+// from its segment's file.
+func markBytes(t *testing.T, dir string, off int64) []byte {
 	t.Helper()
 	b, err := os.ReadFile(segPath(dir, off/segSize))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b[off%segSize : off%segSize+n]
+	return b[off%segSize : off%segSize+markLen]
 }
 
 // isMark reports whether b is a sync's mark at offset at that claims the
@@ -54,14 +54,14 @@ func TestASyncsMarkGoesFirstInTheNext(t *testing.T) {
 	if first < 0 || w.off != first+markLen || first != w.done.Load() {
 		t.Fatalf("after a sync to %d the mark's place is %d, the log at %d", w.done.Load(), first, w.off)
 	}
-	if b := diskBytes(t, dir, first, markLen); string(b) != string(make([]byte, markLen)) {
+	if b := markBytes(t, dir, first); string(b) != string(make([]byte, markLen)) {
 		t.Fatalf("the sync wrote its own mark's place: %x", b)
 	}
 	if err := w.write([]*pb.Entry{testEntry(2, 1, "b")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	syncWAL(t, w)
-	if b := diskBytes(t, dir, first, markLen); !isMark(b, first, first) {
+	if b := markBytes(t, dir, first); !isMark(b, first, first) {
 		t.Fatalf("the next sync's first record is %x, not a mark claiming %d", b, first)
 	}
 	if w.claimed != first || w.hole != w.done.Load() {
@@ -100,7 +100,7 @@ func TestAnIdleLogSyncsTheLastMarkOnce(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	w.inflight = false
-	if b := diskBytes(t, dir, hole, markLen); !isMark(b, hole, hole) {
+	if b := markBytes(t, dir, hole); !isMark(b, hole, hole) {
 		t.Fatalf("the idle sync wrote %x, not the last sync's mark", b)
 	}
 	syncs := w.stats.syncs
@@ -288,7 +288,7 @@ func TestARunsFirstSyncClaimsTheLogItsStartRead(t *testing.T) {
 	// The close leaves the mark's place zeroed: the mark a crash lost. A
 	// stop that wrote it would leave this test showing nothing (#1017's
 	// review).
-	for _, c := range diskBytes(t, dir, hole, markLen) {
+	for _, c := range markBytes(t, dir, hole) {
 		if c != 0 {
 			t.Fatalf("run 2's close wrote at %d, the place of its last sync's mark: want it zeroed, as a crash leaves it", hole)
 		}
