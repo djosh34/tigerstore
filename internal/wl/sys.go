@@ -156,6 +156,11 @@ type TurnState struct {
 	// them as they are.
 	Members []TurnMember
 	Removed []uint64
+	// State is the store's state hash (store.stateHash), as of the turn's
+	// end: the store the node holds then, the one a snapshot installed
+	// included. It reads the store, so it is called only while the node
+	// holds still, as the simulator's frozen nodes do at a run's end.
+	State func() uint64
 }
 
 // LogValue is a value the store names in the log: its Len bytes at Off.
