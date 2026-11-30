@@ -249,6 +249,7 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 	// then steps it, a few slots a turn, while they go on. done waits for
 	// its end and checks the arena moved down.
 	type started struct{ top int }
+	var overlap func(t *testing.T, ready func(n *node) bool)
 	move := func(t *testing.T, ready func(n *node) bool) started {
 		t.Helper()
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -259,14 +260,41 @@ func TestARangeAndACatchUpReadTheirKeysAcrossAnArenaMove(t *testing.T) {
 					return nil
 				}
 				got <- started{top: l.n.st.kmem.top}
-				l.n.st.startArenaMove()
+				st := l.n.st
+				st.startArenaMove()
+				// The collection and the sort at once: the slots then move,
+				// a few a turn, while the reply or catch-up has more to send.
+				for st.amove != nil && !st.amove.sorted {
+					st.stepArena()
+				}
 				return nil
 			})
 			if s := <-got; s.top >= 0 {
+				overlap(t, ready)
 				return s
 			}
 			if time.Now().After(deadline) {
 				t.Fatal("the reply or catch-up never had part sent and part to come")
+			}
+		}
+	}
+	// overlap waits until the move has ended, every slot moved and the old
+	// places taken by others, while the reply or catch-up still has more to
+	// send: the client reads nothing yet, so it waits on its window. What
+	// it sends after must read each key where the move put it.
+	overlap = func(t *testing.T, ready func(n *node) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			got := make(chan bool, 1)
+			l.post(func() error {
+				got <- l.n.st.amove == nil && ready(l.n)
+				return nil
+			})
+			if <-got {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the move did not end while the reply or catch-up had more to send")
 			}
 		}
 	}
@@ -425,7 +453,7 @@ func TestACheckpointCopiesItsKeysAcrossAnArenaMove(t *testing.T) {
 	// has handed a chunk of keys to its writer and has keys still to
 	// encode, and stepped once a turn while it goes on (#1028's review).
 	wasStep := arenaStep
-	arenaStep = 4096
+	arenaStep = 256
 	t.Cleanup(func() { arenaStep = wasStep })
 	top, moves := st.kmem.top, st.arenaMoves
 	started, during := false, 0
@@ -436,18 +464,26 @@ func TestACheckpointCopiesItsKeysAcrossAnArenaMove(t *testing.T) {
 		switch r := n.ckpt; {
 		case r == nil:
 		case !started && r.phase == ckptKeys && r.sent > 0 && r.next < r.end:
+			// The collection and the sort at once: the slots then move,
+			// a step a turn, while the checkpoint encodes its keys.
 			st.startArenaMove()
+			for st.amove != nil && !st.amove.sorted {
+				st.stepArena()
+			}
 			started = true
 		case st.amove != nil:
+			before := st.amove.next
 			st.stepArena()
-			during++
+			if st.amove != nil && st.amove.next > before {
+				during++
+			}
 		}
 	}
 	for st.amove != nil {
 		st.stepArena()
 	}
 	if !started || during == 0 {
-		t.Fatalf("the move started %v and took %d steps while the checkpoint encoded its keys", started, during)
+		t.Fatalf("the move started %v and moved slots in %d steps while the checkpoint encoded its keys", started, during)
 	}
 	if st.arenaMoves != moves+1 || st.kmem.top >= top {
 		t.Fatalf("the move took the arena's top from %d to %d, %d moves", top, st.kmem.top, st.arenaMoves-moves)

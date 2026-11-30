@@ -77,9 +77,13 @@ type arenaMove struct {
 }
 
 // arenaStep is the work of a step of a move (stepArena), in slots visited
-// or moved: about 10 ms of a turn on the hosts measured (#1028's body). A
-// test sets it smaller, to spread a move over turns.
+// or moved, and arenaStepBytes the most it copies: a step took at most
+// 30 ms on the arm64 host measured, at the largest tables a 2 GiB budget
+// allows (#1028's body), a sixth of the slow-turn line (slowTurn). A test
+// sets arenaStep smaller, to spread a move over turns.
 var arenaStep = 1 << 17
+
+const arenaStepBytes = 32 << 20
 
 // arenaAlloc records a slot handed out during a move (arenaMove.extra):
 // owner is a key's id, or a directory's with arenaDir.
@@ -122,15 +126,15 @@ func (st *store) stepArena() {
 		}
 		return
 	}
-	for work > 0 && m.next < len(m.slots) {
+	// Bounded by bytes too: a step of long keys copies no more than
+	// arenaStepBytes (#1028's re-check).
+	for from := m.top; work > 0 && m.top-from < arenaStepBytes && m.next < len(m.slots); work-- {
 		st.moveSlot(m, m.slots[m.next])
 		m.next++
-		work--
 	}
-	for work > 0 && m.nextExtra < len(m.extra) {
+	for from := m.top; work > 0 && m.top-from < arenaStepBytes && m.nextExtra < len(m.extra); work-- {
 		st.moveSlot(m, m.extra[m.nextExtra])
 		m.nextExtra++
-		work--
 	}
 	if m.next < len(m.slots) || m.nextExtra < len(m.extra) {
 		return
