@@ -30,11 +30,13 @@ import (
 const histFreeShare = 4
 
 // compactHist moves the history down (moveHist) once a quarter or more of
-// its used slots is free, when no compaction's trim is running: a trim
-// frees slots in turns, and a move before its end would be followed by
-// another.
+// its used slots is free, and at least one, when no compaction's trim is
+// running: a trim frees slots in turns, and a move before its end would
+// be followed by another. With none free, a history of one to three
+// states passed the quarter's test and moved for nothing (#1040's
+// review).
 func (st *store) compactHist() {
-	if used := int64(st.nhist) - 1; !st.trimming && used > 0 && int64(st.nfree) >= used/histFreeShare {
+	if used := int64(st.nhist) - 1; !st.trimming && st.nfree > 0 && used > 0 && int64(st.nfree) >= used/histFreeShare {
 		st.moveHist()
 	}
 }

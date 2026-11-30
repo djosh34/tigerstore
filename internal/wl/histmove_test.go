@@ -65,6 +65,7 @@ func TestTheHistoryMovesDownAndReadsTheSame(t *testing.T) {
 	if st.nhist >= high || st.nfree != 0 || st.histFree != 0 {
 		t.Fatalf("after the move: %d slots (from %d), %d free, free list at %d", st.nhist, high, st.nfree, st.histFree)
 	}
+
 	for rev := from; rev <= st.rev; rev += 97 {
 		for i := 0; i < keys; i += 7 {
 			key := fmt.Sprintf("/h/%07d", i)
@@ -185,5 +186,23 @@ func TestACheckpointHoldsTheStoreAcrossAHistoryMove(t *testing.T) {
 	}
 	if got, want := loaded.stateHash(), st.stateHash(); got != want {
 		t.Fatalf("the checkpoint written across the move loads to state %x, the store's is %x", got, want)
+	}
+}
+
+// A history of one to three states with no slot free does not move: the
+// quarter's test alone passed with none free, and it moved for nothing
+// (#1040's review).
+func TestAHistoryWithNoSlotFreeDoesNotMove(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	for i := range 3 {
+		putValue(t, st, l, "/h", strconv.Itoa(i))
+	}
+	if st.nhist != 3 || st.nfree != 0 {
+		t.Fatalf("%d history slots, %d free, want 3 and none", st.nhist, st.nfree)
+	}
+	st.compactHist()
+	if st.histMoves != 0 {
+		t.Fatal("a history with no slot free moved")
 	}
 }
