@@ -131,13 +131,16 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 	}
 	// Their states compare at that index now, before a stop could move
 	// it; the stop compares them again (testCluster.checkStates).
-	var hash [3]uint64
+	// Each member's index and hash are read in one call, and only members
+	// at the same index compare: an entry committed between two calls
+	// moves one member on (#1045's re-check).
+	var hash, at [3]uint64
 	for i, id := range tc.ids {
-		onLoop(id, func(n *node) { hash[i] = n.st.stateHash() })
+		onLoop(id, func(n *node) { at[i], hash[i] = n.applied, n.st.stateHash() })
 	}
 	for i := 1; i < 3; i++ {
-		if hash[i] != hash[0] {
-			t.Errorf("members 1 and %d applied the log to index %d and hold different states", i+1, a[0])
+		if at[i] == at[0] && hash[i] != hash[0] {
+			t.Errorf("members 1 and %d applied the log to index %d and hold different states", i+1, at[0])
 		}
 	}
 	t.Logf("%d Puts of %d KiB through the leader while the held follower held %d applies and its receive ring of %d KiB came round; every member then at index %d", puts, len(value)>>10, heldApplies, lapLen>>10, a[0])
