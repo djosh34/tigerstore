@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -230,11 +231,48 @@ func loadTLS(cert, key, ca string, server bool) (*tls.Config, error) {
 func (tc *testCluster) dataDir(i int) string { return filepath.Join(tc.dir, fmt.Sprintf("n%d", i+1)) }
 
 // stop stops the nodes and waits for them; a node that failed on its own
-// fails the test.
+// fails the test, and so do members that applied the log to the same
+// index and hold different states (checkStates).
 func (tc *testCluster) stop(t testing.TB) {
 	t.Helper()
 	for i := range tc.cancels {
 		tc.stopNode(t, i)
+	}
+	tc.checkStates(t)
+}
+
+func init() { testNodes = &sync.Map{} }
+
+// checkStates fails t if two members, stopped, applied the log to the same
+// index and hold different states: the same log gives every member the
+// same store (store.stateHash, which the simulator takes of every apply
+// too). A test hook held a member's applies as they were, the ring wrote
+// over them, and the member skipped them as no batch: 876 Txns fewer than
+// its peers at the same applied index, which no check saw (#1042).
+func (tc *testCluster) checkStates(t testing.TB) {
+	t.Helper()
+	type state struct {
+		member int
+		hash   uint64
+		rev    int64
+	}
+	at := map[uint64]state{}
+	for i := range tc.ids {
+		v, ok := testNodes.Load(tc.dataDir(i))
+		if !ok || tc.cancels[i] != nil {
+			continue
+		}
+		testNodes.Delete(tc.dataDir(i))
+		n := v.(*node)
+		if n.st == nil || n.applied == 0 {
+			continue
+		}
+		h := n.st.stateHash()
+		if s, ok := at[n.applied]; !ok {
+			at[n.applied] = state{i, h, n.st.rev}
+		} else if s.hash != h {
+			t.Errorf("members %d and %d applied the log to index %d and hold different states: revisions %d and %d", s.member+1, i+1, n.applied, s.rev, n.st.rev)
+		}
 	}
 }
 
