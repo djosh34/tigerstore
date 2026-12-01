@@ -520,6 +520,12 @@ func pollNode(l *loop, within time.Duration, done func(nodeSeen) bool) (last nod
 				return last, true, true
 			}
 		case <-deadline.C:
+			// A look that came in with the deadline is the latest.
+			select {
+			case last = <-got:
+				return last, true, done(last)
+			default:
+			}
 			return last, seen, false
 		}
 		select {
