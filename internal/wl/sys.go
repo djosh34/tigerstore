@@ -153,6 +153,9 @@ type TurnState struct {
 	// ArenaMoves counts the times the process's store moved its key arena
 	// down (arena.go).
 	ArenaMoves uint64
+	// HistMoves counts the times the process's store moved its history
+	// down (moveHist).
+	HistMoves uint64
 	// Members are the members as of the applied index, in ID order, and
 	// Removed the IDs of those the cluster removed, in order. Both are
 	// the node's own and change only when the members do: a hook keeps

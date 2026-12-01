@@ -57,6 +57,10 @@ import (
 // 41268f62b7217d7c again. With the field never written but the
 // comparison kept, a node re-announced each second, and the fork moved
 // elsewhere.
+// #1040's review changed both (trace c0822f9e34fc6975, history
+// 39ea8d58efaaa0ee before): a move of the history down runs a turn after
+// the apply that makes it due, not in it. With the move in the apply, as
+// before, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -70,7 +74,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace c0822f9e34fc6975 history 39ea8d58efaaa0ee"
+			const want = "seed 1000: trace 57af712b298cf4bb history eae85ac13562f2c9"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

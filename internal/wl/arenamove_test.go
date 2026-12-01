@@ -273,6 +273,7 @@ func TestTheIdleLoopGoesOnWithAnArenaMove(t *testing.T) {
 	turns := 0
 	for st.idleTrim() {
 		st.stepArena()
+		st.stepHist()
 		if turns++; turns > 1_000_000 {
 			t.Fatal("the idle trim never ended")
 		}

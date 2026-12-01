@@ -1230,9 +1230,11 @@ func (l *loop) run() error {
 			n.wal.kick()
 		}
 		// The records this turn's reads built again go within the budget,
-		// and a move of the key arena down goes on a step (stepArena).
+		// a move of the key arena down goes on a step (stepArena), and a
+		// move of the history made due on an earlier turn runs (stepHist).
 		n.st.keepWithin()
 		n.st.stepArena()
+		n.st.stepHist()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)
