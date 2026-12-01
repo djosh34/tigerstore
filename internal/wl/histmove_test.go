@@ -272,24 +272,28 @@ func TestTheHistoryMovesOnATurnAfterTheTrimEnds(t *testing.T) {
 		}
 		churn(t, st, l, rng, keys, 3*trimStep)
 		st.compact(st.rev - 100)
+		// Each turn in the loop's order: an idle turn's trim comes before
+		// the wait and the turn's step; an apply comes after the step.
 		trimEnded, moved := -1, -1
-		for turn := 0; turn < 1000 && moved < 0; turn++ {
-			st.stepHist()
-			if st.histMoves > 0 {
-				moved = turn
-				break
-			}
-			if idle {
-				st.idleTrim()
-			} else {
-				st.endApply()
-			}
-			if st.histMoves > 0 {
+		mark := func(turn int) {
+			if st.histMoves > 0 && moved < 0 {
 				moved = turn
 			}
 			if !st.trimming && trimEnded < 0 {
 				trimEnded = turn
 			}
+		}
+		for turn := 0; turn < 1000 && moved < 0; turn++ {
+			if idle {
+				st.idleTrim()
+				mark(turn)
+				st.stepHist()
+			} else {
+				st.stepHist()
+				mark(turn)
+				st.endApply()
+			}
+			mark(turn)
 		}
 		if trimEnded < 0 || moved < 0 || moved <= trimEnded {
 			t.Fatalf("idle %v: the trim ended on turn %d and the history moved on turn %d, want a later one", idle, trimEnded, moved)
@@ -311,7 +315,7 @@ func TestAHistoryTailTheSystemKeepsStaysCounted(t *testing.T) {
 	for i := range 4 * pageSize {
 		putValue(t, st, l, "/hot", strconv.Itoa(i))
 	}
-	high, tables := st.nhist, st.tableBytes()
+	high, tables, outside := st.nhist, st.tableBytes(), st.outside()
 	st.compact(st.rev)
 	for turn := 0; turn < 1000 && (st.trimming || st.histDue); turn++ {
 		st.stepHist()
@@ -325,6 +329,11 @@ func TestAHistoryTailTheSystemKeepsStaysCounted(t *testing.T) {
 	const size = int64(unsafe.Sizeof(histEnt{}))
 	if got := st.tableBytes(); st.histResident() != int64(high) || got < tables-st.liveKeys*size {
 		t.Fatalf("with the tail's pages kept, %d history slots count resident of %d, and the tables %d bytes, from %d", st.histResident(), high, got, tables)
+	}
+	// What the node maps outside Go's heap counts the kept tail too, as the
+	// slab's room is set from it (relimit).
+	if got := st.outside(); got < outside {
+		t.Fatalf("with the tail's pages kept, the store counts %d bytes outside Go's heap, down from %d", got, outside)
 	}
 	// Pushes into the kept tail grow nothing.
 	after := st.tableBytes()
