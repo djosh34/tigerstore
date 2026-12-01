@@ -353,11 +353,13 @@ func TestAStartPastTheLineRaisesNoSpaceAfterItsReplay(t *testing.T) {
 	budget := leastBudget(startFollowers(1, false))
 	type started struct{ recoveredCommit, snapIndex uint64 }
 	var starts []started
+	var last *loop
 	var mu sync.Mutex
 	testLoops = func(id uint64, l *loop) {
 		mu.Lock()
 		defer mu.Unlock()
 		starts = append(starts, started{l.n.recoveredCommit, l.n.storage.snapIndex})
+		last = l
 	}
 	t.Cleanup(func() { testLoops = nil })
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
@@ -377,6 +379,27 @@ func TestAStartPastTheLineRaisesNoSpaceAfterItsReplay(t *testing.T) {
 	tc.stopNode(t, 0)
 	tc.budget = budget
 	tc.startNode(t, 0)
+	// The node asks for its alarm before any request of a client: a look
+	// at the alarms applies an entry, whose apply's check raised it on its
+	// own (#1038's Astra review). A client's connection, which sends
+	// nothing, has the loop serve, set up whole, before the test looks.
+	h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
+	mu.Lock()
+	l := last
+	mu.Unlock()
+	asked := func() bool {
+		got := make(chan bool, 1)
+		l.post(func() error {
+			got <- l.n.noSpaceAsked != 0 || l.n.noSpaceRaised()
+			return nil
+		})
+		return <-got
+	}
+	for until := time.Now().Add(30 * time.Second); !asked(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("30 s after a start with its tables past its line, with no request, the node asked for no NOSPACE alarm")
+		}
+	}
 	// Not tc.client, which waits for a write to be taken.
 	cli = tc.rawClient(t, tc.endpoints...)
 	until := time.Now().Add(30 * time.Second)

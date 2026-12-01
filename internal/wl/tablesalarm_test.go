@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"unsafe"
 )
 
 // The history an update pushes is counted as the resident tables grow by
@@ -166,5 +167,117 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 				t.Errorf("the line refused an update with %d freed history slots left", st.nfree)
 			}
 		})
+	}
+}
+
+// tablesNode is a node with a budget whose line the test pins, at room
+// past its store's tables, and the store's history: hot keys' states the
+// compaction keeps, and cold states before them it frees, more than the
+// quarter of the history that makes a move of it due (compactHist).
+func tablesNode(t *testing.T) (*node, *memLog) {
+	t.Helper()
+	n, _, l := capNode(t, 1<<30)
+	st := n.st
+	n.id, n.applied = 1, 5
+	for i := range 400 {
+		putValue(t, st, l, "/cold", strconv.Itoa(i))
+	}
+	at := st.rev
+	for i := range 1000 {
+		putValue(t, st, l, fmt.Sprintf("/hot/%02d", i%10), strconv.Itoa(i))
+	}
+	st.compact(at)
+	st.trimSteps(1 << 30)
+	st.compactHist()
+	if !st.histDue || st.nfree < 300 {
+		t.Fatalf("the setup left %d history slots free, a move due %v", st.nfree, st.histDue)
+	}
+	return n, l
+}
+
+// Updates admitted before a move of the history, which took freed slots
+// at no bytes, are priced against the tables after it: the move leaves
+// no slot free, so their pushes grow the tables. Held at their bytes
+// before, one member admitted past them and applied 1,792 bytes past its
+// own line, with no other writer (#1038's Astra review).
+func TestUpdatesHeldAcrossAHistoryMoveArePricedAfterIt(t *testing.T) {
+	n, l := tablesNode(t)
+	st := n.st
+	const size = int64(unsafe.Sizeof(histEnt{}))
+	n.linePinned = st.tableBytes() + 10*size
+	line := n.tablesLine()
+	admit := func(i int) bool {
+		t.Helper()
+		msg := putOf(fmt.Sprintf("/hot/%02d", i%10), "u"+strconv.Itoa(i))
+		h, refused := n.keyCapRefuses(kPut, msg)
+		if refused || n.tablesFull(&h) {
+			return false
+		}
+		n.holdCap(h)
+		return true
+	}
+	held := 0
+	for ; held < 32; held++ {
+		if !admit(held) {
+			t.Fatalf("update %d refused before the move", held)
+		}
+	}
+	st.stepHist()
+	st.stepHist()
+	if st.histMoves == 0 {
+		t.Fatal("the history did not move")
+	}
+	for ; held < 10_000 && admit(held); held++ {
+	}
+	for i := range held {
+		putValue(t, st, l, fmt.Sprintf("/hot/%02d", i%10), "u"+strconv.Itoa(i))
+	}
+	if got := st.tableBytes(); got > line {
+		t.Fatalf("%d updates admitted across the move took the tables to %d bytes, past the line %d by %d", held, got, line, got-line)
+	}
+}
+
+// A refusal at the line raises the NOSPACE alarm only with no freed
+// history slot left, as the ruling has it: with one left, the node
+// refuses the write and asks for no alarm, which would hold until a
+// disarm (#1038's Astra review).
+func TestARefusalWithAFreeSlotLeftRaisesNoAlarm(t *testing.T) {
+	n, _ := tablesNode(t)
+	st := n.st
+	st.nfree = 1
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != 0 {
+		t.Fatal("a refusal with a freed history slot left asked for the NOSPACE alarm")
+	}
+	st.nfree = 0
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("a refusal with no freed history slot left asked for no NOSPACE alarm")
+	}
+}
+
+// A move of the history on an idle turn checks the tables: the trim's end
+// skipped the check with slots free, and a move whose tail the system kept
+// leaves the tables past the line with none, which no apply follows to
+// check (#1038's Astra review).
+func TestAnIdleHistoryMoveChecksTheTables(t *testing.T) {
+	was := histDrop
+	histDrop = func([]byte) bool { return false }
+	t.Cleanup(func() { histDrop = was })
+	n, _ := tablesNode(t)
+	st := n.st
+	n.linePinned = st.tableBytes() - 1
+	n.checkTables()
+	if n.noSpaceAsked != 0 {
+		t.Fatal("the check asked for the NOSPACE alarm with history slots free")
+	}
+	for turn := 0; turn < 4 && st.histMoves == 0; turn++ {
+		n.stepMoves()
+	}
+	if st.histMoves == 0 || st.nfree != 0 || st.tableBytes() <= n.tablesLine() {
+		t.Fatalf("after the move: %d moves, %d slots free, tables %d of the line %d", st.histMoves, st.nfree, st.tableBytes(), n.tablesLine())
+	}
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("the idle move left the tables past the line with no slot free, and asked for no NOSPACE alarm")
 	}
 }

@@ -119,7 +119,7 @@ func (n *node) tablesFull(h *capHold) bool {
 		h.updates = 0
 	}
 	line, _ := n.admitLine()
-	return line != 0 && h.bytes != 0 && n.st.tableBytes()+n.capHeld+h.bytes > line
+	return line != 0 && h.bytes != 0 && n.tablesWith(*h) > line
 }
 
 // refuseTables refuses a write that would take the tables past the line
@@ -130,7 +130,16 @@ func (n *node) tablesFull(h *capHold) bool {
 // member's; its own check raises the same alarm as it applies them.
 func (n *node) refuseTables(c *client, s *stream) {
 	n.reject(c, s, requestErr(codeResourceExhausted, msgNoSpace))
-	if n.st.trimming {
+	n.raiseTablesNoSpace()
+}
+
+// raiseTablesNoSpace raises the NOSPACE alarm of the member whose line a
+// refused write is past, as the ruling has it: only with no freed history
+// slot left, no compaction's trim going on, and the start's replay done,
+// as checkTables. A write refused with a slot left is refused alone: the
+// alarm holds until a disarm (#1038's Astra review).
+func (n *node) raiseTablesNoSpace() {
+	if n.st.trimming || n.st.nfree > 0 || n.applied < n.recoveredCommit {
 		return
 	}
 	if _, of := n.admitLine(); of != n.id {
@@ -138,6 +147,19 @@ func (n *node) refuseTables(c *client, s *stream) {
 		return
 	}
 	n.raiseNoSpace()
+}
+
+// stepMoves goes on with the store's moves a turn of the loop: a step of
+// the key arena's (stepArena), and the history's move if due (stepHist),
+// after which the tables are checked. The trim's end skips the check while
+// slots are free, and a move whose tail the system kept can leave the
+// tables past the line with none, which no apply follows to check on an
+// idle node (#1038's Astra review).
+func (n *node) stepMoves() {
+	n.st.stepArena()
+	if n.st.stepHist() {
+		n.checkTables()
+	}
 }
 
 // raiseNoSpaceOf raises member's NOSPACE alarm, another member's, as

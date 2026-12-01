@@ -51,18 +51,21 @@ func (st *store) histMoveWanted() bool {
 
 // stepHist runs once a turn of the loop, before its applies: a move made
 // due (compactHist) runs on a later turn than the apply, or idle trim,
-// that made it due, and only if it is still wanted. The trim's last step
+// that made it due, and only if it is still wanted. It reports whether it
+// moved. The trim's last step
 // and the move, together, took 245 ms of one turn at 2 GiB's cap; each
 // alone fits a turn (#1040's Astra review, TestAHistoryMoveFitsATurn).
-func (st *store) stepHist() {
+func (st *store) stepHist() (moved bool) {
 	st.turns++
 	if !st.histDue || st.turns < st.histDueTurn+2 {
-		return
+		return false
 	}
 	st.histDue = false
 	if st.histMoveWanted() {
 		st.moveHist()
+		return true
 	}
+	return false
 }
 
 // histDrop gives the pages of a moved history's tail back (dropPages); a

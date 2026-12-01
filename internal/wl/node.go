@@ -219,6 +219,7 @@ type node struct {
 	capPushes  int64
 	capCreates int64
 	capDirs    int64
+	capExtra   int64
 	capBatch   capHold
 	capHolds   []capHold
 

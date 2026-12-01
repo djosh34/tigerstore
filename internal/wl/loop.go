@@ -1246,8 +1246,7 @@ func (l *loop) run() error {
 		// a move of the key arena down goes on a step (stepArena), and a
 		// move of the history made due on an earlier turn runs (stepHist).
 		n.st.keepWithin()
-		n.st.stepArena()
-		n.st.stepHist()
+		n.stepMoves()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)
