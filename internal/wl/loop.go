@@ -1130,12 +1130,15 @@ func (l *loop) run() error {
 		if d := time.Until(wake); d > 0 && !n.syncReady() && !n.bigReady() && !n.bigWatchReady() {
 			timeout = int((d + time.Millisecond - 1) / time.Millisecond)
 		}
-		// Idle, the loop goes on with a compaction's trim, and looks for
-		// events again without waiting while it has more (#998).
-		if idle && timeout > 0 && n.st.trimming {
+		// Idle, the loop goes on with a compaction's trim, an arena move or
+		// a due history move, and looks for events again without waiting
+		// while it has more (#998, #1036, #1040).
+		if idle && timeout > 0 {
+			trimming := n.st.trimming
 			if n.st.idleTrim() {
 				timeout = 0
-			} else {
+			}
+			if trimming && !n.st.trimming {
 				// The trim's skip of the tables' check ended here.
 				n.checkTables()
 			}

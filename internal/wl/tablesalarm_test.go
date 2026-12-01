@@ -132,6 +132,8 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 			for range 2 {
 				st.compact(st.rev)
 				for st.idleTrim() {
+					st.stepArena()
+					st.stepHist()
 				}
 				putValue(t, st, l, "/hot/0000", "x")
 			}
