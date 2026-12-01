@@ -94,6 +94,7 @@ func TestTheKeyCapCountsAPutsGrowthExactly(t *testing.T) {
 	st.compact(st.rev)
 	for st.idleTrim() {
 		st.stepArena()
+		st.stepHist()
 	}
 	if k := &st.keys[id]; k.inTree || k.create != 0 {
 		t.Fatalf("the deleted key is in the tree %v, live %v", k.inTree, k.create != 0)
@@ -428,6 +429,7 @@ func TestABurstOfUpdatesAndACompactionGiveNewKeysRoomBack(t *testing.T) {
 	st.compact(st.rev)
 	for st.idleTrim() {
 		st.stepArena()
+		st.stepHist()
 	}
 	if st.histMoves == 0 || st.nhist >= high/2 {
 		t.Fatalf("after the compaction, %d history moves, %d slots from %d", st.histMoves, st.nhist, high)
@@ -543,6 +545,7 @@ func TestUpdatesAfterAnEmptiedCapStayWithinTheBudget(t *testing.T) {
 				st.compact(st.rev)
 				for st.idleTrim() {
 					st.stepArena()
+					st.stepHist()
 				}
 				putValue(t, st, l, "/hot/0000", "x")
 			}

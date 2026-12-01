@@ -91,7 +91,7 @@ func (st *store) tableBytes() int64 { return st.tablesAfter(0, 0, 0) }
 func (st *store) tablesAfter(newKeys, pushes, creates int64) int64 {
 	const entry, hist = int64(unsafe.Sizeof(keyEnt{})), int64(unsafe.Sizeof(histEnt{}))
 	keys := int64(st.nkeys) + max(newKeys-int64(len(st.keyFree)), 0)
-	resident := int64(st.nhist) + max(pushes-int64(st.nfree), 0)
+	resident := max(int64(st.nhist)+max(pushes-int64(st.nfree), 0), int64(st.histHeld))
 	reserved := int64(st.nhist-st.nfree) + pushes + st.liveKeys + creates
 	return keys*entry + max(resident, reserved)*hist + int64(len(st.hash))*8 + int64(st.kmem.resident()) + st.tree.heapBytes()
 }

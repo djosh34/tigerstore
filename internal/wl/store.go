@@ -94,6 +94,13 @@ type store struct {
 	amove *arenaMove
 	// histMoves counts the times the history was moved down (moveHist).
 	histMoves uint64
+	// histDue is whether a move of the history is due, made so on turn
+	// histDueTurn of turns, which stepHist counts (compactHist).
+	histDue            bool
+	histDueTurn, turns uint64
+	// histHeld is the end of a moved history's tail the system kept
+	// resident (moveHist), in slots.
+	histHeld uint32
 	// arenaMoves counts the times the arena was moved down (moveArena),
 	// carried across a snapshot's install.
 	arenaMoves uint64
@@ -654,7 +661,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // limit does not count: the rings and stages, the store's tables and its
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
-	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
+	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + st.histResident()*int64(unsafe.Sizeof(histEnt{})) +
 		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
 }
 
@@ -886,10 +893,11 @@ func (st *store) endApply() {
 
 // idleTrim goes on with a compaction's trim on a turn of the loop with
 // nothing else to do, trimStep keys, starts a move of the key arena down
-// once enough of it is free (compactArena), and moves the history down
-// once enough of it is free (compactHist). It reports whether there
-// is more to do: the trim goes on, or a move does, which the loop steps a
-// turn at a time (stepArena). Only applies trimmed: once the keys were
+// once enough of it is free (compactArena), and makes a move of the
+// history down due once enough of it is free (compactHist). It reports
+// whether there is more to do: the trim goes on, a move of the arena
+// does, which the loop steps a turn at a time (stepArena), or a move of
+// the history is due, which a later turn runs (stepHist). Only applies trimmed: once the keys were
 // deleted and compacted, an idle node kept their entries and slots, and
 // the key cap refused new keys until enough other writes applied (#998).
 // Waiting a tick a step, an idle node's largest move took some 28 s.
@@ -899,7 +907,7 @@ func (st *store) idleTrim() bool {
 		st.compactArena()
 		st.compactHist()
 	}
-	return st.trimming || st.amove != nil
+	return st.trimming || st.amove != nil || st.histDue
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the

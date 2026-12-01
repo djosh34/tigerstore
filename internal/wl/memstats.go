@@ -34,7 +34,7 @@ func (n *node) memStats() memStats {
 		goGoal:   goGoal,
 		keys:     int64(st.nkeys) * int64(unsafe.Sizeof(keyEnt{})),
 		hash:     int64(len(st.hash)) * 8,
-		hist:     int64(st.nhist) * int64(unsafe.Sizeof(histEnt{})),
+		hist:     st.histResident() * int64(unsafe.Sizeof(histEnt{})),
 		arena:    int64(st.kmem.resident()),
 		slabTop:  int64(st.slab.top),
 		slabUsed: st.slab.used,
