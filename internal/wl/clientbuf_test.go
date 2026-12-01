@@ -85,10 +85,14 @@ func TestManyIdleClientsHoldNoBuffers(t *testing.T) {
 	for range clients {
 		h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
 	}
-	s := waitIdle(loopOf(1), clients, idleWait)
+	start := time.Now()
+	s, seen, _ := pollNode(loopOf(1), idleWait, allIdle(clients))
+	if !seen {
+		t.Fatalf("the node's loop answered no look at its clients within %v", idleWait)
+	}
 	z := sizeFor(budget)
-	t.Logf("%d connections: the node holds %d clients, %d with buffers, %d KiB of the client pool's %d MiB; sockets in %d KiB out %d KiB",
-		clients, s.clients, s.active, s.cpool>>10, z.clientPool>>20, s.m.sockIn>>10, s.m.sockOut>>10)
+	t.Logf("%d connections, after %v: the node holds %d clients, %d with buffers, %d KiB of the client pool's %d MiB; sockets in %d KiB out %d KiB",
+		clients, time.Since(start).Round(time.Millisecond), s.clients, s.active, s.cpool>>10, z.clientPool>>20, s.m.sockIn>>10, s.m.sockOut>>10)
 	if s.clients < clients {
 		t.Fatalf("the node holds %d of %d client connections", s.clients, clients)
 	}
@@ -435,14 +439,50 @@ func TestTheIdleWaitStillSeesAHeldBuffer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	start := time.Now()
-	s := waitIdle(loopOf(1), clients, 2*time.Second)
-	t.Logf("after %v: %d clients, %d with buffers, %d KiB of the client pool", time.Since(start).Round(time.Millisecond), s.clients, s.active, s.cpool>>10)
-	if s.active == 0 && s.cpool == 0 {
-		t.Fatalf("a client that sent half a request holds no buffer after the wait: %d clients", s.clients)
+	// The node has read the half request once it holds its bytes: only
+	// this Put is sent in part (#1050's Astra review).
+	const partial = 5 + 16<<10
+	l := loopOf(1)
+	if s, _, ok := pollNode(l, idleWait, func(s nodeSeen) bool { return s.m.clientPartial == partial }); !ok {
+		t.Fatalf("the node never held the half-sent request: %d bytes of requests sent in part, want %d", s.m.clientPartial, partial)
 	}
-	if time.Since(start) < 2*time.Second {
-		t.Fatalf("the wait ended after %v with a buffer held, before its deadline", time.Since(start))
+	start := time.Now()
+	s, seen, idle := pollNode(l, 2*time.Second, allIdle(clients))
+	t.Logf("after %v: %d clients, %d with buffers, %d KiB of the client pool, %d bytes of requests sent in part",
+		time.Since(start).Round(time.Millisecond), s.clients, s.active, s.cpool>>10, s.m.clientPartial)
+	switch {
+	case !seen:
+		t.Fatal("the node's loop answered no look at its clients within 2 s")
+	case idle:
+		t.Fatalf("the wait ended after %v with every client idle, the half-sent one too", time.Since(start))
+	case s.m.clientPartial != partial || s.active == 0 || s.cpool == 0:
+		t.Fatalf("after the wait, the half-sent request holds %d bytes, %d clients with buffers, %d KiB of the client pool", s.m.clientPartial, s.active, s.cpool>>10)
+	}
+}
+
+// The wait for idle clients ends at its deadline even when the node's loop
+// does not answer: a look at the clients waits on the loop, and a stalled
+// or stopped loop held the wait past it, or for good (#1050's Astra
+// review).
+func TestTheIdleWaitEndsAtItsDeadlineWhenTheLoopStalls(t *testing.T) {
+	loopOf := watchLoops(t)
+	tc := newTestClusterWith(t, func(tc *testCluster) { tc.budget = 3 << 30 })
+	// A client's connection served: the loop is running, set up whole
+	// (the loop is handed to the test as it starts).
+	h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
+	l := loopOf(1)
+	stalled, release := make(chan struct{}), make(chan struct{})
+	l.post(func() error {
+		close(stalled)
+		<-release
+		return nil
+	})
+	<-stalled
+	defer close(release)
+	start := time.Now()
+	_, seen, idle := pollNode(l, 300*time.Millisecond, allIdle(0))
+	if took := time.Since(start); took > time.Second || seen || idle {
+		t.Fatalf("with the loop stalled, the wait took %v, saw the clients %v, idle %v", took, seen, idle)
 	}
 }
 
@@ -452,24 +492,54 @@ func TestTheIdleWaitStillSeesAHeldBuffer(t *testing.T) {
 // a fixed second (main's ci on 938cef41, #1049).
 const idleWait = 10 * time.Second
 
-// waitIdle polls l's loop until it holds clients connections and none of
-// them holds a buffer, or within has passed, and returns what it saw last.
-func waitIdle(l *loop, clients int, within time.Duration) nodeSeen {
-	deadline := time.Now().Add(within)
-	for {
-		s := seeNode(l)
-		if s.clients >= clients && s.active == 0 && s.cpool == 0 && s.cout == 0 || time.Now().After(deadline) {
-			return s
-		}
-		time.Sleep(50 * time.Millisecond)
+// allIdle is whether a node holds clients connections, none of them with
+// a buffer.
+func allIdle(clients int) func(nodeSeen) bool {
+	return func(s nodeSeen) bool {
+		return s.clients >= clients && (s.active == 0 && s.cpool == 0 && s.cout == 0)
 	}
+}
+
+// pollNode looks at l's node every 50 ms until done holds for what it
+// sees, or within passes: one timer bounds the polls and each look, which
+// waits on the loop. It returns the last look, whether there was one, and
+// whether done held.
+func pollNode(l *loop, within time.Duration, done func(nodeSeen) bool) (last nodeSeen, seen, ok bool) {
+	deadline := time.NewTimer(within)
+	defer deadline.Stop()
+	for {
+		got := make(chan nodeSeen, 1)
+		l.post(func() error {
+			got <- seenNow(l.n)
+			return nil
+		})
+		select {
+		case last = <-got:
+			seen = true
+			if done(last) {
+				return last, true, true
+			}
+		case <-deadline.C:
+			return last, seen, false
+		}
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-deadline.C:
+			return last, seen, false
+		}
+	}
+}
+
+// seenNow is what n shows of its memory and its clients' shares.
+func seenNow(n *node) nodeSeen {
+	return nodeSeen{n.memStats(), n.connOut, n.connIn, n.clients, n.active, n.stats.clientsRefused, n.stats.clientsWaited, n.stats.partsWaited, n.cpool, n.cout}
 }
 
 // seeNode asks l's loop for its memory and its clients' shares.
 func seeNode(l *loop) nodeSeen {
 	got := make(chan nodeSeen, 1)
 	l.post(func() error {
-		got <- nodeSeen{l.n.memStats(), l.n.connOut, l.n.connIn, l.n.clients, l.n.active, l.n.stats.clientsRefused, l.n.stats.clientsWaited, l.n.stats.partsWaited, l.n.cpool, l.n.cout}
+		got <- seenNow(l.n)
 		return nil
 	})
 	return <-got
