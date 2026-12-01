@@ -387,13 +387,22 @@ func TestAStartPastTheLineRaisesNoSpaceAfterItsReplay(t *testing.T) {
 	mu.Lock()
 	l := last
 	mu.Unlock()
+	// A loop that stops drops the look, and the test fails, not hangs
+	// (#1038's re-check).
 	asked := func() bool {
 		got := make(chan bool, 1)
-		l.post(func() error {
+		stopped := make(chan struct{}, 1)
+		l.postOr(func() error {
 			got <- l.n.noSpaceAsked != 0 || l.n.noSpaceRaised()
 			return nil
-		})
-		return <-got
+		}, func() { stopped <- struct{}{} })
+		select {
+		case a := <-got:
+			return a
+		case <-stopped:
+			t.Fatal("the node's loop stopped while the test looked for its NOSPACE alarm")
+			return false
+		}
 	}
 	for until := time.Now().Add(30 * time.Second); !asked(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(until) {
