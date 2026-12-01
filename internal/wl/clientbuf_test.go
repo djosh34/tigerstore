@@ -85,8 +85,7 @@ func TestManyIdleClientsHoldNoBuffers(t *testing.T) {
 	for range clients {
 		h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
 	}
-	time.Sleep(time.Second) // a few ticks: every client idle since the last
-	s := seeNode(loopOf(1))
+	s := waitIdle(loopOf(1), clients, idleWait)
 	z := sizeFor(budget)
 	t.Logf("%d connections: the node holds %d clients, %d with buffers, %d KiB of the client pool's %d MiB; sockets in %d KiB out %d KiB",
 		clients, s.clients, s.active, s.cpool>>10, z.clientPool>>20, s.m.sockIn>>10, s.m.sockOut>>10)
@@ -412,6 +411,58 @@ type nodeSeen struct {
 	refused, waited uint64
 	partsWaited     uint64
 	cpool, cout     int64
+}
+
+// The idle clients' wait does not hide a client that holds a buffer: one
+// that sent half a request keeps its buffer, and the wait ends at its
+// deadline with it held, as TestManyIdleClientsHoldNoBuffers would fail
+// (#1049's fail-first).
+func TestTheIdleWaitStillSeesAHeldBuffer(t *testing.T) {
+	const budget, clients = 3 << 30, 20
+	loopOf := watchLoops(t)
+	tc := newTestClusterWith(t, func(tc *testCluster) { tc.budget = budget })
+	for range clients - 1 {
+		h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
+	}
+	fr := h2Start(t, rawConn(t, tc.endpoints[0], tc.clientTLS()))
+	h2Call(t, fr, 1, "/etcdserverpb.KV/Put")
+	hdr := make([]byte, 5)
+	binary.BigEndian.PutUint32(hdr[1:], 64<<10)
+	// The message's header and part of it, each a frame within HTTP/2's
+	// least frame size: the request stays half sent, its buffer held.
+	for _, p := range [][]byte{hdr, make([]byte, 16<<10)} {
+		if err := fr.WriteData(1, false, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	s := waitIdle(loopOf(1), clients, 2*time.Second)
+	t.Logf("after %v: %d clients, %d with buffers, %d KiB of the client pool", time.Since(start).Round(time.Millisecond), s.clients, s.active, s.cpool>>10)
+	if s.active == 0 && s.cpool == 0 {
+		t.Fatalf("a client that sent half a request holds no buffer after the wait: %d clients", s.clients)
+	}
+	if time.Since(start) < 2*time.Second {
+		t.Fatalf("the wait ended after %v with a buffer held, before its deadline", time.Since(start))
+	}
+}
+
+// idleWait is how long a test waits for its clients to go idle. A client
+// gives its buffers back a few ticks after its preface and settings are
+// read; under -race on a loaded runner, 108 of 2,000 still held them after
+// a fixed second (main's ci on 938cef41, #1049).
+const idleWait = 10 * time.Second
+
+// waitIdle polls l's loop until it holds clients connections and none of
+// them holds a buffer, or within has passed, and returns what it saw last.
+func waitIdle(l *loop, clients int, within time.Duration) nodeSeen {
+	deadline := time.Now().Add(within)
+	for {
+		s := seeNode(l)
+		if s.clients >= clients && s.active == 0 && s.cpool == 0 && s.cout == 0 || time.Now().After(deadline) {
+			return s
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // seeNode asks l's loop for its memory and its clients' shares.
