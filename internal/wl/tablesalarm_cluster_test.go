@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,7 +17,7 @@ import (
 
 // refusedNoSpace reports whether err is etcd's NOSPACE refusal.
 func refusedNoSpace(err error) bool {
-	return err != nil && (errors.Is(err, rpctypes.ErrGRPCNoSpace) || strings.Contains(err.Error(), "database space exceeded"))
+	return errors.Is(err, rpctypes.ErrNoSpace)
 }
 
 // histKeys is how many keys the tables' tests update.
