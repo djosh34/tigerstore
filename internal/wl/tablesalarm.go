@@ -78,17 +78,28 @@ func (n *node) admitLine() (int64, uint64) {
 	return line, of
 }
 
-// checkTables raises this member's NOSPACE alarm if the store's tables
-// passed its line and no freed history entry is left to take.
+// checkTables raises this member's NOSPACE alarm if the next update
+// would take the store's tables past its line (nextUpdatePasses).
 func (n *node) checkTables() {
-	st := n.st
 	line := n.tablesLine()
-	if line == 0 || n.applied < n.recoveredCommit || st.trimming {
+	if line == 0 || n.applied < n.recoveredCommit || n.st.trimming {
 		return
 	}
-	if st.tableBytes() > line && st.nfree == 0 {
+	if n.nextUpdatePasses(line) {
 		n.raiseNoSpace()
 	}
+}
+
+// nextUpdatePasses reports whether one more update, a history push, would
+// take the store's tables past line, freed history slots or not. Freed
+// slots an update takes without growing the tables leave room. But with
+// more live keys than freed slots, the entries counted ahead for their
+// deletes outweigh the slots and every update grows the tables: an alarm
+// held for no freed slot left let the other members' updates 56,000 bytes
+// past a member's line before the slots ran out (#1038's re-check; the
+// manager's ruling (a), which narrowed "no freed history entry left").
+func (n *node) nextUpdatePasses(line int64) bool {
+	return n.st.tablesAfter(0, 1, 0) > line
 }
 
 // update counts an update of id, a live key, which pushes its state to
@@ -134,15 +145,17 @@ func (n *node) refuseTables(c *client, s *stream) {
 }
 
 // raiseTablesNoSpace raises the NOSPACE alarm of the member whose line a
-// refused write is past, as the ruling has it: only with no freed history
-// slot left, no compaction's trim going on, and the start's replay done,
-// as checkTables. A write refused with a slot left is refused alone: the
-// alarm holds until a disarm (#1038's Astra review).
+// refused write is past, as checkTables does: only if the next update
+// would pass that line (nextUpdatePasses), no compaction's trim is going
+// on, and the start's replay is done. A write refused while an update
+// still fits a freed slot is refused alone, as the alarm holds until a
+// disarm (#1038's Astra review, narrowed by the ruling (a)).
 func (n *node) raiseTablesNoSpace() {
-	if n.st.trimming || n.st.nfree > 0 || n.applied < n.recoveredCommit {
+	line, of := n.admitLine()
+	if line == 0 || n.st.trimming || n.applied < n.recoveredCommit || !n.nextUpdatePasses(line) {
 		return
 	}
-	if _, of := n.admitLine(); of != n.id {
+	if of != n.id {
 		n.raiseNoSpaceOf(of)
 		return
 	}

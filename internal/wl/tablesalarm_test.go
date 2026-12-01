@@ -237,47 +237,127 @@ func TestUpdatesHeldAcrossAHistoryMoveArePricedAfterIt(t *testing.T) {
 	}
 }
 
-// A refusal at the line raises the NOSPACE alarm only with no freed
-// history slot left, as the ruling has it: with one left, the node
-// refuses the write and asks for no alarm, which would hold until a
-// disarm (#1038's Astra review).
-func TestARefusalWithAFreeSlotLeftRaisesNoAlarm(t *testing.T) {
+// A refusal at the line raises the NOSPACE alarm only if the next update
+// would pass it: freed history slots an update takes without growing the
+// tables leave room, and the node refuses the write alone, as the alarm
+// holds until a disarm (#1038's Astra review, narrowed by the ruling (a)
+// on its re-check).
+func TestARefusalRaisesTheAlarmOnlyIfTheNextUpdatePassesTheLine(t *testing.T) {
 	n, _ := tablesNode(t)
 	st := n.st
-	st.nfree = 1
+	n.linePinned = st.tableBytes()
+	if st.nfree == 0 || st.tablesAfter(0, 1, 0) > st.tableBytes() {
+		t.Fatalf("the setup's next update grows the tables: %d slots free, %d bytes to %d", st.nfree, st.tableBytes(), st.tablesAfter(0, 1, 0))
+	}
 	n.raiseTablesNoSpace()
 	if n.noSpaceAsked != 0 {
-		t.Fatal("a refusal with a freed history slot left asked for the NOSPACE alarm")
+		t.Fatal("a refusal whose next update fits a freed slot asked for the NOSPACE alarm")
 	}
 	st.nfree = 0
 	n.raiseTablesNoSpace()
 	if n.noSpaceAsked != n.applied {
-		t.Fatal("a refusal with no freed history slot left asked for no NOSPACE alarm")
+		t.Fatal("a refusal whose next update passes the line asked for no NOSPACE alarm")
 	}
 }
 
-// A move of the history on an idle turn checks the tables: the trim's end
-// skipped the check with slots free, and a move whose tail the system kept
-// leaves the tables past the line with none, which no apply follows to
-// check (#1038's Astra review).
+// liveKeysNode is a node with more live keys than freed history slots, its
+// line pinned at its tables: the history entry each live key's delete is
+// counted ahead outweighs the freed slots, so the next update grows the
+// tables though slots are free.
+func liveKeysNode(t *testing.T) (*node, *memLog) {
+	t.Helper()
+	n, _, l := capNode(t, 1<<30)
+	st := n.st
+	n.id, n.applied = 1, 5
+	for i := range 2000 {
+		putValue(t, st, l, fmt.Sprintf("/k/%05d", i), "v")
+	}
+	for i := range 1001 {
+		putValue(t, st, l, "/tmp", strconv.Itoa(i))
+	}
+	st.compact(st.rev)
+	st.trimSteps(1 << 30)
+	if st.nfree < 1000 || st.tablesAfter(0, 1, 0) <= st.tableBytes() {
+		t.Fatalf("the setup left %d slots free, the next update %d bytes on %d", st.nfree, st.tablesAfter(0, 1, 0), st.tableBytes())
+	}
+	n.linePinned = st.tableBytes()
+	return n, l
+}
+
+// The NOSPACE alarm rises when the next update would pass the line, with
+// freed slots or without: with more live keys than freed slots, every
+// update grows the tables, and a member refused at its line with no alarm
+// let the other members' updates 56,000 bytes past it until the slots
+// ran out (#1038's re-check; the ruling (a)).
+func TestTheTablesAlarmRisesWhenTheNextUpdatePassesTheLineWithSlotsFree(t *testing.T) {
+	n, _ := liveKeysNode(t)
+	n.checkTables()
+	if n.noSpaceAsked != n.applied {
+		t.Fatalf("with %d slots free and the next update past the line, the check asked for no NOSPACE alarm", n.st.nfree)
+	}
+	n.applied++
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != n.applied {
+		t.Fatalf("with %d slots free and the next update past the line, a refusal asked for no NOSPACE alarm", n.st.nfree)
+	}
+}
+
+// Compact, trim and disarm clear the alarm the next update's growth
+// raised: deletes, then a compaction past them and its trim, free their
+// history and the live keys' counted entries, the next update fits, and
+// once disarmed the check raises it no more.
+func TestTheTablesAlarmClearsAfterCompactTrimAndDisarm(t *testing.T) {
+	n, _ := liveKeysNode(t)
+	st := n.st
+	activate := func(action uint64) {
+		t.Helper()
+		var req []byte
+		req = appendVarintField(req, 1, action)
+		req = appendVarintField(req, 2, n.id)
+		req = appendVarintField(req, 3, alarmNoSpace)
+		if err := n.applyAlarm(req, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.checkTables()
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("the alarm was not asked for")
+	}
+	activate(alarmActivate)
+	if !n.noSpaceRaised() {
+		t.Fatal("the alarm did not rise")
+	}
+	for i := range 1000 {
+		del(t, st, fmt.Sprintf("/k/%05d", i))
+	}
+	st.rev++
+	st.compact(st.rev)
+	st.trimSteps(1 << 30)
+	if next := st.tablesAfter(0, 1, 0); next > n.tablesLine() {
+		t.Fatalf("after the compaction's trim the next update takes the tables to %d bytes, past the line %d", next, n.tablesLine())
+	}
+	activate(alarmDeactivate)
+	n.applied++
+	n.checkTables()
+	if n.noSpaceRaised() || n.noSpaceAsked == n.applied {
+		t.Fatal("after compact, trim and disarm, the check raised the NOSPACE alarm again")
+	}
+}
+
+// A move of the history on an idle turn checks the tables, with no apply
+// to follow it: here no check ran since the tables passed the line, and
+// only loop turns run until the move (#1038's Astra review).
 func TestAnIdleHistoryMoveChecksTheTables(t *testing.T) {
-	was := histDrop
-	histDrop = func([]byte) bool { return false }
-	t.Cleanup(func() { histDrop = was })
 	n, _ := tablesNode(t)
 	st := n.st
-	n.linePinned = st.tableBytes() - 1
-	n.checkTables()
-	if n.noSpaceAsked != 0 {
-		t.Fatal("the check asked for the NOSPACE alarm with history slots free")
-	}
+	n.linePinned = st.tableBytes() - 1<<20
 	for turn := 0; turn < 4 && st.histMoves == 0; turn++ {
 		n.stepMoves()
 	}
-	if st.histMoves == 0 || st.nfree != 0 || st.tableBytes() <= n.tablesLine() {
-		t.Fatalf("after the move: %d moves, %d slots free, tables %d of the line %d", st.histMoves, st.nfree, st.tableBytes(), n.tablesLine())
+	if st.histMoves == 0 || st.tablesAfter(0, 1, 0) <= n.tablesLine() {
+		t.Fatalf("after the turns: %d moves, the next update %d bytes on the line %d", st.histMoves, st.tablesAfter(0, 1, 0), n.tablesLine())
 	}
 	if n.noSpaceAsked != n.applied {
-		t.Fatal("the idle move left the tables past the line with no slot free, and asked for no NOSPACE alarm")
+		t.Fatal("the idle move's turn left the tables past the line and asked for no NOSPACE alarm")
 	}
 }
