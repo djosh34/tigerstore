@@ -1,0 +1,3524 @@
+source_line	client	node_slot	call_s	return_s	request_type	result
+1	0	5	0.269	0.269	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2	1	1	0.290	0.290	LeaseGrantRequest	error sim: connection refused, ambiguous false
+3	6	5	0.292	0.292	LeaseGrantRequest	error sim: connection refused, ambiguous false
+4	4	4	0.259	0.329	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+5	2	4	0.319	0.329	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+6	7	4	0.334	0.337	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+7	3	3	0.326	0.341	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+8	5	1	0.352	0.353	LeaseGrantRequest	error sim: connection refused, ambiguous false
+9	8	4	0.332	0.382	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+10	8	4	0.476	0.476	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+11	0	2	0.472	0.514	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+12	4	3	0.650	0.651	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+13	4	1	0.747	0.747	LeaseGrantRequest	error sim: connection refused, ambiguous false
+14	2	5	0.770	0.770	LeaseGrantRequest	error sim: connection refused, ambiguous false
+15	6	2	0.834	0.839	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+16	1	2	0.840	0.841	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+17	5	4	0.892	0.892	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+18	3	1	0.833	0.893	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+19	0	4	0.917	0.918	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+20	2	5	0.944	0.945	LeaseGrantRequest	error sim: connection refused, ambiguous false
+21	4	1	0.963	0.963	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+22	0	1	0.994	1.008	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+23	6	4	1.017	1.018	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+24	5	4	1.046	1.047	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+25	3	3	1.046	1.070	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+26	7	3	1.114	1.115	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+27	8	4	1.133	1.136	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+28	7	3	1.166	1.177	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+29	0	1	1.200	1.200	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+30	4	3	1.294	1.294	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+31	4	2	1.356	1.356	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+32	6	3	1.434	1.460	LeaseGrantRequest	success
+33	6	3	1.500	1.561	TxnRequest	success
+34	3	5	1.587	1.661	LeaseGrantRequest	success
+35	6	5	1.601	1.661	TxnRequest	success
+36	7	2	1.639	1.678	LeaseGrantRequest	success
+37	5	1	1.662	1.701	LeaseGrantRequest	success
+38	1	2	1.689	1.723	LeaseGrantRequest	success
+39	6	3	1.701	1.730	TxnRequest	success
+40	7	4	1.718	1.777	TxnRequest	success
+41	3	1	1.701	1.781	TxnRequest	success
+42	5	4	1.741	1.797	TxnRequest	success
+43	1	1	1.763	1.817	TxnRequest	success
+44	6	2	1.770	1.829	TxnRequest	success
+45	2	3	1.803	1.842	LeaseGrantRequest	success
+46	7	3	1.817	1.853	TxnRequest	success
+47	3	3	1.821	1.854	TxnRequest	success
+48	4	4	1.841	1.893	LeaseGrantRequest	success
+49	5	1	1.837	1.905	TxnRequest	success
+50	5	3	1.945	1.973	TxnRequest	success
+51	4	3	1.933	1.973	TxnRequest	success
+52	2	1	1.882	1.976	TxnRequest	success
+53	3	2	1.894	1.980	TxnRequest	success
+54	6	4	1.869	1.984	TxnRequest	success
+55	1	5	1.857	1.987	TxnRequest	success
+56	7	4	1.893	1.990	TxnRequest	success
+57	5	4	2.013	2.082	TxnRequest	success
+58	8	4	2.018	2.097	LeaseGrantRequest	success
+59	0	2	2.053	2.103	LeaseGrantRequest	success
+60	1	2	2.027	2.103	TxnRequest	success
+61	3	1	2.020	2.116	TxnRequest	success
+62	2	1	2.016	2.116	TxnRequest	success
+63	4	1	2.013	2.116	TxnRequest	success
+64	6	5	2.024	2.123	TxnRequest	success
+65	7	5	2.030	2.123	TxnRequest	success
+66	4	3	2.156	2.165	TxnRequest	success
+67	1	2	2.143	2.167	TxnRequest	success
+68	5	5	2.122	2.188	TxnRequest	success
+69	8	4	2.137	2.192	TxnRequest	success
+70	2	1	2.156	2.209	TxnRequest	success
+71	3	3	2.156	2.222	TxnRequest	success
+72	6	3	2.163	2.222	RangeRequest	success
+73	1	2	2.207	2.263	TxnRequest	success
+74	0	5	2.143	2.281	TxnRequest	success
+75	7	5	2.163	2.285	TxnRequest	success
+76	8	4	2.232	2.318	TxnRequest	success
+77	4	4	2.205	2.321	TxnRequest	success
+78	5	1	2.228	2.332	TxnRequest	success
+79	6	4	2.262	2.336	TxnRequest	success
+80	1	3	2.303	2.336	TxnRequest	success
+81	2	2	2.249	2.347	TxnRequest	success
+82	3	5	2.262	2.356	TxnRequest	success
+83	7	2	2.325	2.389	TxnRequest	success
+84	0	5	2.321	2.391	TxnRequest	success
+85	3	3	2.396	2.426	TxnRequest	success
+86	5	2	2.372	2.444	RangeRequest	success
+87	8	4	2.358	2.447	TxnRequest	success
+88	4	4	2.361	2.447	TxnRequest	success
+89	1	5	2.376	2.466	RangeRequest	success
+90	2	4	2.387	2.472	TxnRequest	success
+91	7	3	2.429	2.479	RangeRequest	success
+92	6	5	2.376	2.483	RangeRequest	success
+93	4	3	2.487	2.519	RangeRequest	success
+94	0	3	2.431	2.519	TxnRequest	success
+95	3	3	2.466	2.519	TxnRequest	success
+96	5	1	2.484	2.536	RangeRequest	success
+97	8	4	2.487	2.539	TxnRequest	success
+98	6	1	2.523	2.545	RangeRequest	success
+99	7	4	2.519	2.562	TxnRequest	success
+100	1	2	2.506	2.582	RangeRequest	success
+101	4	1	2.559	2.591	RangeRequest	success
+102	0	2	2.559	2.592	TxnRequest	success
+103	2	5	2.512	2.618	RangeRequest	success
+104	3	1	2.559	2.632	RangeRequest	success
+105	6	2	2.585	2.632	RangeRequest	success
+106	5	2	2.576	2.632	TxnRequest	success
+107	8	4	2.579	2.639	TxnRequest	success
+108	0	3	2.632	2.643	TxnRequest	success
+109	1	2	2.622	2.646	TxnRequest	success
+110	4	1	2.631	2.662	RangeRequest	success
+111	7	1	2.602	2.705	TxnRequest	success
+112	3	3	2.672	2.706	TxnRequest	success
+113	6	2	2.672	2.712	RangeRequest	success
+114	5	2	2.672	2.713	RangeRequest	success
+115	2	4	2.658	2.721	RangeRequest	success
+116	8	4	2.679	2.737	TxnRequest	success
+117	0	4	2.683	2.737	TxnRequest	success
+118	1	4	2.686	2.737	TxnRequest	success
+119	4	3	2.702	2.761	TxnRequest	success
+120	3	1	2.746	2.794	TxnRequest	success
+121	0	2	2.777	2.805	RangeRequest	success
+122	6	5	2.752	2.808	RangeRequest	success
+123	2	1	2.761	2.816	TxnRequest	success
+124	1	2	2.777	2.818	TxnRequest	success
+125	5	5	2.753	2.821	TxnRequest	success
+126	8	4	2.777	2.835	RangeRequest	success
+127	7	4	2.745	2.835	TxnRequest	success
+128	4	5	2.801	2.854	TxnRequest	success
+129	3	3	2.834	2.874	TxnRequest	success
+130	0	5	2.845	2.891	RangeRequest	success
+131	6	1	2.848	2.896	TxnRequest	success
+132	5	1	2.861	2.896	RangeRequest	success
+133	1	5	2.858	2.913	RangeRequest	success
+134	2	2	2.856	2.929	TxnRequest	success
+135	4	1	2.894	2.932	RangeRequest	success
+136	8	4	2.875	2.968	RangeRequest	success
+137	7	5	2.875	2.971	TxnRequest	success
+138	6	1	2.936	2.973	TxnRequest	success
+139	0	2	2.931	2.986	RangeRequest	success
+140	5	4	2.936	2.986	TxnRequest	success
+141	3	5	2.914	2.987	TxnRequest	success
+142	1	3	2.953	3.032	RangeRequest	success
+143	2	1	2.969	3.050	TxnRequest	success
+144	7	3	3.011	3.057	RangeRequest	success
+145	4	5	2.972	3.058	TxnRequest	success
+146	5	2	3.026	3.097	RangeRequest	success
+147	8	4	3.008	3.100	RangeRequest	success
+148	7	3	3.097	3.108	TxnRequest	success
+149	0	4	3.026	3.108	RangeRequest	success
+150	3	5	3.027	3.113	RangeRequest	success
+151	6	4	3.013	3.125	TxnRequest	success
+152	2	2	3.090	3.143	RangeRequest	success
+153	4	5	3.098	3.161	TxnRequest	success
+154	1	4	3.072	3.164	TxnRequest	success
+155	8	4	3.140	3.179	TxnRequest	success
+156	5	1	3.137	3.197	RangeRequest	success
+157	6	3	3.165	3.206	TxnRequest	success
+158	4	3	3.201	3.217	RangeRequest	success
+159	1	3	3.204	3.217	RangeRequest	success
+160	7	5	3.148	3.238	TxnRequest	success
+161	3	5	3.153	3.238	RangeRequest	success
+162	0	5	3.148	3.238	RangeRequest	success
+163	2	5	3.183	3.250	RangeRequest	success
+164	8	4	3.219	3.292	TxnRequest	success
+165	5	4	3.237	3.293	TxnRequest	success
+166	6	1	3.246	3.319	RangeRequest	success
+167	7	1	3.278	3.319	RangeRequest	success
+168	1	1	3.257	3.319	RangeRequest	success
+169	3	3	3.278	3.323	TxnRequest	success
+170	4	2	3.257	3.340	TxnRequest	success
+171	0	2	3.278	3.340	RangeRequest	success
+172	2	5	3.290	3.360	RangeRequest	success
+173	5	5	3.333	3.369	TxnRequest	success
+174	8	4	3.332	3.379	TxnRequest	success
+175	3	4	3.363	3.403	RangeRequest	success
+176	0	3	3.380	3.414	TxnRequest	success
+177	6	5	3.359	3.425	RangeRequest	success
+178	1	5	3.359	3.426	TxnRequest	success
+179	4	4	3.380	3.433	RangeRequest	success
+180	2	3	3.400	3.435	RangeRequest	success
+181	5	3	3.409	3.442	TxnRequest	success
+182	7	2	3.359	3.444	TxnRequest	success
+183	8	4	3.419	3.482	TxnRequest	success
+184	6	3	3.465	3.494	TxnRequest	success
+185	3	2	3.443	3.510	RangeRequest	success
+186	4	2	3.473	3.538	TxnRequest	success
+187	0	2	3.454	3.538	RangeRequest	success
+188	2	3	3.475	3.538	TxnRequest	success
+189	7	5	3.484	3.573	TxnRequest	success
+190	1	1	3.466	3.574	TxnRequest	success
+191	5	2	3.482	3.587	TxnRequest	success
+192	3	2	3.550	3.623	RangeRequest	success
+193	8	4	3.522	3.626	TxnRequest	success
+194	6	4	3.534	3.626	RangeRequest	success
+195	0	5	3.578	3.632	RangeRequest	success
+196	7	5	3.613	3.680	RangeRequest	success
+197	2	1	3.578	3.694	TxnRequest	success
+198	4	1	3.578	3.694	TxnRequest	success
+199	1	4	3.614	3.695	TxnRequest	success
+200	3	3	3.663	3.707	RangeRequest	success
+201	5	3	3.627	3.724	TxnRequest	success
+202	6	3	3.666	3.724	TxnRequest	success
+203	1	1	3.735	3.771	TxnRequest	success
+204	7	5	3.720	3.781	TxnRequest	success
+205	0	4	3.672	3.783	TxnRequest	success
+206	8	4	3.666	3.783	TxnRequest	success
+207	2	5	3.734	3.788	TxnRequest	success
+208	6	3	3.764	3.794	RangeRequest	success
+209	5	2	3.764	3.807	RangeRequest	success
+210	4	3	3.734	3.809	TxnRequest	success
+211	3	4	3.747	3.810	TxnRequest	success
+212	2	3	3.828	3.839	TxnRequest	success
+213	0	1	3.823	3.842	RangeRequest	success
+214	1	4	3.811	3.853	TxnRequest	success
+215	8	4	3.823	3.877	TxnRequest	success
+216	7	5	3.821	3.886	TxnRequest	success
+217	4	4	3.849	3.895	RangeRequest	success
+218	5	1	3.847	3.909	TxnRequest	success
+219	6	1	3.834	3.909	TxnRequest	success
+220	2	1	3.879	3.909	TxnRequest	success
+221	3	3	3.850	3.915	RangeRequest	success
+222	0	1	3.882	3.922	TxnRequest	success
+223	1	1	3.893	3.952	TxnRequest	success
+224	8	4	3.917	3.977	TxnRequest	success
+225	5	3	3.949	3.978	TxnRequest	success
+226	7	5	3.926	3.985	RangeRequest	success
+227	4	4	3.935	3.994	TxnRequest	success
+228	6	4	3.949	4.001	RangeRequest	success
+229	2	5	3.949	4.001	RangeRequest	success
+230	3	4	3.955	4.010	RangeRequest	success
+231	1	2	3.992	4.038	TxnRequest	success
+232	0	3	3.962	4.039	RangeRequest	success
+233	8	4	4.017	4.077	RangeRequest	success
+234	4	3	4.034	4.083	TxnRequest	success
+235	5	5	4.018	4.085	RangeRequest	success
+236	7	5	4.025	4.111	TxnRequest	success
+237	2	2	4.041	4.121	TxnRequest	success
+238	3	1	4.050	4.126	RangeRequest	success
+239	1	1	4.078	4.126	RangeRequest	success
+240	6	1	4.041	4.126	RangeRequest	success
+241	0	4	4.079	4.155	TxnRequest	success
+242	5	5	4.125	4.177	TxnRequest	success
+243	4	5	4.123	4.177	RangeRequest	success
+244	8	4	4.117	4.190	RangeRequest	success
+245	2	4	4.161	4.199	TxnRequest	success
+246	1	5	4.166	4.234	TxnRequest	success
+247	7	2	4.151	4.240	TxnRequest	success
+248	3	5	4.166	4.247	TxnRequest	success
+249	4	1	4.217	4.248	RangeRequest	success
+250	5	1	4.217	4.248	TxnRequest	success
+251	0	4	4.195	4.255	TxnRequest	success
+252	2	3	4.239	4.256	TxnRequest	success
+253	8	4	4.230	4.270	RangeRequest	success
+254	6	2	4.166	4.272	TxnRequest	success
+255	5	3	4.288	4.299	TxnRequest	success
+256	1	4	4.274	4.307	RangeRequest	success
+257	2	4	4.296	4.343	RangeRequest	success
+258	3	5	4.287	4.353	RangeRequest	success
+259	8	4	4.310	4.362	TxnRequest	success
+260	0	4	4.295	4.363	TxnRequest	success
+261	6	1	4.312	4.383	TxnRequest	success
+262	4	1	4.288	4.383	TxnRequest	success
+263	7	1	4.280	4.383	RangeRequest	success
+264	1	4	4.347	4.402	RangeRequest	success
+265	5	5	4.339	4.444	TxnRequest	success
+266	8	4	4.402	4.449	RangeRequest	success
+267	7	3	4.423	4.460	TxnRequest	success
+268	1	2	4.442	4.490	TxnRequest	success
+269	4	1	4.423	4.494	TxnRequest	success
+270	0	5	4.403	4.500	TxnRequest	success
+271	6	5	4.423	4.500	TxnRequest	success
+272	2	4	4.383	4.508	TxnRequest	success
+273	3	4	4.393	4.508	TxnRequest	success
+274	8	4	4.489	4.532	RangeRequest	success
+275	5	1	4.484	4.548	TxnRequest	success
+276	7	1	4.500	4.557	TxnRequest	success
+277	4	1	4.534	4.563	TxnRequest	success
+278	1	3	4.530	4.612	RangeRequest	success
+279	2	2	4.548	4.617	RangeRequest	success
+280	6	5	4.540	4.620	RangeRequest	success
+281	5	3	4.588	4.641	TxnRequest	success
+282	7	2	4.597	4.649	RangeRequest	success
+283	3	2	4.548	4.649	RangeRequest	success
+284	0	5	4.540	4.657	TxnRequest	success
+285	1	5	4.652	4.717	TxnRequest	success
+286	6	5	4.660	4.729	TxnRequest	success
+287	3	1	4.689	4.770	RangeRequest	success
+288	7	2	4.689	4.777	RangeRequest	success
+289	0	2	4.697	4.777	TxnRequest	success
+290	6	3	4.769	4.780	RangeRequest	success
+291	3	1	4.810	4.829	RangeRequest	success
+292	3	2	4.869	4.890	TxnRequest	success
+293	3	3	4.930	4.971	TxnRequest	success
+294	3	1	5.011	5.028	TxnRequest	success
+295	3	1	5.068	5.087	TxnRequest	success
+296	3	3	5.127	5.137	TxnRequest	success
+297	8	4	4.572	7.572	RangeRequest	error sim: client timed out, ambiguous true
+298	4	4	4.603	7.603	TxnRequest	error sim: client timed out, ambiguous true
+299	2	4	4.657	7.657	TxnRequest	error sim: client timed out, ambiguous true
+300	5	4	4.681	7.681	TxnRequest	error sim: client timed out, ambiguous true
+301	1	4	4.757	7.757	RangeRequest	error sim: client timed out, ambiguous true
+302	7	4	4.817	7.817	TxnRequest	error sim: client timed out, ambiguous true
+303	0	4	4.817	7.817	TxnRequest	error sim: client timed out, ambiguous true
+304	6	4	4.820	7.820	TxnRequest	error sim: client timed out, ambiguous true
+305	5	1	8.054	8.069	RangeRequest	success
+306	5	2	8.109	8.142	RangeRequest	success
+307	3	4	5.177	8.177	TxnRequest	error sim: client timed out, ambiguous true
+308	6	1	8.382	8.413	RangeRequest	success
+309	1	3	8.779	9.749	TxnRequest	success
+310	3	5	8.593	9.754	TxnRequest	success
+311	5	5	8.182	9.754	TxnRequest	success
+312	2	2	8.273	9.755	TxnRequest	success
+313	7	2	8.845	9.755	TxnRequest	success
+314	6	1	8.453	9.787	TxnRequest	success
+315	4	1	7.694	9.787	TxnRequest	success
+316	8	4	8.575	9.838	TxnRequest	success
+317	0	4	8.467	9.838	TxnRequest	success
+318	1	4	9.789	9.838	RangeRequest	success
+319	6	2	9.827	9.849	TxnRequest	success
+320	7	4	9.795	9.864	TxnRequest	success
+321	2	5	9.795	9.868	TxnRequest	success
+322	4	5	9.827	9.889	RangeRequest	success
+323	3	1	9.794	9.904	TxnRequest	success
+324	5	1	9.794	9.905	TxnRequest	success
+325	0	1	9.878	9.924	TxnRequest	success
+326	6	3	9.889	9.927	TxnRequest	success
+327	1	5	9.878	9.934	TxnRequest	success
+328	8	4	9.878	9.955	TxnRequest	success
+329	2	4	9.908	9.971	TxnRequest	success
+330	7	4	9.904	9.971	TxnRequest	success
+331	3	3	9.944	9.974	RangeRequest	success
+332	1	3	9.974	9.992	RangeRequest	success
+333	4	5	9.929	9.994	TxnRequest	success
+334	0	2	9.964	10.002	TxnRequest	success
+335	6	2	9.967	10.002	TxnRequest	success
+336	5	5	9.945	10.039	RangeRequest	success
+337	7	1	10.011	10.059	TxnRequest	success
+338	2	1	10.011	10.059	RangeRequest	success
+339	8	4	9.995	10.061	RangeRequest	success
+340	1	2	10.032	10.077	TxnRequest	success
+341	3	5	10.014	10.082	TxnRequest	success
+342	4	4	10.034	10.124	TxnRequest	success
+343	0	4	10.042	10.124	RangeRequest	success
+344	6	4	10.042	10.125	TxnRequest	success
+345	5	1	10.079	10.132	TxnRequest	success
+346	7	1	10.099	10.133	TxnRequest	success
+347	8	4	10.101	10.155	TxnRequest	success
+348	2	5	10.099	10.166	TxnRequest	success
+349	3	2	10.122	10.180	TxnRequest	success
+350	4	2	10.164	10.189	TxnRequest	success
+351	0	2	10.164	10.193	RangeRequest	success
+352	7	4	10.173	10.207	TxnRequest	success
+353	1	5	10.117	10.215	RangeRequest	success
+354	6	5	10.165	10.225	TxnRequest	success
+355	5	5	10.172	10.226	TxnRequest	success
+356	2	3	10.206	10.243	TxnRequest	success
+357	4	1	10.229	10.275	RangeRequest	success
+358	8	4	10.195	10.277	TxnRequest	success
+359	3	4	10.220	10.286	RangeRequest	success
+360	0	4	10.233	10.291	RangeRequest	success
+361	7	1	10.247	10.302	TxnRequest	success
+362	6	4	10.265	10.319	RangeRequest	success
+363	5	4	10.266	10.319	TxnRequest	success
+364	1	5	10.255	10.343	TxnRequest	success
+365	2	5	10.283	10.343	RangeRequest	success
+366	4	1	10.315	10.350	TxnRequest	success
+367	8	4	10.317	10.353	RangeRequest	success
+368	3	5	10.326	10.383	TxnRequest	success
+369	0	4	10.331	10.389	TxnRequest	success
+370	7	4	10.342	10.395	RangeRequest	success
+371	5	2	10.359	10.408	TxnRequest	success
+372	6	1	10.359	10.421	TxnRequest	success
+373	1	3	10.383	10.447	TxnRequest	success
+374	4	3	10.390	10.447	TxnRequest	success
+375	2	3	10.383	10.447	TxnRequest	success
+376	3	1	10.423	10.459	RangeRequest	success
+377	8	4	10.393	10.463	TxnRequest	success
+378	7	3	10.435	10.472	TxnRequest	success
+379	0	5	10.429	10.519	TxnRequest	success
+380	2	1	10.487	10.543	TxnRequest	success
+381	7	1	10.512	10.546	TxnRequest	success
+382	1	2	10.487	10.547	TxnRequest	success
+383	6	2	10.461	10.547	TxnRequest	success
+384	5	5	10.448	10.552	TxnRequest	success
+385	8	4	10.503	10.554	RangeRequest	success
+386	4	5	10.487	10.574	RangeRequest	success
+387	3	4	10.499	10.587	TxnRequest	success
+388	0	1	10.559	10.599	RangeRequest	success
+389	2	4	10.583	10.641	RangeRequest	success
+390	8	4	10.594	10.650	RangeRequest	success
+391	1	5	10.587	10.687	TxnRequest	success
+392	5	5	10.592	10.690	TxnRequest	success
+393	7	2	10.586	10.700	TxnRequest	success
+394	6	2	10.587	10.700	TxnRequest	success
+395	0	2	10.639	10.706	RangeRequest	success
+396	2	2	10.681	10.728	TxnRequest	success
+397	4	1	10.614	10.728	TxnRequest	success
+398	3	5	10.627	10.757	TxnRequest	success
+399	1	1	10.727	10.766	RangeRequest	success
+400	8	4	10.690	10.788	TxnRequest	success
+401	4	3	10.768	10.792	RangeRequest	success
+402	7	1	10.740	10.795	RangeRequest	success
+403	6	1	10.740	10.797	RangeRequest	success
+404	0	5	10.746	10.801	RangeRequest	success
+405	2	2	10.768	10.805	TxnRequest	success
+406	5	2	10.730	10.805	TxnRequest	success
+407	3	3	10.797	10.822	TxnRequest	success
+408	1	3	10.806	10.843	TxnRequest	success
+409	6	3	10.837	10.849	TxnRequest	success
+410	8	4	10.828	10.888	TxnRequest	success
+411	7	4	10.835	10.889	RangeRequest	success
+412	3	1	10.862	10.894	TxnRequest	success
+413	0	2	10.841	10.905	RangeRequest	success
+414	4	2	10.832	10.907	TxnRequest	success
+415	5	2	10.845	10.908	TxnRequest	success
+416	2	2	10.845	10.908	TxnRequest	success
+417	1	3	10.883	10.919	RangeRequest	success
+418	6	1	10.889	10.940	TxnRequest	success
+419	3	3	10.934	10.986	TxnRequest	success
+420	1	3	10.959	10.987	TxnRequest	success
+421	8	4	10.928	11.000	TxnRequest	success
+422	0	4	10.945	11.001	RangeRequest	success
+423	6	3	10.980	11.007	RangeRequest	success
+424	5	4	10.948	11.025	TxnRequest	success
+425	7	2	10.929	11.038	RangeRequest	success
+426	2	2	10.948	11.038	TxnRequest	success
+427	4	2	10.947	11.038	TxnRequest	success
+428	0	3	11.041	11.065	TxnRequest	success
+429	3	4	11.026	11.104	TxnRequest	success
+430	8	4	11.040	11.104	TxnRequest	success
+431	5	4	11.065	11.117	RangeRequest	success
+432	7	1	11.078	11.119	TxnRequest	success
+433	1	5	11.027	11.129	RangeRequest	success
+434	4	4	11.078	11.145	TxnRequest	success
+435	6	2	11.047	11.157	TxnRequest	success
+436	7	3	11.159	11.190	RangeRequest	success
+437	5	3	11.157	11.190	TxnRequest	success
+438	8	4	11.144	11.194	RangeRequest	success
+439	3	4	11.144	11.194	TxnRequest	success
+440	2	5	11.078	11.199	TxnRequest	success
+441	0	5	11.105	11.222	TxnRequest	success
+442	7	3	11.230	11.240	RangeRequest	success
+443	2	3	11.239	11.255	RangeRequest	success
+444	1	4	11.169	11.258	RangeRequest	success
+445	4	2	11.185	11.276	RangeRequest	success
+446	6	5	11.197	11.276	TxnRequest	success
+447	3	1	11.234	11.277	TxnRequest	success
+448	0	2	11.262	11.282	RangeRequest	success
+449	5	4	11.230	11.304	RangeRequest	success
+450	8	4	11.234	11.311	TxnRequest	success
+451	7	4	11.280	11.328	RangeRequest	success
+452	1	1	11.298	11.337	RangeRequest	success
+453	2	1	11.295	11.339	TxnRequest	success
+454	4	3	11.316	11.342	TxnRequest	success
+455	3	4	11.317	11.358	RangeRequest	success
+456	0	1	11.322	11.367	TxnRequest	success
+457	6	3	11.316	11.387	TxnRequest	success
+458	8	4	11.351	11.405	TxnRequest	success
+459	1	1	11.377	11.437	RangeRequest	success
+460	5	5	11.344	11.438	TxnRequest	success
+461	7	5	11.368	11.442	RangeRequest	success
+462	4	2	11.382	11.447	TxnRequest	success
+463	2	1	11.379	11.453	TxnRequest	success
+464	0	2	11.407	11.457	TxnRequest	success
+465	6	5	11.427	11.480	RangeRequest	success
+466	3	5	11.398	11.480	TxnRequest	success
+467	8	4	11.445	11.487	TxnRequest	success
+468	0	3	11.497	11.508	TxnRequest	success
+469	1	2	11.477	11.521	TxnRequest	success
+470	6	3	11.520	11.546	TxnRequest	success
+471	5	5	11.478	11.554	RangeRequest	success
+472	7	5	11.482	11.554	TxnRequest	success
+473	2	4	11.493	11.562	TxnRequest	success
+474	8	4	11.527	11.571	RangeRequest	success
+475	3	4	11.520	11.572	TxnRequest	success
+476	4	2	11.487	11.581	TxnRequest	success
+477	0	1	11.548	11.598	TxnRequest	success
+478	7	3	11.594	11.620	TxnRequest	success
+479	6	2	11.586	11.629	TxnRequest	success
+480	5	5	11.594	11.641	TxnRequest	success
+481	4	3	11.621	11.648	RangeRequest	success
+482	1	4	11.561	11.650	TxnRequest	success
+483	2	4	11.602	11.650	RangeRequest	success
+484	3	4	11.612	11.660	RangeRequest	success
+485	8	4	11.611	11.676	RangeRequest	success
+486	0	1	11.638	11.679	RangeRequest	success
+487	7	1	11.660	11.690	TxnRequest	success
+488	4	3	11.688	11.706	RangeRequest	success
+489	6	1	11.669	11.710	TxnRequest	success
+490	8	4	11.716	11.751	RangeRequest	success
+491	2	4	11.690	11.754	TxnRequest	success
+492	0	4	11.719	11.756	TxnRequest	success
+493	5	2	11.681	11.787	TxnRequest	success
+494	3	2	11.700	11.790	TxnRequest	success
+495	6	5	11.750	11.802	TxnRequest	success
+496	1	5	11.690	11.802	TxnRequest	success
+497	0	2	11.796	11.818	TxnRequest	success
+498	2	3	11.794	11.820	TxnRequest	success
+499	7	4	11.730	11.829	RangeRequest	success
+500	8	4	11.791	11.842	RangeRequest	success
+501	3	3	11.830	11.855	TxnRequest	success
+502	4	4	11.746	11.871	TxnRequest	success
+503	5	1	11.827	11.874	TxnRequest	success
+504	1	4	11.842	11.902	TxnRequest	success
+505	6	4	11.842	11.902	RangeRequest	success
+506	0	5	11.858	11.922	TxnRequest	success
+507	8	4	11.882	11.931	TxnRequest	success
+508	7	5	11.869	11.948	RangeRequest	success
+509	3	2	11.895	11.952	RangeRequest	success
+510	2	4	11.860	11.962	TxnRequest	success
+511	4	2	11.911	11.972	TxnRequest	success
+512	0	2	11.962	11.996	RangeRequest	success
+513	1	4	11.942	12.007	TxnRequest	success
+514	5	4	11.914	12.007	RangeRequest	success
+515	6	4	11.942	12.007	RangeRequest	success
+516	8	4	11.971	12.011	TxnRequest	success
+517	3	5	11.992	12.058	RangeRequest	success
+518	5	2	12.047	12.094	TxnRequest	success
+519	0	2	12.036	12.094	TxnRequest	success
+520	1	4	12.047	12.103	RangeRequest	success
+521	8	4	12.051	12.105	RangeRequest	success
+522	2	1	12.002	12.107	TxnRequest	success
+523	6	1	12.047	12.107	RangeRequest	success
+524	4	1	12.012	12.107	TxnRequest	success
+525	7	1	11.988	12.107	TxnRequest	success
+526	3	2	12.098	12.129	TxnRequest	success
+527	0	3	12.134	12.162	RangeRequest	success
+528	1	3	12.143	12.194	TxnRequest	success
+529	8	4	12.145	12.197	RangeRequest	success
+530	6	4	12.147	12.198	RangeRequest	success
+531	3	2	12.169	12.206	RangeRequest	success
+532	7	1	12.147	12.212	TxnRequest	success
+533	5	4	12.134	12.218	TxnRequest	success
+534	4	4	12.147	12.220	TxnRequest	success
+535	2	5	12.147	12.246	TxnRequest	success
+536	0	5	12.202	12.266	TxnRequest	success
+537	6	3	12.238	12.270	RangeRequest	success
+538	1	3	12.234	12.273	TxnRequest	success
+539	3	3	12.246	12.278	TxnRequest	success
+540	8	4	12.237	12.288	RangeRequest	success
+541	5	1	12.258	12.303	TxnRequest	success
+542	0	3	12.306	12.330	RangeRequest	success
+543	6	3	12.310	12.336	TxnRequest	success
+544	4	4	12.260	12.342	RangeRequest	success
+545	7	5	12.252	12.348	TxnRequest	success
+546	2	2	12.286	12.355	TxnRequest	success
+547	1	4	12.313	12.366	RangeRequest	success
+548	3	4	12.318	12.369	TxnRequest	success
+549	8	4	12.328	12.393	TxnRequest	success
+550	3	3	12.409	12.434	TxnRequest	success
+551	4	5	12.382	12.438	TxnRequest	success
+552	0	4	12.370	12.440	TxnRequest	success
+553	5	4	12.343	12.440	TxnRequest	success
+554	7	1	12.388	12.440	RangeRequest	success
+555	2	1	12.395	12.442	RangeRequest	success
+556	6	4	12.376	12.484	TxnRequest	success
+557	1	4	12.406	12.485	RangeRequest	success
+558	8	4	12.433	12.491	TxnRequest	success
+559	4	3	12.478	12.504	RangeRequest	success
+560	3	1	12.474	12.513	TxnRequest	success
+561	0	3	12.480	12.532	TxnRequest	success
+562	2	4	12.482	12.550	TxnRequest	success
+563	1	1	12.525	12.556	TxnRequest	success
+564	7	5	12.480	12.559	RangeRequest	success
+565	5	5	12.480	12.559	TxnRequest	success
+566	4	3	12.544	12.570	TxnRequest	success
+567	6	4	12.524	12.584	TxnRequest	success
+568	8	4	12.531	12.596	TxnRequest	success
+569	0	2	12.572	12.596	RangeRequest	success
+570	3	5	12.553	12.615	RangeRequest	success
+571	6	3	12.624	12.633	TxnRequest	success
+572	2	2	12.590	12.659	TxnRequest	success
+573	1	2	12.596	12.681	TxnRequest	success
+574	7	2	12.599	12.682	TxnRequest	success
+575	3	1	12.655	12.690	TxnRequest	success
+576	5	5	12.599	12.696	TxnRequest	success
+577	8	4	12.636	12.697	TxnRequest	success
+578	0	4	12.636	12.697	RangeRequest	success
+579	6	3	12.673	12.702	RangeRequest	success
+580	4	5	12.610	12.708	RangeRequest	success
+581	2	3	12.699	12.735	TxnRequest	success
+582	7	3	12.722	12.736	TxnRequest	success
+583	3	2	12.730	12.785	TxnRequest	success
+584	0	2	12.737	12.785	TxnRequest	success
+585	8	4	12.737	12.806	TxnRequest	success
+586	1	1	12.721	12.811	TxnRequest	success
+587	7	1	12.776	12.812	RangeRequest	success
+588	4	5	12.748	12.826	TxnRequest	success
+589	5	5	12.736	12.826	TxnRequest	success
+590	2	4	12.775	12.834	TxnRequest	success
+591	3	2	12.825	12.860	RangeRequest	success
+592	0	2	12.825	12.860	TxnRequest	success
+593	6	2	12.742	12.860	TxnRequest	success
+594	8	4	12.846	12.895	RangeRequest	success
+595	4	1	12.866	12.922	TxnRequest	success
+596	7	5	12.852	12.943	TxnRequest	success
+597	1	5	12.851	12.943	TxnRequest	success
+598	5	2	12.866	12.943	TxnRequest	success
+599	2	2	12.874	12.943	TxnRequest	success
+600	0	2	12.900	12.943	RangeRequest	success
+601	3	4	12.900	12.953	TxnRequest	success
+602	6	4	12.900	12.953	TxnRequest	success
+603	8	4	12.935	12.992	TxnRequest	success
+604	4	3	12.962	12.995	TxnRequest	success
+605	2	3	12.983	13.005	RangeRequest	success
+606	7	3	12.983	13.006	TxnRequest	success
+607	5	3	12.983	13.012	TxnRequest	success
+608	0	5	12.983	13.024	RangeRequest	success
+609	6	4	12.993	13.037	TxnRequest	success
+610	3	4	12.993	13.049	TxnRequest	success
+611	1	2	12.983	13.057	TxnRequest	success
+612	2	3	13.045	13.076	RangeRequest	success
+613	4	5	13.035	13.100	RangeRequest	success
+614	8	4	13.032	13.114	TxnRequest	success
+615	7	2	13.046	13.128	TxnRequest	success
+616	1	1	13.097	13.140	TxnRequest	success
+617	5	2	13.052	13.145	RangeRequest	success
+618	2	3	13.116	13.149	RangeRequest	success
+619	0	2	13.064	13.153	TxnRequest	success
+620	6	2	13.077	13.154	RangeRequest	success
+621	3	5	13.089	13.169	TxnRequest	success
+622	4	3	13.140	13.170	RangeRequest	success
+623	1	3	13.180	13.205	TxnRequest	success
+624	8	4	13.154	13.209	TxnRequest	success
+625	5	4	13.185	13.228	RangeRequest	success
+626	4	3	13.210	13.234	RangeRequest	success
+627	7	5	13.168	13.241	TxnRequest	success
+628	0	4	13.193	13.255	TxnRequest	success
+629	2	5	13.189	13.277	TxnRequest	success
+630	6	5	13.194	13.277	RangeRequest	success
+631	4	3	13.274	13.299	RangeRequest	success
+632	5	3	13.268	13.315	TxnRequest	success
+633	8	4	13.249	13.324	TxnRequest	success
+634	3	5	13.209	13.325	TxnRequest	success
+635	2	3	13.317	13.348	RangeRequest	success
+636	5	3	13.355	13.380	TxnRequest	success
+637	7	2	13.281	13.402	RangeRequest	success
+638	6	5	13.317	13.406	RangeRequest	success
+639	0	5	13.295	13.406	RangeRequest	success
+640	1	5	13.245	13.406	TxnRequest	success
+641	3	3	13.365	13.412	TxnRequest	success
+642	8	4	13.364	13.413	TxnRequest	success
+643	4	1	13.339	13.421	TxnRequest	success
+644	2	3	13.388	13.423	RangeRequest	success
+645	5	2	13.420	13.460	RangeRequest	success
+646	6	3	13.446	13.468	RangeRequest	success
+647	0	2	13.446	13.479	TxnRequest	success
+648	8	4	13.453	13.498	TxnRequest	success
+649	4	1	13.461	13.502	TxnRequest	success
+650	1	4	13.446	13.525	RangeRequest	success
+651	7	4	13.442	13.525	RangeRequest	success
+652	2	2	13.463	13.535	TxnRequest	success
+653	0	2	13.519	13.538	RangeRequest	success
+654	3	5	13.452	13.547	RangeRequest	success
+655	6	3	13.508	13.568	TxnRequest	success
+656	8	4	13.538	13.582	RangeRequest	success
+657	5	4	13.500	13.586	TxnRequest	success
+658	7	1	13.565	13.608	TxnRequest	success
+659	4	4	13.542	13.611	TxnRequest	success
+660	2	2	13.575	13.624	TxnRequest	success
+661	6	3	13.608	13.645	TxnRequest	success
+662	0	5	13.578	13.659	TxnRequest	success
+663	1	5	13.565	13.659	TxnRequest	success
+664	3	5	13.587	13.659	TxnRequest	success
+665	8	4	13.622	13.676	TxnRequest	success
+666	2	2	13.664	13.697	TxnRequest	success
+667	6	3	13.685	13.712	TxnRequest	success
+668	7	4	13.648	13.714	TxnRequest	success
+669	3	3	13.699	13.724	TxnRequest	success
+670	5	5	13.626	13.727	TxnRequest	success
+671	4	5	13.651	13.727	TxnRequest	success
+672	8	4	13.716	13.753	RangeRequest	success
+673	0	5	13.699	13.768	TxnRequest	success
+674	3	3	13.764	13.784	TxnRequest	success
+675	1	5	13.699	13.787	TxnRequest	success
+676	7	1	13.754	13.788	TxnRequest	success
+677	2	4	13.737	13.792	RangeRequest	success
+678	8	4	13.793	13.835	TxnRequest	success
+679	6	4	13.752	13.836	TxnRequest	success
+680	4	2	13.767	13.844	RangeRequest	success
+681	7	3	13.828	13.854	RangeRequest	success
+682	2	4	13.832	13.873	RangeRequest	success
+683	0	2	13.808	13.874	TxnRequest	success
+684	5	2	13.767	13.874	TxnRequest	success
+685	1	2	13.827	13.884	TxnRequest	success
+686	6	2	13.876	13.913	RangeRequest	success
+687	3	5	13.824	13.916	RangeRequest	success
+688	4	2	13.884	13.927	TxnRequest	success
+689	8	4	13.875	13.928	TxnRequest	success
+690	7	5	13.894	13.954	TxnRequest	success
+691	6	3	13.953	13.978	TxnRequest	success
+692	0	5	13.914	13.982	RangeRequest	success
+693	5	4	13.914	13.985	TxnRequest	success
+694	2	2	13.913	13.985	RangeRequest	success
+695	1	1	13.924	14.007	RangeRequest	success
+696	3	1	13.956	14.007	TxnRequest	success
+697	8	4	13.968	14.023	RangeRequest	success
+698	4	5	13.967	14.040	RangeRequest	success
+699	7	4	13.994	14.048	TxnRequest	success
+700	6	3	14.018	14.056	TxnRequest	success
+701	0	3	14.022	14.057	TxnRequest	success
+702	3	3	14.047	14.074	TxnRequest	success
+703	1	2	14.047	14.083	TxnRequest	success
+704	2	5	14.025	14.094	RangeRequest	success
+705	5	1	14.025	14.110	TxnRequest	success
+706	6	3	14.096	14.112	TxnRequest	success
+707	7	1	14.088	14.123	RangeRequest	success
+708	8	4	14.063	14.123	TxnRequest	success
+709	0	1	14.097	14.124	TxnRequest	success
+710	1	2	14.123	14.141	RangeRequest	success
+711	4	5	14.080	14.143	TxnRequest	success
+712	2	3	14.134	14.145	TxnRequest	success
+713	3	4	14.114	14.192	TxnRequest	success
+714	7	2	14.163	14.195	RangeRequest	success
+715	1	2	14.181	14.223	TxnRequest	success
+716	0	2	14.164	14.224	RangeRequest	success
+717	5	4	14.150	14.227	TxnRequest	success
+718	8	4	14.163	14.231	TxnRequest	success
+719	4	1	14.183	14.242	TxnRequest	success
+720	6	1	14.152	14.242	RangeRequest	success
+721	2	5	14.185	14.257	RangeRequest	success
+722	3	2	14.232	14.280	TxnRequest	success
+723	7	2	14.235	14.289	TxnRequest	success
+724	0	2	14.264	14.289	TxnRequest	success
+725	4	3	14.282	14.294	RangeRequest	success
+726	5	3	14.267	14.295	RangeRequest	success
+727	6	2	14.282	14.303	RangeRequest	success
+728	8	4	14.271	14.306	RangeRequest	success
+729	1	5	14.263	14.338	TxnRequest	success
+730	0	3	14.329	14.348	RangeRequest	success
+731	7	3	14.329	14.359	TxnRequest	success
+732	6	3	14.343	14.370	TxnRequest	success
+733	2	5	14.297	14.374	RangeRequest	success
+734	4	1	14.334	14.384	TxnRequest	success
+735	5	4	14.335	14.397	RangeRequest	success
+736	1	2	14.378	14.398	TxnRequest	success
+737	8	4	14.346	14.407	TxnRequest	success
+738	3	5	14.320	14.412	TxnRequest	success
+739	0	5	14.388	14.428	TxnRequest	success
+740	6	3	14.410	14.470	TxnRequest	success
+741	8	4	14.447	14.490	TxnRequest	success
+742	1	4	14.438	14.491	TxnRequest	success
+743	5	4	14.437	14.492	TxnRequest	success
+744	7	4	14.399	14.492	RangeRequest	success
+745	3	4	14.452	14.492	TxnRequest	success
+746	0	2	14.468	14.495	TxnRequest	success
+747	2	1	14.414	14.507	RangeRequest	success
+748	4	1	14.424	14.507	TxnRequest	success
+749	6	2	14.510	14.534	TxnRequest	success
+750	0	3	14.535	14.568	TxnRequest	success
+751	1	3	14.531	14.568	TxnRequest	success
+752	5	3	14.532	14.568	TxnRequest	success
+753	7	1	14.532	14.583	RangeRequest	success
+754	2	3	14.547	14.588	RangeRequest	success
+755	8	4	14.530	14.617	RangeRequest	success
+756	3	1	14.532	14.618	TxnRequest	success
+757	4	5	14.547	14.636	RangeRequest	success
+758	5	1	14.608	14.649	TxnRequest	success
+759	6	4	14.574	14.665	TxnRequest	success
+760	0	4	14.608	14.667	RangeRequest	success
+761	7	3	14.623	14.687	TxnRequest	success
+762	2	1	14.628	14.696	TxnRequest	success
+763	1	5	14.608	14.702	RangeRequest	success
+764	3	2	14.658	14.709	TxnRequest	success
+765	8	4	14.657	14.713	RangeRequest	success
+766	4	1	14.676	14.721	TxnRequest	success
+767	2	3	14.736	14.746	RangeRequest	success
+768	5	4	14.689	14.761	TxnRequest	success
+769	6	1	14.705	14.788	TxnRequest	success
+770	3	3	14.749	14.788	TxnRequest	success
+771	1	1	14.742	14.792	TxnRequest	success
+772	0	4	14.707	14.802	RangeRequest	success
+773	4	1	14.761	14.806	TxnRequest	success
+774	8	4	14.753	14.806	RangeRequest	success
+775	7	4	14.727	14.806	TxnRequest	success
+776	2	5	14.786	14.846	TxnRequest	success
+777	5	5	14.801	14.875	TxnRequest	success
+778	1	3	14.832	14.902	TxnRequest	success
+779	7	2	14.846	14.904	RangeRequest	success
+780	0	4	14.842	14.916	TxnRequest	success
+781	6	1	14.828	14.929	TxnRequest	success
+782	8	4	14.846	14.938	TxnRequest	success
+783	4	2	14.846	14.944	TxnRequest	success
+784	3	1	14.828	14.946	TxnRequest	success
+785	1	3	14.942	14.970	TxnRequest	success
+786	2	1	14.886	14.970	TxnRequest	success
+787	7	2	14.944	14.991	TxnRequest	success
+788	5	2	14.915	14.991	RangeRequest	success
+789	0	4	14.956	15.012	TxnRequest	success
+790	3	4	14.986	15.025	TxnRequest	success
+791	4	4	14.984	15.026	TxnRequest	success
+792	5	3	15.031	15.071	TxnRequest	success
+793	8	4	14.978	15.086	TxnRequest	success
+794	0	3	15.052	15.097	TxnRequest	success
+795	4	3	15.066	15.101	TxnRequest	success
+796	7	1	15.031	15.106	TxnRequest	success
+797	2	5	15.010	15.116	RangeRequest	success
+798	1	5	15.010	15.116	TxnRequest	success
+799	6	5	14.969	15.116	TxnRequest	success
+800	5	3	15.111	15.124	TxnRequest	success
+801	3	2	15.065	15.149	TxnRequest	success
+802	6	3	15.156	15.166	TxnRequest	success
+803	8	4	15.126	15.184	TxnRequest	success
+804	4	4	15.141	15.184	TxnRequest	success
+805	3	3	15.189	15.200	RangeRequest	success
+806	2	1	15.156	15.205	TxnRequest	success
+807	0	5	15.137	15.217	TxnRequest	success
+808	1	4	15.156	15.226	RangeRequest	success
+809	7	4	15.146	15.237	TxnRequest	success
+810	5	2	15.164	15.244	TxnRequest	success
+811	6	2	15.206	15.274	TxnRequest	success
+812	0	3	15.257	15.290	TxnRequest	success
+813	8	4	15.224	15.295	RangeRequest	success
+814	3	4	15.240	15.301	RangeRequest	success
+815	2	4	15.245	15.311	TxnRequest	success
+816	5	1	15.284	15.319	TxnRequest	success
+817	4	2	15.224	15.330	RangeRequest	success
+818	0	3	15.330	15.341	TxnRequest	success
+819	7	5	15.277	15.345	RangeRequest	success
+820	1	5	15.266	15.345	TxnRequest	success
+821	3	2	15.341	15.377	TxnRequest	success
+822	6	4	15.314	15.393	RangeRequest	success
+823	8	4	15.335	15.408	TxnRequest	success
+824	2	2	15.351	15.417	TxnRequest	success
+825	5	5	15.359	15.423	TxnRequest	success
+826	7	2	15.385	15.424	TxnRequest	success
+827	1	2	15.385	15.441	TxnRequest	success
+828	6	3	15.433	15.460	TxnRequest	success
+829	4	1	15.370	15.460	TxnRequest	success
+830	3	1	15.417	15.460	RangeRequest	success
+831	0	1	15.381	15.461	TxnRequest	success
+832	7	2	15.464	15.488	TxnRequest	success
+833	5	2	15.463	15.488	TxnRequest	success
+834	8	4	15.448	15.496	TxnRequest	success
+835	2	4	15.457	15.497	TxnRequest	success
+836	6	3	15.500	15.520	RangeRequest	success
+837	4	3	15.500	15.562	TxnRequest	success
+838	1	5	15.481	15.564	RangeRequest	success
+839	3	4	15.500	15.570	RangeRequest	success
+840	7	2	15.528	15.572	TxnRequest	success
+841	5	2	15.528	15.572	TxnRequest	success
+842	0	5	15.501	15.573	RangeRequest	success
+843	2	4	15.537	15.592	TxnRequest	success
+844	8	4	15.536	15.597	TxnRequest	success
+845	0	3	15.613	15.623	RangeRequest	success
+846	1	1	15.604	15.624	TxnRequest	success
+847	3	1	15.610	15.628	RangeRequest	success
+848	7	1	15.612	15.633	TxnRequest	success
+849	6	5	15.560	15.643	RangeRequest	success
+850	4	4	15.602	15.644	TxnRequest	success
+851	5	5	15.612	15.679	RangeRequest	success
+852	1	1	15.664	15.700	RangeRequest	success
+853	3	1	15.668	15.708	TxnRequest	success
+854	2	5	15.632	15.710	RangeRequest	success
+855	8	4	15.637	15.723	TxnRequest	success
+856	4	1	15.684	15.725	RangeRequest	success
+857	7	1	15.673	15.727	TxnRequest	success
+858	6	1	15.683	15.728	TxnRequest	success
+859	0	4	15.663	15.730	RangeRequest	success
+860	5	3	15.719	15.747	TxnRequest	success
+861	1	4	15.740	15.781	TxnRequest	success
+862	2	2	15.750	15.784	TxnRequest	success
+863	4	5	15.765	15.825	RangeRequest	success
+864	3	1	15.748	15.844	TxnRequest	success
+865	6	1	15.768	15.844	RangeRequest	success
+866	8	4	15.763	15.852	RangeRequest	success
+867	5	5	15.787	15.853	RangeRequest	success
+868	0	1	15.770	15.854	TxnRequest	success
+869	7	4	15.767	15.864	TxnRequest	success
+870	1	1	15.821	15.871	RangeRequest	success
+871	2	1	15.824	15.871	RangeRequest	success
+872	3	1	15.884	15.900	RangeRequest	success
+873	7	3	15.904	15.938	RangeRequest	success
+874	5	1	15.893	15.950	TxnRequest	success
+875	4	5	15.865	15.953	TxnRequest	success
+876	2	3	15.911	15.957	TxnRequest	success
+877	6	5	15.884	15.966	TxnRequest	success
+878	1	5	15.911	15.966	TxnRequest	success
+879	0	5	15.894	15.966	TxnRequest	success
+880	8	4	15.892	15.974	RangeRequest	success
+881	3	3	15.940	15.989	TxnRequest	success
+882	5	3	15.990	16.001	TxnRequest	success
+883	2	3	15.997	16.008	TxnRequest	success
+884	4	1	15.993	16.014	TxnRequest	success
+885	7	5	15.978	16.027	TxnRequest	success
+886	6	2	16.006	16.036	RangeRequest	success
+887	0	1	16.006	16.048	RangeRequest	success
+888	1	1	16.006	16.048	TxnRequest	success
+889	3	1	16.029	16.076	TxnRequest	success
+890	5	1	16.041	16.077	TxnRequest	success
+891	8	4	16.014	16.094	TxnRequest	success
+892	2	1	16.048	16.105	TxnRequest	success
+893	6	2	16.076	16.111	TxnRequest	success
+894	0	3	16.088	16.114	TxnRequest	success
+895	4	1	16.054	16.125	RangeRequest	success
+896	7	1	16.067	16.134	TxnRequest	success
+897	1	4	16.088	16.157	RangeRequest	success
+898	5	4	16.117	16.166	RangeRequest	success
+899	3	3	16.116	16.174	RangeRequest	success
+900	6	3	16.151	16.191	TxnRequest	success
+901	8	4	16.134	16.205	TxnRequest	success
+902	7	3	16.174	16.232	RangeRequest	success
+903	4	4	16.165	16.244	TxnRequest	success
+904	2	5	16.145	16.246	TxnRequest	success
+905	0	5	16.154	16.246	RangeRequest	success
+906	6	3	16.231	16.251	TxnRequest	success
+907	3	4	16.214	16.253	TxnRequest	success
+908	1	2	16.197	16.264	TxnRequest	success
+909	5	2	16.206	16.264	TxnRequest	success
+910	3	1	16.293	16.311	TxnRequest	success
+911	2	2	16.286	16.314	RangeRequest	success
+912	8	4	16.245	16.316	TxnRequest	success
+913	1	3	16.304	16.330	TxnRequest	success
+914	0	4	16.286	16.348	TxnRequest	success
+915	7	4	16.272	16.348	TxnRequest	success
+916	6	4	16.291	16.352	RangeRequest	success
+917	5	4	16.304	16.356	TxnRequest	success
+918	4	2	16.284	16.379	TxnRequest	success
+919	7	3	16.388	16.409	RangeRequest	success
+920	1	1	16.370	16.412	TxnRequest	success
+921	3	2	16.351	16.414	TxnRequest	success
+922	8	4	16.356	16.423	TxnRequest	success
+923	2	5	16.354	16.425	TxnRequest	success
+924	0	1	16.388	16.428	TxnRequest	success
+925	4	3	16.419	16.433	TxnRequest	success
+926	6	2	16.392	16.438	TxnRequest	success
+927	5	2	16.396	16.454	TxnRequest	success
+928	7	3	16.449	16.459	RangeRequest	success
+929	2	3	16.465	16.492	RangeRequest	success
+930	0	4	16.468	16.520	RangeRequest	success
+931	5	3	16.494	16.520	RangeRequest	success
+932	8	4	16.463	16.528	TxnRequest	success
+933	4	4	16.473	16.528	TxnRequest	success
+934	7	5	16.499	16.557	RangeRequest	success
+935	1	5	16.452	16.569	TxnRequest	success
+936	3	5	16.454	16.570	TxnRequest	success
+937	2	4	16.532	16.606	RangeRequest	success
+938	6	1	16.478	16.618	TxnRequest	success
+939	5	5	16.560	16.632	TxnRequest	success
+940	0	4	16.560	16.640	TxnRequest	success
+941	3	1	16.610	16.656	RangeRequest	success
+942	7	4	16.597	16.660	RangeRequest	success
+943	8	4	16.568	16.660	RangeRequest	success
+944	2	3	16.646	16.661	RangeRequest	success
+945	4	5	16.568	16.671	RangeRequest	success
+946	1	5	16.609	16.672	TxnRequest	success
+947	6	4	16.658	16.730	TxnRequest	success
+948	0	4	16.680	16.745	TxnRequest	success
+949	3	2	16.696	16.746	TxnRequest	success
+950	1	1	16.712	16.764	TxnRequest	success
+951	8	4	16.700	16.770	RangeRequest	success
+952	7	5	16.700	16.774	RangeRequest	success
+953	5	5	16.672	16.807	TxnRequest	success
+954	4	5	16.711	16.807	RangeRequest	success
+955	2	5	16.701	16.807	RangeRequest	success
+956	3	3	16.786	16.812	TxnRequest	success
+957	6	2	16.770	16.841	TxnRequest	success
+958	0	5	16.785	16.848	TxnRequest	success
+959	1	4	16.804	16.848	RangeRequest	success
+960	3	3	16.852	16.879	RangeRequest	success
+961	7	1	16.814	16.884	TxnRequest	success
+962	8	4	16.810	16.890	TxnRequest	success
+963	6	3	16.881	16.891	RangeRequest	success
+964	2	4	16.847	16.897	RangeRequest	success
+965	5	2	16.847	16.903	TxnRequest	success
+966	0	2	16.888	16.945	TxnRequest	success
+967	4	5	16.847	16.954	RangeRequest	success
+968	3	3	16.919	16.955	TxnRequest	success
+969	1	3	16.888	16.955	TxnRequest	success
+970	6	2	16.931	16.965	RangeRequest	success
+971	8	4	16.930	16.973	TxnRequest	success
+972	2	4	16.937	16.976	TxnRequest	success
+973	4	3	16.994	17.005	RangeRequest	success
+974	5	2	16.943	17.009	TxnRequest	success
+975	3	1	16.995	17.017	TxnRequest	success
+976	0	2	16.985	17.020	RangeRequest	success
+977	7	5	16.924	17.042	TxnRequest	success
+978	1	3	16.995	17.048	RangeRequest	success
+979	8	4	17.013	17.087	TxnRequest	success
+980	2	5	17.016	17.094	TxnRequest	success
+981	4	2	17.045	17.102	TxnRequest	success
+982	5	3	17.049	17.110	TxnRequest	success
+983	6	3	17.005	17.110	TxnRequest	success
+984	0	2	17.060	17.116	TxnRequest	success
+985	3	1	17.057	17.136	TxnRequest	success
+986	1	5	17.088	17.143	RangeRequest	success
+987	7	1	17.082	17.146	TxnRequest	success
+988	6	1	17.150	17.167	TxnRequest	success
+989	8	4	17.127	17.171	TxnRequest	success
+990	0	2	17.156	17.190	TxnRequest	success
+991	3	1	17.176	17.194	RangeRequest	success
+992	7	3	17.186	17.196	RangeRequest	success
+993	4	5	17.142	17.230	RangeRequest	success
+994	2	5	17.134	17.230	TxnRequest	success
+995	5	5	17.150	17.231	TxnRequest	success
+996	1	2	17.183	17.241	TxnRequest	success
+997	6	4	17.207	17.243	TxnRequest	success
+998	8	4	17.211	17.249	TxnRequest	success
+999	5	2	17.271	17.297	RangeRequest	success
+1000	7	4	17.236	17.301	TxnRequest	success
+1001	6	3	17.283	17.313	RangeRequest	success
+1002	0	5	17.230	17.321	TxnRequest	success
+1003	1	2	17.281	17.327	RangeRequest	success
+1004	3	1	17.234	17.336	TxnRequest	success
+1005	2	4	17.270	17.343	TxnRequest	success
+1006	4	4	17.270	17.343	TxnRequest	success
+1007	8	4	17.289	17.345	TxnRequest	success
+1008	0	1	17.361	17.397	TxnRequest	success
+1009	5	5	17.337	17.400	RangeRequest	success
+1010	3	3	17.376	17.403	TxnRequest	success
+1011	7	5	17.341	17.432	RangeRequest	success
+1012	6	5	17.353	17.433	TxnRequest	success
+1013	4	4	17.383	17.434	TxnRequest	success
+1014	8	4	17.385	17.435	TxnRequest	success
+1015	1	5	17.367	17.439	RangeRequest	success
+1016	2	5	17.383	17.439	TxnRequest	success
+1017	5	3	17.440	17.454	RangeRequest	success
+1018	3	3	17.443	17.486	TxnRequest	success
+1019	0	2	17.437	17.528	RangeRequest	success
+1020	6	2	17.473	17.528	RangeRequest	success
+1021	5	3	17.494	17.534	TxnRequest	success
+1022	7	5	17.472	17.541	RangeRequest	success
+1023	8	4	17.475	17.551	TxnRequest	success
+1024	2	4	17.479	17.551	RangeRequest	success
+1025	4	4	17.474	17.552	TxnRequest	success
+1026	1	2	17.479	17.563	TxnRequest	success
+1027	3	2	17.526	17.563	RangeRequest	success
+1028	6	1	17.568	17.605	RangeRequest	success
+1029	0	4	17.568	17.622	TxnRequest	success
+1030	2	2	17.591	17.632	TxnRequest	success
+1031	5	5	17.574	17.650	TxnRequest	success
+1032	4	1	17.592	17.652	TxnRequest	success
+1033	7	5	17.581	17.654	TxnRequest	success
+1034	8	4	17.591	17.658	TxnRequest	success
+1035	3	1	17.603	17.676	TxnRequest	success
+1036	1	2	17.603	17.680	RangeRequest	success
+1037	0	3	17.662	17.691	TxnRequest	success
+1038	2	5	17.672	17.735	RangeRequest	success
+1039	6	2	17.645	17.741	RangeRequest	success
+1040	5	3	17.690	17.743	TxnRequest	success
+1041	4	3	17.692	17.743	TxnRequest	success
+1042	0	3	17.731	17.766	TxnRequest	success
+1043	8	4	17.698	17.773	TxnRequest	success
+1044	3	4	17.716	17.775	TxnRequest	success
+1045	7	4	17.694	17.775	TxnRequest	success
+1046	1	2	17.720	17.803	TxnRequest	success
+1047	4	3	17.783	17.812	TxnRequest	success
+1048	6	3	17.781	17.812	TxnRequest	success
+1049	2	2	17.775	17.828	TxnRequest	success
+1050	7	3	17.815	17.830	RangeRequest	success
+1051	5	5	17.783	17.859	RangeRequest	success
+1052	8	4	17.813	17.861	RangeRequest	success
+1053	1	3	17.843	17.867	RangeRequest	success
+1054	3	5	17.815	17.876	TxnRequest	success
+1055	0	4	17.806	17.888	TxnRequest	success
+1056	4	5	17.852	17.914	RangeRequest	success
+1057	6	5	17.852	17.927	TxnRequest	success
+1058	2	5	17.868	17.929	TxnRequest	success
+1059	1	3	17.907	17.932	TxnRequest	success
+1060	5	4	17.899	17.961	TxnRequest	success
+1061	4	3	17.954	17.974	RangeRequest	success
+1062	7	1	17.870	17.977	TxnRequest	success
+1063	8	4	17.901	17.978	TxnRequest	success
+1064	0	5	17.928	18.000	TxnRequest	success
+1065	3	5	17.916	18.000	TxnRequest	success
+1066	6	3	17.967	18.005	TxnRequest	success
+1067	2	3	17.969	18.005	RangeRequest	success
+1068	5	3	18.001	18.014	RangeRequest	success
+1069	1	1	17.972	18.017	TxnRequest	success
+1070	7	2	18.017	18.052	TxnRequest	success
+1071	8	4	18.018	18.057	RangeRequest	success
+1072	3	1	18.040	18.078	RangeRequest	success
+1073	7	1	18.092	18.094	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: EOF, ambiguous true
+1074	4	5	18.014	18.098	RangeRequest	success
+1075	1	2	18.057	18.105	RangeRequest	success
+1076	2	4	18.045	18.112	RangeRequest	success
+1077	0	4	18.040	18.112	RangeRequest	success
+1078	6	4	18.045	18.113	RangeRequest	success
+1079	3	1	18.118	18.118	TxnRequest	error sim: connection refused, ambiguous false
+1080	5	5	18.054	18.129	TxnRequest	success
+1081	4	1	18.138	18.138	TxnRequest	error sim: connection refused, ambiguous false
+1082	8	4	18.097	18.157	TxnRequest	success
+1083	1	3	18.145	18.184	TxnRequest	success
+1084	0	3	18.152	18.238	TxnRequest	success
+1085	5	3	18.169	18.238	TxnRequest	success
+1086	6	4	18.153	18.250	TxnRequest	success
+1087	8	4	18.197	18.257	TxnRequest	success
+1088	2	5	18.152	18.266	RangeRequest	success
+1089	1	4	18.224	18.273	TxnRequest	success
+1090	3	1	18.311	18.311	TxnRequest	error sim: connection refused, ambiguous false
+1091	1	1	18.313	18.314	TxnRequest	error sim: connection refused, ambiguous false
+1092	5	4	18.278	18.327	RangeRequest	success
+1093	6	3	18.290	18.329	TxnRequest	success
+1094	8	4	18.297	18.353	RangeRequest	success
+1095	0	5	18.278	18.378	TxnRequest	success
+1096	2	5	18.306	18.378	TxnRequest	success
+1097	5	2	18.367	18.451	RangeRequest	success
+1098	6	2	18.369	18.451	RangeRequest	success
+1099	0	3	18.418	18.454	RangeRequest	success
+1100	2	3	18.418	18.461	TxnRequest	success
+1101	1	2	18.427	18.465	RangeRequest	success
+1102	8	4	18.393	18.478	TxnRequest	success
+1103	6	1	18.491	18.492	TxnRequest	error sim: connection refused, ambiguous false
+1104	5	1	18.491	18.492	RangeRequest	error sim: connection refused, ambiguous false
+1105	3	4	18.453	18.541	TxnRequest	success
+1106	2	3	18.501	18.546	RangeRequest	success
+1107	0	5	18.494	18.556	TxnRequest	success
+1108	2	1	18.586	18.586	RangeRequest	error sim: connection refused, ambiguous false
+1109	8	4	18.518	18.589	RangeRequest	success
+1110	1	2	18.505	18.589	TxnRequest	success
+1111	4	1	18.624	18.625	TxnRequest	error sim: connection refused, ambiguous false
+1112	1	1	18.629	18.629	RangeRequest	error sim: connection refused, ambiguous false
+1113	5	3	18.592	18.634	TxnRequest	success
+1114	0	2	18.596	18.635	RangeRequest	success
+1115	3	4	18.581	18.654	TxnRequest	success
+1116	0	3	18.675	18.702	RangeRequest	success
+1117	5	4	18.674	18.725	RangeRequest	success
+1118	8	4	18.629	18.735	TxnRequest	success
+1119	3	4	18.694	18.763	TxnRequest	success
+1120	0	2	18.742	18.818	TxnRequest	success
+1121	5	4	18.765	18.830	RangeRequest	success
+1122	8	4	18.775	18.854	TxnRequest	success
+1123	3	2	18.803	18.870	RangeRequest	success
+1124	0	2	18.858	18.893	TxnRequest	success
+1125	5	2	18.870	18.918	TxnRequest	success
+1126	8	4	18.894	18.956	TxnRequest	success
+1127	0	2	18.933	18.964	TxnRequest	success
+1128	3	5	18.910	18.967	RangeRequest	success
+1129	5	5	18.958	19.031	RangeRequest	success
+1130	2	5	18.961	19.031	RangeRequest	success
+1131	3	2	19.007	19.040	TxnRequest	success
+1132	0	5	19.004	19.101	TxnRequest	success
+1133	8	4	18.996	19.128	TxnRequest	success
+1134	2	2	19.071	19.138	RangeRequest	success
+1135	3	2	19.080	19.139	RangeRequest	success
+1136	5	2	19.071	19.143	TxnRequest	success
+1137	7	5	19.035	19.152	TxnRequest	success
+1138	2	1	19.178	19.178	RangeRequest	error sim: connection refused, ambiguous false
+1139	0	5	19.141	19.211	RangeRequest	success
+1140	3	3	19.179	19.214	TxnRequest	success
+1141	8	4	19.168	19.221	TxnRequest	success
+1142	7	2	19.192	19.224	RangeRequest	success
+1143	5	4	19.183	19.232	TxnRequest	success
+1144	0	4	19.251	19.314	TxnRequest	success
+1145	7	3	19.264	19.316	RangeRequest	success
+1146	8	4	19.261	19.325	RangeRequest	success
+1147	5	4	19.272	19.335	TxnRequest	success
+1148	3	2	19.254	19.364	TxnRequest	success
+1149	5	3	19.375	19.412	TxnRequest	success
+1150	7	2	19.356	19.414	TxnRequest	success
+1151	0	4	19.354	19.427	TxnRequest	success
+1152	8	4	19.365	19.428	TxnRequest	success
+1153	6	5	19.350	19.438	RangeRequest	success
+1154	3	3	19.404	19.446	RangeRequest	success
+1155	7	2	19.454	19.475	RangeRequest	success
+1156	5	4	19.452	19.506	TxnRequest	success
+1157	8	4	19.468	19.519	TxnRequest	success
+1158	0	3	19.467	19.522	TxnRequest	success
+1159	3	2	19.486	19.523	TxnRequest	success
+1160	6	4	19.478	19.529	RangeRequest	success
+1161	5	1	19.546	19.546	TxnRequest	error sim: connection refused, ambiguous false
+1162	7	4	19.515	19.577	RangeRequest	success
+1163	1	2	19.537	19.604	TxnRequest	success
+1164	6	4	19.569	19.627	TxnRequest	success
+1165	8	4	19.559	19.627	TxnRequest	success
+1166	0	2	19.562	19.634	TxnRequest	success
+1167	3	2	19.563	19.641	TxnRequest	success
+1168	1	1	19.644	19.645	RangeRequest	error sim: connection refused, ambiguous false
+1169	7	2	19.617	19.650	TxnRequest	success
+1170	4	5	19.580	19.651	TxnRequest	success
+1171	4	1	19.691	19.691	TxnRequest	error sim: connection refused, ambiguous false
+1172	6	3	19.667	19.691	RangeRequest	success
+1173	3	3	19.681	19.706	TxnRequest	success
+1174	7	2	19.690	19.723	RangeRequest	success
+1175	8	4	19.667	19.727	TxnRequest	success
+1176	6	2	19.731	19.775	TxnRequest	success
+1177	5	3	19.757	19.783	TxnRequest	success
+1178	0	5	19.674	19.791	TxnRequest	success
+1179	3	4	19.746	19.804	TxnRequest	success
+1180	7	4	19.763	19.830	TxnRequest	success
+1181	8	4	19.767	19.842	TxnRequest	success
+1182	6	3	19.815	19.862	TxnRequest	success
+1183	5	5	19.823	19.878	TxnRequest	success
+1184	3	4	19.844	19.901	RangeRequest	success
+1185	0	5	19.831	19.906	RangeRequest	success
+1186	8	4	19.882	19.964	RangeRequest	success
+1187	7	4	19.870	19.991	TxnRequest	success
+1188	5	4	19.918	19.991	TxnRequest	success
+1189	6	2	19.902	19.995	TxnRequest	success
+1190	0	5	19.946	20.040	TxnRequest	success
+1191	3	4	19.941	20.045	RangeRequest	success
+1192	7	3	20.031	20.055	TxnRequest	success
+1193	6	2	20.035	20.096	TxnRequest	success
+1194	8	4	20.004	20.109	TxnRequest	success
+1195	5	4	20.031	20.113	TxnRequest	success
+1196	3	2	20.085	20.127	RangeRequest	success
+1197	4	1	19.835	20.138	TxnRequest	error sim: connection lost, ambiguous true
+1198	0	2	20.080	20.138	TxnRequest	success
+1199	7	3	20.095	20.145	RangeRequest	success
+1200	6	3	20.136	20.180	RangeRequest	success
+1201	7	1	20.185	20.185	TxnRequest	error sim: connection refused, ambiguous false
+1202	5	4	20.153	20.212	TxnRequest	success
+1203	3	2	20.167	20.221	TxnRequest	success
+1204	2	3	20.199	20.241	RangeRequest	success
+1205	0	5	20.178	20.251	TxnRequest	success
+1206	8	4	20.149	20.255	TxnRequest	success
+1207	1	3	20.235	20.262	TxnRequest	success
+1208	5	3	20.252	20.276	RangeRequest	success
+1209	3	4	20.261	20.309	RangeRequest	success
+1210	2	2	20.281	20.341	RangeRequest	success
+1211	6	5	20.220	20.342	TxnRequest	success
+1212	0	4	20.291	20.363	RangeRequest	success
+1213	0	3	20.403	20.426	RangeRequest	success
+1214	3	2	20.349	20.427	RangeRequest	success
+1215	1	2	20.302	20.427	TxnRequest	success
+1216	8	4	20.295	20.438	TxnRequest	success
+1217	5	4	20.316	20.438	TxnRequest	success
+1218	2	4	20.381	20.439	RangeRequest	success
+1219	6	5	20.382	20.458	TxnRequest	success
+1220	6	1	20.498	20.498	TxnRequest	error sim: connection refused, ambiguous false
+1221	2	3	20.479	20.512	TxnRequest	success
+1222	3	2	20.467	20.518	TxnRequest	success
+1223	8	4	20.478	20.525	RangeRequest	success
+1224	5	2	20.478	20.530	TxnRequest	success
+1225	1	4	20.467	20.561	RangeRequest	success
+1226	0	4	20.466	20.582	TxnRequest	success
+1227	2	3	20.552	20.614	TxnRequest	success
+1228	3	3	20.558	20.634	TxnRequest	success
+1229	7	2	20.587	20.641	RangeRequest	success
+1230	8	4	20.565	20.641	TxnRequest	success
+1231	2	1	20.654	20.654	TxnRequest	error sim: connection refused, ambiguous false
+1232	3	1	20.674	20.674	RangeRequest	error sim: connection refused, ambiguous false
+1233	1	3	20.601	20.678	RangeRequest	success
+1234	5	3	20.570	20.678	TxnRequest	success
+1235	7	1	20.681	20.681	TxnRequest	error sim: connection refused, ambiguous false
+1236	0	4	20.622	20.696	RangeRequest	success
+1237	5	1	20.718	20.718	RangeRequest	error sim: connection refused, ambiguous false
+1238	4	2	20.654	20.735	TxnRequest	success
+1239	0	1	20.736	20.736	RangeRequest	error sim: connection refused, ambiguous false
+1240	8	4	20.681	20.746	TxnRequest	success
+1241	1	2	20.718	20.784	RangeRequest	success
+1242	8	4	20.786	20.839	RangeRequest	success
+1243	4	5	20.775	20.842	TxnRequest	success
+1244	4	1	20.882	20.883	TxnRequest	error sim: connection refused, ambiguous false
+1245	8	4	20.879	20.929	RangeRequest	success
+1246	1	4	20.824	20.934	RangeRequest	success
+1247	2	3	20.977	21.009	RangeRequest	success
+1248	1	2	20.974	21.063	TxnRequest	success
+1249	8	4	20.969	21.079	TxnRequest	success
+1250	2	5	21.049	21.143	RangeRequest	success
+1251	1	4	21.103	21.168	TxnRequest	success
+1252	8	4	21.119	21.175	RangeRequest	success
+1253	2	4	21.183	21.242	TxnRequest	success
+1254	3	4	21.168	21.242	TxnRequest	success
+1255	1	3	21.208	21.247	TxnRequest	success
+1256	8	4	21.215	21.282	TxnRequest	success
+1257	5	1	21.291	21.291	RangeRequest	error sim: connection refused, ambiguous false
+1258	6	2	21.269	21.312	RangeRequest	success
+1259	3	4	21.282	21.350	TxnRequest	success
+1260	2	4	21.282	21.351	TxnRequest	success
+1261	6	1	21.352	21.353	TxnRequest	error sim: connection refused, ambiguous false
+1262	1	5	21.287	21.355	TxnRequest	success
+1263	8	4	21.322	21.391	TxnRequest	success
+1264	2	3	21.391	21.414	RangeRequest	success
+1265	3	2	21.390	21.442	TxnRequest	success
+1266	1	5	21.395	21.462	TxnRequest	success
+1267	8	4	21.431	21.489	TxnRequest	success
+1268	1	3	21.502	21.541	RangeRequest	success
+1269	2	5	21.454	21.542	TxnRequest	success
+1270	3	2	21.482	21.584	TxnRequest	success
+1271	0	2	21.467	21.584	TxnRequest	success
+1272	4	5	21.517	21.617	TxnRequest	success
+1273	1	2	21.581	21.624	TxnRequest	success
+1274	8	4	21.529	21.631	TxnRequest	success
+1275	0	3	21.624	21.685	TxnRequest	success
+1276	2	4	21.582	21.699	TxnRequest	success
+1277	4	3	21.657	21.700	RangeRequest	success
+1278	8	4	21.671	21.729	TxnRequest	success
+1279	1	5	21.664	21.749	TxnRequest	success
+1280	2	3	21.739	21.773	TxnRequest	success
+1281	7	4	21.702	21.774	TxnRequest	success
+1282	0	4	21.725	21.799	TxnRequest	success
+1283	4	4	21.740	21.800	TxnRequest	success
+1284	8	4	21.769	21.827	RangeRequest	success
+1285	1	2	21.789	21.844	TxnRequest	success
+1286	4	3	21.840	21.872	RangeRequest	success
+1287	2	2	21.813	21.875	RangeRequest	success
+1288	7	5	21.814	21.893	RangeRequest	success
+1289	0	4	21.839	21.904	TxnRequest	success
+1290	8	4	21.867	21.942	TxnRequest	success
+1291	2	3	21.915	21.949	RangeRequest	success
+1292	1	4	21.884	21.968	TxnRequest	success
+1293	0	2	21.944	21.999	RangeRequest	success
+1294	4	2	21.912	22.015	TxnRequest	success
+1295	7	5	21.933	22.016	RangeRequest	success
+1296	8	4	21.982	22.032	RangeRequest	success
+1297	2	5	21.989	22.045	RangeRequest	success
+1298	1	5	22.008	22.085	TxnRequest	success
+1299	2	3	22.085	22.108	RangeRequest	success
+1300	0	5	22.039	22.121	TxnRequest	success
+1301	7	5	22.056	22.132	TxnRequest	success
+1302	8	4	22.072	22.141	RangeRequest	success
+1303	4	4	22.055	22.142	TxnRequest	success
+1304	2	3	22.148	22.184	RangeRequest	success
+1305	5	3	22.135	22.185	RangeRequest	success
+1306	1	3	22.125	22.185	TxnRequest	success
+1307	7	2	22.172	22.212	RangeRequest	success
+1308	5	3	22.225	22.249	RangeRequest	success
+1309	8	4	22.181	22.260	TxnRequest	success
+1310	2	5	22.224	22.283	TxnRequest	success
+1311	1	2	22.225	22.285	TxnRequest	success
+1312	4	1	22.182	22.296	TxnRequest	success
+1313	0	1	22.161	22.297	RangeRequest	success
+1314	5	2	22.289	22.332	TxnRequest	success
+1315	4	3	22.336	22.348	TxnRequest	success
+1316	1	2	22.325	22.353	RangeRequest	success
+1317	8	4	22.300	22.359	RangeRequest	success
+1318	0	1	22.337	22.360	TxnRequest	success
+1319	2	4	22.323	22.401	TxnRequest	success
+1320	7	4	22.252	22.402	TxnRequest	success
+1321	6	4	22.342	22.402	RangeRequest	success
+1322	5	5	22.372	22.445	RangeRequest	success
+1323	1	2	22.393	22.450	TxnRequest	success
+1324	0	2	22.400	22.450	TxnRequest	success
+1325	4	2	22.388	22.451	TxnRequest	success
+1326	8	4	22.399	22.455	RangeRequest	success
+1327	7	2	22.442	22.495	TxnRequest	success
+1328	6	2	22.442	22.495	TxnRequest	success
+1329	4	3	22.491	22.512	TxnRequest	success
+1330	5	2	22.485	22.513	TxnRequest	success
+1331	1	2	22.490	22.519	RangeRequest	success
+1332	8	4	22.495	22.527	RangeRequest	success
+1333	2	5	22.441	22.538	TxnRequest	success
+1334	0	4	22.490	22.561	TxnRequest	success
+1335	6	1	22.535	22.569	TxnRequest	success
+1336	4	3	22.552	22.576	TxnRequest	success
+1337	7	5	22.535	22.595	RangeRequest	success
+1338	1	2	22.559	22.596	TxnRequest	success
+1339	5	1	22.553	22.630	RangeRequest	success
+1340	3	1	21.624	22.630	RangeRequest	success
+1341	0	3	22.601	22.636	TxnRequest	success
+1342	6	3	22.609	22.636	TxnRequest	success
+1343	2	4	22.578	22.643	TxnRequest	success
+1344	8	4	22.567	22.643	RangeRequest	success
+1345	4	5	22.616	22.711	TxnRequest	success
+1346	0	3	22.676	22.716	TxnRequest	success
+1347	7	4	22.635	22.716	TxnRequest	success
+1348	2	3	22.683	22.716	RangeRequest	success
+1349	1	4	22.636	22.720	RangeRequest	success
+1350	3	1	22.670	22.736	TxnRequest	success
+1351	5	2	22.670	22.754	RangeRequest	success
+1352	6	4	22.676	22.766	TxnRequest	success
+1353	4	5	22.751	22.781	TxnRequest	success
+1354	8	4	22.683	22.786	TxnRequest	success
+1355	0	5	22.756	22.786	TxnRequest	success
+1356	7	1	22.756	22.814	TxnRequest	success
+1357	5	1	22.794	22.837	TxnRequest	success
+1358	6	1	22.806	22.849	TxnRequest	success
+1359	1	4	22.760	22.856	RangeRequest	success
+1360	2	2	22.756	22.860	RangeRequest	success
+1361	3	2	22.776	22.865	RangeRequest	success
+1362	4	5	22.821	22.881	TxnRequest	success
+1363	8	4	22.826	22.896	TxnRequest	success
+1364	0	5	22.826	22.902	TxnRequest	success
+1365	6	3	22.889	22.914	RangeRequest	success
+1366	7	2	22.854	22.915	RangeRequest	success
+1367	1	1	22.896	22.946	RangeRequest	success
+1368	5	2	22.877	22.947	RangeRequest	success
+1369	2	2	22.900	22.962	RangeRequest	success
+1370	3	4	22.905	22.964	TxnRequest	success
+1371	4	1	22.921	22.983	TxnRequest	success
+1372	0	1	22.942	22.986	TxnRequest	success
+1373	7	3	22.955	22.991	RangeRequest	success
+1374	8	4	22.936	22.998	RangeRequest	success
+1375	6	5	22.954	23.026	RangeRequest	success
+1376	5	4	22.987	23.041	TxnRequest	success
+1377	1	4	22.986	23.041	TxnRequest	success
+1378	3	3	23.004	23.043	RangeRequest	success
+1379	2	4	23.002	23.057	TxnRequest	success
+1380	8	4	23.038	23.088	TxnRequest	success
+1381	0	5	23.026	23.107	TxnRequest	success
+1382	7	5	23.031	23.107	TxnRequest	success
+1383	4	2	23.023	23.133	TxnRequest	success
+1384	5	5	23.081	23.138	TxnRequest	success
+1385	1	1	23.081	23.153	TxnRequest	success
+1386	6	1	23.066	23.153	TxnRequest	success
+1387	2	4	23.097	23.187	TxnRequest	success
+1388	3	2	23.083	23.190	RangeRequest	success
+1389	0	1	23.147	23.194	TxnRequest	success
+1390	8	4	23.128	23.198	TxnRequest	success
+1391	7	5	23.147	23.217	TxnRequest	success
+1392	1	3	23.193	23.220	RangeRequest	success
+1393	5	4	23.178	23.238	RangeRequest	success
+1394	4	2	23.173	23.249	RangeRequest	success
+1395	0	5	23.234	23.277	RangeRequest	success
+1396	6	3	23.193	23.279	RangeRequest	success
+1397	7	3	23.257	23.292	TxnRequest	success
+1398	8	4	23.238	23.294	TxnRequest	success
+1399	4	3	23.289	23.322	TxnRequest	success
+1400	2	1	23.227	23.323	TxnRequest	success
+1401	3	1	23.230	23.323	TxnRequest	success
+1402	1	2	23.260	23.344	TxnRequest	success
+1403	6	1	23.319	23.386	TxnRequest	success
+1404	5	4	23.278	23.389	TxnRequest	success
+1405	8	4	23.334	23.396	RangeRequest	success
+1406	1	3	23.384	23.424	TxnRequest	success
+1407	0	5	23.317	23.425	TxnRequest	success
+1408	3	5	23.363	23.425	TxnRequest	success
+1409	2	4	23.363	23.426	RangeRequest	success
+1410	7	1	23.332	23.444	TxnRequest	success
+1411	4	1	23.362	23.447	RangeRequest	success
+1412	6	2	23.426	23.485	TxnRequest	success
+1413	8	4	23.436	23.498	TxnRequest	success
+1414	2	1	23.466	23.546	TxnRequest	success
+1415	5	4	23.429	23.562	TxnRequest	success
+1416	1	4	23.464	23.562	TxnRequest	success
+1417	3	4	23.465	23.562	TxnRequest	success
+1418	7	1	23.484	23.563	TxnRequest	success
+1419	4	3	23.487	23.568	TxnRequest	success
+1420	0	5	23.465	23.570	TxnRequest	success
+1421	8	4	23.538	23.591	RangeRequest	success
+1422	7	3	23.603	23.632	RangeRequest	success
+1423	3	3	23.602	23.633	TxnRequest	success
+1424	5	5	23.602	23.635	RangeRequest	success
+1425	2	1	23.586	23.660	RangeRequest	success
+1426	6	2	23.525	23.680	TxnRequest	success
+1427	1	2	23.602	23.680	TxnRequest	success
+1428	4	1	23.608	23.693	RangeRequest	success
+1429	0	1	23.610	23.693	RangeRequest	success
+1430	8	4	23.631	23.708	TxnRequest	success
+1431	3	3	23.673	23.719	RangeRequest	success
+1432	7	1	23.672	23.743	TxnRequest	success
+1433	5	1	23.675	23.744	TxnRequest	success
+1434	1	3	23.720	23.745	TxnRequest	success
+1435	2	4	23.700	23.765	RangeRequest	success
+1436	6	4	23.720	23.800	TxnRequest	success
+1437	5	5	23.784	23.818	TxnRequest	success
+1438	4	2	23.733	23.823	RangeRequest	success
+1439	8	4	23.748	23.824	TxnRequest	success
+1440	0	4	23.733	23.824	TxnRequest	success
+1441	3	1	23.759	23.826	TxnRequest	success
+1442	7	3	23.783	23.833	TxnRequest	success
+1443	1	2	23.785	23.865	TxnRequest	success
+1444	6	2	23.840	23.902	RangeRequest	success
+1445	2	4	23.805	23.903	TxnRequest	success
+1446	3	5	23.866	23.909	TxnRequest	success
+1447	8	4	23.864	23.922	RangeRequest	success
+1448	0	1	23.864	23.930	TxnRequest	success
+1449	7	4	23.873	23.940	RangeRequest	success
+1450	5	2	23.858	23.959	RangeRequest	success
+1451	4	2	23.863	23.959	RangeRequest	success
+1452	1	2	23.905	23.979	RangeRequest	success
+1453	2	4	23.943	24.017	RangeRequest	success
+1454	3	1	23.949	24.018	TxnRequest	success
+1455	6	1	23.942	24.018	TxnRequest	success
+1456	8	4	23.962	24.029	TxnRequest	success
+1457	7	4	23.980	24.054	TxnRequest	success
+1458	0	1	23.970	24.073	TxnRequest	success
+1459	5	4	23.999	24.081	TxnRequest	success
+1460	2	5	24.057	24.090	RangeRequest	success
+1461	4	1	23.999	24.106	RangeRequest	success
+1462	1	1	24.019	24.106	RangeRequest	success
+1463	6	1	24.058	24.117	TxnRequest	success
+1464	3	3	24.058	24.119	RangeRequest	success
+1465	7	5	24.094	24.133	RangeRequest	success
+1466	8	4	24.069	24.136	RangeRequest	success
+1467	0	5	24.113	24.145	RangeRequest	success
+1468	2	3	24.130	24.153	TxnRequest	success
+1469	1	3	24.146	24.176	TxnRequest	success
+1470	5	2	24.121	24.196	TxnRequest	success
+1471	3	3	24.159	24.223	TxnRequest	success
+1472	6	4	24.157	24.227	RangeRequest	success
+1473	4	2	24.146	24.230	TxnRequest	success
+1474	7	5	24.173	24.236	TxnRequest	success
+1475	8	4	24.176	24.238	RangeRequest	success
+1476	0	1	24.185	24.238	TxnRequest	success
+1477	5	5	24.236	24.274	TxnRequest	success
+1478	1	4	24.216	24.279	RangeRequest	success
+1479	2	2	24.193	24.293	TxnRequest	success
+1480	3	2	24.263	24.328	RangeRequest	success
+1481	7	4	24.276	24.333	RangeRequest	success
+1482	8	4	24.278	24.334	RangeRequest	success
+1483	6	2	24.267	24.355	TxnRequest	success
+1484	4	2	24.270	24.361	TxnRequest	success
+1485	0	4	24.278	24.378	RangeRequest	success
+1486	5	1	24.314	24.388	RangeRequest	success
+1487	1	1	24.319	24.406	RangeRequest	success
+1488	7	3	24.373	24.411	TxnRequest	success
+1489	3	3	24.368	24.411	TxnRequest	success
+1490	2	1	24.333	24.416	TxnRequest	success
+1491	4	3	24.401	24.425	TxnRequest	success
+1492	6	5	24.395	24.439	TxnRequest	success
+1493	0	4	24.418	24.474	TxnRequest	success
+1494	1	1	24.446	24.492	RangeRequest	success
+1495	8	4	24.374	24.495	TxnRequest	success
+1496	7	5	24.451	24.509	TxnRequest	success
+1497	4	3	24.465	24.522	RangeRequest	success
+1498	2	1	24.456	24.536	TxnRequest	success
+1499	6	1	24.479	24.540	TxnRequest	success
+1500	5	2	24.428	24.549	TxnRequest	success
+1501	3	2	24.451	24.549	TxnRequest	success
+1502	8	4	24.535	24.595	TxnRequest	success
+1503	0	2	24.514	24.603	TxnRequest	success
+1504	1	2	24.532	24.603	TxnRequest	success
+1505	7	1	24.549	24.627	TxnRequest	success
+1506	5	3	24.589	24.628	TxnRequest	success
+1507	6	4	24.580	24.635	TxnRequest	success
+1508	2	1	24.576	24.661	RangeRequest	success
+1509	3	2	24.589	24.661	RangeRequest	success
+1510	4	5	24.562	24.664	RangeRequest	success
+1511	6	3	24.675	24.701	RangeRequest	success
+1512	5	3	24.668	24.719	TxnRequest	success
+1513	0	5	24.643	24.728	TxnRequest	success
+1514	3	3	24.701	24.738	RangeRequest	success
+1515	4	3	24.704	24.745	RangeRequest	success
+1516	7	2	24.667	24.755	TxnRequest	success
+1517	6	3	24.741	24.761	TxnRequest	success
+1518	8	4	24.635	24.781	RangeRequest	success
+1519	1	4	24.643	24.783	TxnRequest	success
+1520	2	5	24.701	24.808	TxnRequest	success
+1521	7	3	24.795	24.828	RangeRequest	success
+1522	5	2	24.759	24.841	RangeRequest	success
+1523	0	4	24.768	24.848	TxnRequest	success
+1524	3	4	24.778	24.865	RangeRequest	success
+1525	6	2	24.801	24.877	TxnRequest	success
+1526	8	4	24.821	24.877	TxnRequest	success
+1527	4	4	24.785	24.896	TxnRequest	success
+1528	1	2	24.823	24.936	TxnRequest	success
+1529	2	4	24.848	24.956	RangeRequest	success
+1530	0	4	24.888	24.967	RangeRequest	success
+1531	3	4	24.905	24.969	RangeRequest	success
+1532	5	4	24.881	24.970	TxnRequest	success
+1533	6	4	24.917	24.976	RangeRequest	success
+1534	7	1	24.868	25.004	RangeRequest	success
+1535	4	5	24.936	25.010	TxnRequest	success
+1536	8	4	24.917	25.023	TxnRequest	success
+1537	1	1	24.976	25.030	RangeRequest	success
+1538	2	3	24.996	25.049	RangeRequest	success
+1539	3	4	25.009	25.067	TxnRequest	success
+1540	7	3	25.044	25.082	TxnRequest	success
+1541	0	2	25.007	25.099	RangeRequest	success
+1542	8	4	25.063	25.128	TxnRequest	success
+1543	1	3	25.070	25.131	TxnRequest	success
+1544	3	5	25.107	25.175	TxnRequest	success
+1545	5	2	25.010	25.188	TxnRequest	success
+1546	2	2	25.089	25.188	RangeRequest	success
+1547	7	2	25.122	25.188	TxnRequest	success
+1548	6	2	25.016	25.188	TxnRequest	success
+1549	4	2	25.050	25.188	TxnRequest	success
+1550	1	3	25.171	25.209	RangeRequest	success
+1551	0	5	25.139	25.215	TxnRequest	success
+1552	8	4	25.168	25.276	RangeRequest	success
+1553	3	4	25.215	25.290	TxnRequest	success
+1554	4	1	25.228	25.293	TxnRequest	success
+1555	6	1	25.228	25.293	TxnRequest	success
+1556	2	1	25.228	25.294	TxnRequest	success
+1557	7	1	25.228	25.294	TxnRequest	success
+1558	5	2	25.228	25.313	RangeRequest	success
+1559	0	5	25.255	25.318	RangeRequest	success
+1560	1	1	25.249	25.322	RangeRequest	success
+1561	6	3	25.333	25.362	TxnRequest	success
+1562	3	5	25.330	25.365	TxnRequest	success
+1563	4	5	25.333	25.365	RangeRequest	success
+1564	8	4	25.316	25.383	RangeRequest	success
+1565	2	4	25.334	25.390	TxnRequest	success
+1566	0	3	25.358	25.398	RangeRequest	success
+1567	5	2	25.353	25.413	RangeRequest	success
+1568	1	4	25.362	25.414	TxnRequest	success
+1569	7	1	25.334	25.420	TxnRequest	success
+1570	3	3	25.405	25.430	TxnRequest	success
+1571	4	4	25.405	25.487	TxnRequest	success
+1572	8	4	25.423	25.487	RangeRequest	success
+1573	6	2	25.402	25.493	TxnRequest	success
+1574	0	1	25.438	25.495	TxnRequest	success
+1575	2	4	25.430	25.514	TxnRequest	success
+1576	5	1	25.453	25.532	RangeRequest	success
+1577	3	3	25.470	25.542	TxnRequest	success
+1578	1	4	25.454	25.579	RangeRequest	success
+1579	7	4	25.460	25.583	RangeRequest	success
+1580	2	3	25.554	25.587	RangeRequest	success
+1581	6	5	25.533	25.589	TxnRequest	success
+1582	0	5	25.535	25.590	RangeRequest	success
+1583	4	4	25.527	25.605	RangeRequest	success
+1584	8	4	25.527	25.617	TxnRequest	success
+1585	5	2	25.572	25.680	RangeRequest	success
+1586	3	2	25.582	25.680	TxnRequest	success
+1587	7	5	25.623	25.693	TxnRequest	success
+1588	6	5	25.629	25.693	TxnRequest	success
+1589	1	4	25.619	25.703	RangeRequest	success
+1590	2	4	25.627	25.705	TxnRequest	success
+1591	0	4	25.630	25.705	TxnRequest	success
+1592	4	4	25.645	25.725	RangeRequest	success
+1593	8	4	25.657	25.730	TxnRequest	success
+1594	3	3	25.720	25.738	TxnRequest	success
+1595	6	5	25.733	25.776	RangeRequest	success
+1596	5	5	25.720	25.776	TxnRequest	success
+1597	7	1	25.733	25.790	TxnRequest	success
+1598	1	4	25.743	25.801	RangeRequest	success
+1599	2	4	25.745	25.816	TxnRequest	success
+1600	0	2	25.745	25.827	TxnRequest	success
+1601	6	1	25.816	25.881	RangeRequest	success
+1602	3	1	25.778	25.882	TxnRequest	success
+1603	4	5	25.765	25.896	TxnRequest	success
+1604	0	3	25.867	25.902	RangeRequest	success
+1605	1	1	25.841	25.902	RangeRequest	success
+1606	8	4	25.770	25.905	TxnRequest	success
+1607	5	3	25.816	25.908	TxnRequest	success
+1608	2	4	25.856	25.935	TxnRequest	success
+1609	7	2	25.830	25.963	RangeRequest	success
+1610	0	3	25.942	25.970	TxnRequest	success
+1611	1	3	25.942	25.970	TxnRequest	success
+1612	5	3	25.948	25.974	TxnRequest	success
+1613	3	4	25.922	25.979	TxnRequest	success
+1614	6	2	25.921	25.984	RangeRequest	success
+1615	4	1	25.936	25.999	TxnRequest	success
+1616	8	4	25.945	26.016	RangeRequest	success
+1617	2	4	25.975	26.051	TxnRequest	success
+1618	7	1	26.003	26.062	RangeRequest	success
+1619	1	4	26.010	26.090	TxnRequest	success
+1620	5	3	26.014	26.100	TxnRequest	success
+1621	4	4	26.039	26.113	TxnRequest	success
+1622	3	5	26.019	26.123	RangeRequest	success
+1623	0	5	26.010	26.123	TxnRequest	success
+1624	6	5	26.024	26.123	TxnRequest	success
+1625	7	5	26.102	26.150	TxnRequest	success
+1626	1	5	26.130	26.162	TxnRequest	success
+1627	2	1	26.091	26.181	TxnRequest	success
+1628	5	3	26.140	26.182	TxnRequest	success
+1629	8	4	26.056	26.208	RangeRequest	success
+1630	6	5	26.163	26.214	TxnRequest	success
+1631	7	3	26.190	26.218	TxnRequest	success
+1632	3	1	26.163	26.221	TxnRequest	success
+1633	4	2	26.153	26.233	RangeRequest	success
+1634	0	4	26.163	26.240	TxnRequest	success
+1635	2	3	26.221	26.248	RangeRequest	success
+1636	1	4	26.202	26.268	RangeRequest	success
+1637	5	4	26.222	26.297	TxnRequest	success
+1638	4	1	26.273	26.321	TxnRequest	success
+1639	6	1	26.254	26.322	TxnRequest	success
+1640	7	4	26.258	26.330	TxnRequest	success
+1641	3	4	26.261	26.330	TxnRequest	success
+1642	8	4	26.248	26.331	TxnRequest	success
+1643	2	5	26.288	26.345	TxnRequest	success
+1644	0	2	26.280	26.354	TxnRequest	success
+1645	1	1	26.308	26.364	TxnRequest	success
+1646	7	3	26.370	26.397	TxnRequest	success
+1647	5	4	26.337	26.401	TxnRequest	success
+1648	6	5	26.362	26.416	TxnRequest	success
+1649	2	1	26.385	26.431	RangeRequest	success
+1650	8	4	26.371	26.436	TxnRequest	success
+1651	0	1	26.394	26.443	TxnRequest	success
+1652	4	2	26.361	26.456	TxnRequest	success
+1653	3	2	26.370	26.457	RangeRequest	success
+1654	1	2	26.404	26.474	RangeRequest	success
+1655	7	5	26.437	26.478	TxnRequest	success
+1656	5	3	26.441	26.481	TxnRequest	success
+1657	0	3	26.483	26.503	TxnRequest	success
+1658	8	4	26.476	26.530	TxnRequest	success
+1659	6	2	26.456	26.532	TxnRequest	success
+1660	2	5	26.471	26.533	RangeRequest	success
+1661	3	1	26.497	26.544	RangeRequest	success
+1662	4	2	26.496	26.564	TxnRequest	success
+1663	5	5	26.521	26.574	TxnRequest	success
+1664	7	4	26.518	26.608	TxnRequest	success
+1665	0	5	26.543	26.613	TxnRequest	success
+1666	1	2	26.514	26.623	TxnRequest	success
+1667	2	1	26.573	26.644	RangeRequest	success
+1668	4	3	26.604	26.663	TxnRequest	success
+1669	8	4	26.570	26.666	TxnRequest	success
+1670	6	4	26.572	26.677	TxnRequest	success
+1671	3	2	26.584	26.678	RangeRequest	success
+1672	7	3	26.648	26.679	TxnRequest	success
+1673	1	1	26.663	26.708	TxnRequest	success
+1674	5	5	26.614	26.734	TxnRequest	success
+1675	0	5	26.653	26.734	RangeRequest	success
+1676	3	3	26.718	26.745	RangeRequest	success
+1677	7	3	26.719	26.745	TxnRequest	success
+1678	4	1	26.703	26.749	TxnRequest	success
+1679	8	4	26.706	26.756	TxnRequest	success
+1680	2	4	26.684	26.776	TxnRequest	success
+1681	6	2	26.717	26.785	TxnRequest	success
+1682	5	3	26.774	26.792	TxnRequest	success
+1683	1	2	26.748	26.834	TxnRequest	success
+1684	3	2	26.785	26.844	TxnRequest	success
+1685	7	2	26.785	26.865	TxnRequest	success
+1686	2	1	26.816	26.883	TxnRequest	success
+1687	8	4	26.796	26.887	TxnRequest	success
+1688	6	3	26.825	26.888	RangeRequest	success
+1689	4	4	26.789	26.914	RangeRequest	success
+1690	0	4	26.774	26.914	RangeRequest	success
+1691	5	4	26.832	26.914	TxnRequest	success
+1692	3	2	26.884	26.980	TxnRequest	success
+1693	1	5	26.874	26.983	TxnRequest	success
+1694	8	4	26.927	27.012	TxnRequest	success
+1695	7	2	26.905	27.012	TxnRequest	success
+1696	2	1	26.923	27.012	TxnRequest	success
+1697	5	4	26.954	27.032	TxnRequest	success
+1698	0	4	26.954	27.032	RangeRequest	success
+1699	6	1	26.928	27.036	TxnRequest	success
+1700	4	5	26.954	27.069	TxnRequest	success
+1701	3	4	27.020	27.072	RangeRequest	success
+1702	1	5	27.023	27.077	TxnRequest	success
+1703	6	3	27.076	27.101	RangeRequest	success
+1704	5	3	27.072	27.101	RangeRequest	success
+1705	7	1	27.052	27.104	TxnRequest	success
+1706	8	4	27.052	27.106	TxnRequest	success
+1707	2	5	27.052	27.149	TxnRequest	success
+1708	0	5	27.072	27.149	RangeRequest	success
+1709	1	3	27.117	27.155	TxnRequest	success
+1710	4	2	27.109	27.183	TxnRequest	success
+1711	5	3	27.141	27.184	RangeRequest	success
+1712	6	1	27.141	27.203	TxnRequest	success
+1713	3	4	27.112	27.215	TxnRequest	success
+1714	7	5	27.144	27.226	TxnRequest	success
+1715	8	4	27.146	27.228	TxnRequest	success
+1716	1	5	27.195	27.247	TxnRequest	success
+1717	0	5	27.189	27.247	RangeRequest	success
+1718	2	4	27.189	27.264	TxnRequest	success
+1719	7	3	27.266	27.299	TxnRequest	success
+1720	4	4	27.223	27.308	TxnRequest	success
+1721	5	4	27.224	27.308	TxnRequest	success
+1722	6	1	27.243	27.318	RangeRequest	success
+1723	1	3	27.287	27.332	RangeRequest	success
+1724	3	5	27.255	27.337	TxnRequest	success
+1725	0	1	27.287	27.341	RangeRequest	success
+1726	8	4	27.268	27.349	TxnRequest	success
+1727	2	2	27.304	27.379	TxnRequest	success
+1728	6	3	27.358	27.393	TxnRequest	success
+1729	0	3	27.381	27.404	TxnRequest	success
+1730	1	5	27.372	27.405	TxnRequest	success
+1731	7	4	27.339	27.434	TxnRequest	success
+1732	5	4	27.348	27.434	TxnRequest	success
+1733	2	5	27.419	27.465	TxnRequest	success
+1734	6	3	27.433	27.474	TxnRequest	success
+1735	4	1	27.348	27.477	TxnRequest	success
+1736	3	1	27.377	27.478	TxnRequest	success
+1737	8	4	27.389	27.503	TxnRequest	success
+1738	0	1	27.444	27.521	TxnRequest	success
+1739	1	4	27.445	27.540	TxnRequest	success
+1740	5	2	27.474	27.541	TxnRequest	success
+1741	6	4	27.514	27.563	RangeRequest	success
+1742	2	1	27.505	27.568	RangeRequest	success
+1743	7	2	27.474	27.575	TxnRequest	success
+1744	3	4	27.518	27.584	RangeRequest	success
+1745	4	4	27.517	27.597	TxnRequest	success
+1746	0	4	27.561	27.620	RangeRequest	success
+1747	1	4	27.580	27.645	TxnRequest	success
+1748	8	4	27.543	27.646	TxnRequest	success
+1749	5	4	27.581	27.652	RangeRequest	success
+1750	2	2	27.608	27.666	TxnRequest	success
+1751	6	4	27.603	27.667	TxnRequest	success
+1752	4	1	27.637	27.678	TxnRequest	success
+1753	7	2	27.615	27.682	TxnRequest	success
+1754	3	5	27.624	27.683	TxnRequest	success
+1755	0	5	27.660	27.708	RangeRequest	success
+1756	5	1	27.692	27.741	RangeRequest	success
+1757	4	3	27.718	27.757	TxnRequest	success
+1758	7	1	27.722	27.784	TxnRequest	success
+1759	1	5	27.685	27.787	RangeRequest	success
+1760	6	5	27.707	27.787	TxnRequest	success
+1761	8	4	27.686	27.792	TxnRequest	success
+1762	3	3	27.723	27.809	TxnRequest	success
+1763	2	2	27.706	27.819	TxnRequest	success
+1764	0	2	27.748	27.820	TxnRequest	success
+1765	5	5	27.781	27.830	RangeRequest	success
+1766	4	3	27.797	27.858	TxnRequest	success
+1767	7	4	27.824	27.911	RangeRequest	success
+1768	8	4	27.832	27.914	TxnRequest	success
+1769	1	2	27.827	27.919	TxnRequest	success
+1770	6	2	27.827	27.919	TxnRequest	success
+1771	0	2	27.860	27.960	RangeRequest	success
+1772	7	3	27.951	27.975	RangeRequest	success
+1773	3	1	27.849	27.998	TxnRequest	success
+1774	5	4	27.870	27.999	TxnRequest	success
+1775	4	2	27.898	28.009	RangeRequest	success
+1776	2	1	27.859	28.010	TxnRequest	success
+1777	8	4	27.954	28.022	TxnRequest	success
+1778	1	2	27.959	28.023	TxnRequest	success
+1779	6	1	27.959	28.032	TxnRequest	success
+1780	0	1	28.000	28.065	TxnRequest	success
+1781	7	1	28.015	28.074	TxnRequest	success
+1782	5	1	28.039	28.101	TxnRequest	success
+1783	4	1	28.049	28.105	RangeRequest	success
+1784	3	4	28.038	28.112	TxnRequest	success
+1785	8	4	28.062	28.132	RangeRequest	success
+1786	1	2	28.063	28.133	RangeRequest	success
+1787	6	2	28.072	28.135	RangeRequest	success
+1788	2	4	28.050	28.150	TxnRequest	success
+1789	0	1	28.105	28.172	RangeRequest	success
+1790	7	5	28.114	28.192	TxnRequest	success
+1791	5	2	28.141	28.194	RangeRequest	success
+1792	4	4	28.145	28.203	TxnRequest	success
+1793	8	4	28.172	28.219	TxnRequest	success
+1794	3	4	28.152	28.220	RangeRequest	success
+1795	1	2	28.173	28.259	TxnRequest	success
+1796	6	2	28.175	28.275	TxnRequest	success
+1797	3	5	28.260	28.293	RangeRequest	success
+1798	7	4	28.232	28.302	TxnRequest	success
+1799	0	4	28.212	28.302	RangeRequest	success
+1800	2	2	28.190	28.306	TxnRequest	success
+1801	5	2	28.234	28.308	RangeRequest	success
+1802	4	3	28.243	28.321	TxnRequest	success
+1803	8	4	28.259	28.338	TxnRequest	success
+1804	1	2	28.299	28.364	RangeRequest	success
+1805	3	3	28.333	28.364	TxnRequest	success
+1806	6	1	28.315	28.407	TxnRequest	success
+1807	2	5	28.346	28.416	RangeRequest	success
+1808	5	4	28.348	28.420	RangeRequest	success
+1809	7	2	28.342	28.425	TxnRequest	success
+1810	0	2	28.342	28.425	TxnRequest	success
+1811	4	2	28.361	28.444	TxnRequest	success
+1812	8	4	28.378	28.453	TxnRequest	success
+1813	1	1	28.404	28.455	TxnRequest	success
+1814	3	4	28.404	28.477	RangeRequest	success
+1815	2	1	28.456	28.521	RangeRequest	success
+1816	0	5	28.465	28.526	RangeRequest	success
+1817	5	3	28.460	28.534	TxnRequest	success
+1818	4	3	28.484	28.534	TxnRequest	success
+1819	6	4	28.447	28.558	TxnRequest	success
+1820	1	3	28.495	28.571	TxnRequest	success
+1821	8	4	28.493	28.576	TxnRequest	success
+1822	7	2	28.465	28.581	RangeRequest	success
+1823	0	5	28.566	28.600	TxnRequest	success
+1824	3	4	28.517	28.606	TxnRequest	success
+1825	5	3	28.574	28.613	RangeRequest	success
+1826	4	1	28.574	28.637	RangeRequest	success
+1827	2	2	28.561	28.653	RangeRequest	success
+1828	7	3	28.621	28.668	TxnRequest	success
+1829	8	4	28.616	28.682	TxnRequest	success
+1830	1	2	28.611	28.688	TxnRequest	success
+1831	0	5	28.640	28.703	TxnRequest	success
+1832	6	5	28.598	28.703	TxnRequest	success
+1833	5	2	28.653	28.710	RangeRequest	success
+1834	3	2	28.646	28.716	TxnRequest	success
+1835	4	1	28.677	28.727	RangeRequest	success
+1836	2	4	28.693	28.747	RangeRequest	success
+1837	7	1	28.708	28.779	TxnRequest	success
+1838	0	3	28.743	28.780	TxnRequest	success
+1839	1	5	28.728	28.795	RangeRequest	success
+1840	3	5	28.756	28.795	RangeRequest	success
+1841	4	3	28.767	28.797	RangeRequest	success
+1842	8	4	28.722	28.810	TxnRequest	success
+1843	7	3	28.819	28.847	TxnRequest	success
+1844	0	3	28.820	28.856	TxnRequest	success
+1845	6	4	28.743	28.858	TxnRequest	success
+1846	5	2	28.750	28.870	TxnRequest	success
+1847	2	4	28.787	28.870	TxnRequest	success
+1848	3	5	28.835	28.875	RangeRequest	success
+1849	4	4	28.837	28.911	RangeRequest	success
+1850	1	4	28.835	28.911	TxnRequest	success
+1851	8	4	28.850	28.914	TxnRequest	success
+1852	0	1	28.896	28.944	TxnRequest	success
+1853	2	1	28.910	28.973	RangeRequest	success
+1854	7	4	28.887	28.988	TxnRequest	success
+1855	6	4	28.898	28.988	TxnRequest	success
+1856	3	1	28.915	28.995	RangeRequest	success
+1857	5	2	28.910	29.006	TxnRequest	success
+1858	4	1	28.951	29.014	TxnRequest	success
+1859	1	1	28.951	29.021	TxnRequest	success
+1860	8	4	28.954	29.033	RangeRequest	success
+1861	0	1	28.984	29.042	RangeRequest	success
+1862	7	3	29.028	29.060	RangeRequest	success
+1863	6	3	29.028	29.060	TxnRequest	success
+1864	2	4	29.013	29.103	TxnRequest	success
+1865	5	4	29.046	29.111	TxnRequest	success
+1866	3	5	29.035	29.123	TxnRequest	success
+1867	6	3	29.100	29.129	TxnRequest	success
+1868	4	4	29.054	29.141	TxnRequest	success
+1869	8	4	29.073	29.150	TxnRequest	success
+1870	0	2	29.082	29.161	TxnRequest	success
+1871	7	4	29.100	29.161	RangeRequest	success
+1872	1	4	29.061	29.161	TxnRequest	success
+1873	5	3	29.151	29.192	TxnRequest	success
+1874	2	4	29.143	29.221	RangeRequest	success
+1875	3	2	29.163	29.244	TxnRequest	success
+1876	1	3	29.201	29.248	TxnRequest	success
+1877	6	1	29.169	29.264	RangeRequest	success
+1878	8	4	29.190	29.274	TxnRequest	success
+1879	0	5	29.201	29.279	RangeRequest	success
+1880	4	1	29.181	29.287	TxnRequest	success
+1881	7	2	29.201	29.288	TxnRequest	success
+1882	5	5	29.232	29.308	TxnRequest	success
+1883	2	1	29.261	29.324	TxnRequest	success
+1884	1	3	29.288	29.336	TxnRequest	success
+1885	6	5	29.304	29.352	RangeRequest	success
+1886	0	3	29.319	29.354	RangeRequest	success
+1887	4	3	29.327	29.367	RangeRequest	success
+1888	7	3	29.328	29.367	RangeRequest	success
+1889	3	4	29.284	29.370	TxnRequest	success
+1890	8	4	29.314	29.397	TxnRequest	success
+1891	5	3	29.348	29.403	TxnRequest	success
+1892	2	3	29.364	29.403	TxnRequest	success
+1893	6	5	29.392	29.422	TxnRequest	success
+1894	7	3	29.407	29.428	RangeRequest	success
+1895	1	1	29.376	29.448	RangeRequest	success
+1896	0	2	29.394	29.456	RangeRequest	success
+1897	4	1	29.407	29.479	RangeRequest	success
+1898	5	3	29.443	29.487	TxnRequest	success
+1899	3	2	29.410	29.523	RangeRequest	success
+1900	2	4	29.443	29.525	TxnRequest	success
+1901	7	1	29.468	29.532	TxnRequest	success
+1902	8	4	29.437	29.544	TxnRequest	success
+1903	0	1	29.496	29.580	RangeRequest	success
+1904	4	5	29.519	29.593	TxnRequest	success
+1905	3	3	29.563	29.600	TxnRequest	success
+1906	1	4	29.488	29.602	RangeRequest	success
+1907	6	4	29.462	29.602	TxnRequest	success
+1908	5	4	29.527	29.616	TxnRequest	success
+1909	2	3	29.565	29.616	RangeRequest	success
+1910	7	5	29.572	29.632	TxnRequest	success
+1911	8	4	29.584	29.643	RangeRequest	success
+1912	3	3	29.640	29.672	TxnRequest	success
+1913	6	3	29.642	29.672	RangeRequest	success
+1914	0	2	29.620	29.685	RangeRequest	success
+1915	5	5	29.656	29.701	TxnRequest	success
+1916	7	3	29.672	29.703	TxnRequest	success
+1917	4	1	29.633	29.706	RangeRequest	success
+1918	2	4	29.656	29.710	RangeRequest	success
+1919	1	1	29.642	29.713	TxnRequest	success
+1920	8	4	29.683	29.738	TxnRequest	success
+1921	3	3	29.712	29.745	RangeRequest	success
+1922	0	1	29.725	29.783	TxnRequest	success
+1923	6	4	29.712	29.788	TxnRequest	success
+1924	1	3	29.753	29.791	RangeRequest	success
+1925	2	5	29.750	29.820	TxnRequest	success
+1926	7	5	29.743	29.820	TxnRequest	success
+1927	4	1	29.746	29.826	RangeRequest	success
+1928	5	2	29.741	29.838	TxnRequest	success
+1929	3	3	29.785	29.842	TxnRequest	success
+1930	8	4	29.778	29.851	TxnRequest	success
+1931	2	3	29.860	29.880	RangeRequest	success
+1932	0	5	29.823	29.881	RangeRequest	success
+1933	1	5	29.831	29.881	RangeRequest	success
+1934	6	1	29.828	29.896	TxnRequest	success
+1935	7	4	29.860	29.913	RangeRequest	success
+1936	5	4	29.878	29.943	RangeRequest	success
+1937	3	4	29.882	29.947	TxnRequest	success
+1938	4	5	29.866	29.949	TxnRequest	success
+1939	8	4	29.891	29.969	TxnRequest	success
+1940	7	3	29.953	29.991	TxnRequest	success
+1941	2	2	29.920	30.014	TxnRequest	success
+1942	0	2	29.921	30.014	RangeRequest	success
+1943	6	1	29.936	30.016	TxnRequest	success
+1944	1	2	29.921	30.021	TxnRequest	success
+1945	5	3	29.983	30.022	RangeRequest	success
+1946	4	5	29.989	30.060	RangeRequest	success
+1947	3	3	29.987	30.061	TxnRequest	success
+1948	7	5	30.031	30.067	TxnRequest	success
+1949	2	5	30.054	30.084	RangeRequest	success
+1950	8	4	30.009	30.092	TxnRequest	success
+1951	6	1	30.056	30.102	RangeRequest	success
+1952	1	1	30.061	30.109	RangeRequest	success
+1953	0	2	30.054	30.114	RangeRequest	success
+1954	5	3	30.062	30.118	RangeRequest	success
+1955	4	3	30.100	30.121	TxnRequest	success
+1956	3	5	30.101	30.142	RangeRequest	success
+1957	2	3	30.124	30.152	RangeRequest	success
+1958	6	3	30.142	30.190	TxnRequest	success
+1959	7	2	30.107	30.192	TxnRequest	success
+1960	1	3	30.149	30.203	TxnRequest	success
+1961	8	4	30.132	30.207	TxnRequest	success
+1962	3	3	30.182	30.213	RangeRequest	success
+1963	0	2	30.154	30.220	TxnRequest	success
+1964	4	4	30.161	30.238	TxnRequest	success
+1965	5	5	30.158	30.261	TxnRequest	success
+1966	6	3	30.230	30.291	RangeRequest	success
+1967	7	5	30.232	30.294	RangeRequest	success
+1968	2	1	30.192	30.295	TxnRequest	success
+1969	8	4	30.247	30.311	TxnRequest	success
+1970	3	1	30.253	30.315	TxnRequest	success
+1971	1	2	30.243	30.336	TxnRequest	success
+1972	5	1	30.301	30.366	TxnRequest	success
+1973	0	5	30.260	30.366	RangeRequest	success
+1974	4	4	30.278	30.395	TxnRequest	success
+1975	6	4	30.331	30.396	TxnRequest	success
+1976	8	4	30.351	30.417	RangeRequest	success
+1977	3	4	30.355	30.423	TxnRequest	success
+1978	7	5	30.334	30.427	TxnRequest	success
+1979	2	2	30.335	30.430	RangeRequest	success
+1980	0	3	30.406	30.442	RangeRequest	success
+1981	5	3	30.406	30.442	TxnRequest	success
+1982	1	5	30.376	30.446	TxnRequest	success
+1983	4	1	30.435	30.513	TxnRequest	success
+1984	6	4	30.436	30.515	TxnRequest	success
+1985	5	3	30.482	30.525	TxnRequest	success
+1986	8	4	30.457	30.540	TxnRequest	success
+1987	7	5	30.467	30.557	TxnRequest	success
+1988	2	5	30.470	30.558	TxnRequest	success
+1989	3	2	30.463	30.560	TxnRequest	success
+1990	4	3	30.553	30.583	RangeRequest	success
+1991	1	4	30.486	30.624	TxnRequest	success
+1992	0	4	30.482	30.624	TxnRequest	success
+1993	6	4	30.555	30.625	TxnRequest	success
+1994	2	3	30.598	30.635	RangeRequest	success
+1995	3	3	30.600	30.636	TxnRequest	success
+1996	7	5	30.597	30.640	TxnRequest	success
+1997	8	4	30.580	30.673	TxnRequest	success
+1998	5	2	30.565	30.698	RangeRequest	success
+1999	4	5	30.623	30.703	RangeRequest	success
+2000	6	5	30.665	30.703	RangeRequest	success
+2001	7	3	30.680	30.717	TxnRequest	success
+2002	1	5	30.664	30.719	TxnRequest	success
+2003	0	1	30.664	30.719	TxnRequest	success
+2004	2	5	30.675	30.734	TxnRequest	success
+2005	3	2	30.676	30.748	TxnRequest	success
+2006	8	4	30.713	30.781	TxnRequest	success
+2007	4	4	30.743	30.807	RangeRequest	success
+2008	5	2	30.738	30.813	TxnRequest	success
+2009	6	2	30.743	30.817	TxnRequest	success
+2010	0	1	30.759	30.821	RangeRequest	success
+2011	7	3	30.757	30.839	RangeRequest	success
+2012	1	3	30.759	30.839	TxnRequest	success
+2013	2	2	30.774	30.845	TxnRequest	success
+2014	3	3	30.788	30.862	RangeRequest	success
+2015	6	3	30.857	30.890	RangeRequest	success
+2016	4	1	30.847	30.907	TxnRequest	success
+2017	5	2	30.853	30.929	RangeRequest	success
+2018	2	4	30.885	30.943	RangeRequest	success
+2019	0	2	30.861	30.951	TxnRequest	success
+2020	8	4	30.821	30.953	TxnRequest	success
+2021	3	3	30.902	30.955	TxnRequest	success
+2022	7	5	30.879	30.979	TxnRequest	success
+2023	1	2	30.879	30.979	TxnRequest	success
+2024	4	1	30.947	31.026	TxnRequest	success
+2025	5	1	30.969	31.035	TxnRequest	success
+2026	3	5	30.995	31.039	TxnRequest	success
+2027	1	3	31.019	31.044	RangeRequest	success
+2028	7	5	31.019	31.052	TxnRequest	success
+2029	6	4	30.930	31.055	TxnRequest	success
+2030	2	2	30.983	31.055	TxnRequest	success
+2031	0	2	30.991	31.057	TxnRequest	success
+2032	4	3	31.066	31.088	RangeRequest	success
+2033	8	4	30.993	31.102	RangeRequest	success
+2034	3	5	31.079	31.112	TxnRequest	success
+2035	1	3	31.084	31.118	TxnRequest	success
+2036	5	1	31.075	31.123	TxnRequest	success
+2037	2	2	31.095	31.153	TxnRequest	success
+2038	7	5	31.092	31.156	TxnRequest	success
+2039	6	5	31.095	31.160	TxnRequest	success
+2040	0	4	31.097	31.164	RangeRequest	success
+2041	4	4	31.128	31.197	TxnRequest	success
+2042	8	4	31.142	31.202	RangeRequest	success
+2043	6	3	31.200	31.232	TxnRequest	success
+2044	5	5	31.163	31.234	TxnRequest	success
+2045	3	5	31.152	31.234	TxnRequest	success
+2046	1	5	31.158	31.235	TxnRequest	success
+2047	7	5	31.196	31.256	RangeRequest	success
+2048	2	1	31.193	31.323	RangeRequest	success
+2049	4	1	31.237	31.324	TxnRequest	success
+2050	1	3	31.275	31.329	TxnRequest	success
+2051	5	5	31.274	31.359	TxnRequest	success
+2052	0	4	31.204	31.367	TxnRequest	success
+2053	3	4	31.274	31.368	TxnRequest	success
+2054	7	1	31.296	31.376	RangeRequest	success
+2055	4	3	31.364	31.383	TxnRequest	success
+2056	6	2	31.272	31.384	TxnRequest	success
+2057	8	4	31.242	31.404	TxnRequest	success
+2058	5	3	31.399	31.436	RangeRequest	success
+2059	2	1	31.363	31.447	TxnRequest	success
+2060	7	5	31.416	31.480	RangeRequest	success
+2061	4	5	31.423	31.481	RangeRequest	success
+2062	1	1	31.369	31.493	TxnRequest	success
+2063	2	3	31.487	31.510	RangeRequest	success
+2064	0	4	31.407	31.515	RangeRequest	success
+2065	3	4	31.408	31.515	TxnRequest	success
+2066	8	4	31.444	31.520	TxnRequest	success
+2067	6	4	31.424	31.521	TxnRequest	success
+2068	4	3	31.521	31.545	TxnRequest	success
+2069	1	3	31.533	31.557	RangeRequest	success
+2070	7	1	31.520	31.568	RangeRequest	success
+2071	5	2	31.476	31.571	RangeRequest	success
+2072	0	3	31.555	31.587	TxnRequest	success
+2073	6	3	31.561	31.591	TxnRequest	success
+2074	2	2	31.550	31.620	RangeRequest	success
+2075	8	4	31.560	31.627	TxnRequest	success
+2076	3	2	31.555	31.638	RangeRequest	success
+2077	4	1	31.585	31.645	RangeRequest	success
+2078	7	1	31.608	31.658	RangeRequest	success
+2079	1	4	31.597	31.680	TxnRequest	success
+2080	6	4	31.631	31.699	TxnRequest	success
+2081	0	2	31.627	31.710	RangeRequest	success
+2082	5	5	31.611	31.718	TxnRequest	success
+2083	8	4	31.667	31.725	TxnRequest	success
+2084	2	4	31.660	31.726	TxnRequest	success
+2085	3	3	31.678	31.726	TxnRequest	success
+2086	7	5	31.698	31.728	RangeRequest	success
+2087	4	1	31.685	31.739	TxnRequest	success
+2088	1	1	31.720	31.793	TxnRequest	success
+2089	5	1	31.758	31.809	TxnRequest	success
+2090	6	2	31.739	31.820	RangeRequest	success
+2091	7	1	31.768	31.824	TxnRequest	success
+2092	0	2	31.750	31.825	RangeRequest	success
+2093	8	4	31.765	31.828	RangeRequest	success
+2094	2	4	31.766	31.838	RangeRequest	success
+2095	3	4	31.766	31.845	TxnRequest	success
+2096	4	4	31.779	31.845	TxnRequest	success
+2097	1	3	31.833	31.865	RangeRequest	success
+2098	5	5	31.849	31.887	TxnRequest	success
+2099	0	1	31.865	31.919	TxnRequest	success
+2100	8	4	31.868	31.928	TxnRequest	success
+2101	7	4	31.864	31.929	TxnRequest	success
+2102	2	1	31.878	31.937	RangeRequest	success
+2103	4	2	31.885	31.962	TxnRequest	success
+2104	3	1	31.885	31.964	RangeRequest	success
+2105	6	5	31.860	31.968	TxnRequest	success
+2106	5	4	31.927	31.979	TxnRequest	success
+2107	1	2	31.905	31.980	TxnRequest	success
+2108	1	3	32.020	32.044	TxnRequest	success
+2109	0	4	31.959	32.057	TxnRequest	success
+2110	8	4	31.968	32.057	TxnRequest	success
+2111	2	1	31.977	32.067	TxnRequest	success
+2112	4	1	32.002	32.067	RangeRequest	success
+2113	3	2	32.004	32.075	RangeRequest	success
+2114	7	2	31.969	32.111	TxnRequest	success
+2115	6	2	32.008	32.111	TxnRequest	success
+2116	4	3	32.107	32.139	RangeRequest	success
+2117	5	2	32.019	32.152	TxnRequest	success
+2118	1	4	32.084	32.158	RangeRequest	success
+2119	3	1	32.115	32.167	RangeRequest	success
+2120	2	2	32.107	32.168	RangeRequest	success
+2121	8	4	32.097	32.173	TxnRequest	success
+2122	4	3	32.179	32.214	TxnRequest	success
+2123	0	5	32.097	32.216	RangeRequest	success
+2124	5	3	32.192	32.216	RangeRequest	success
+2125	6	2	32.151	32.261	RangeRequest	success
+2126	7	2	32.151	32.261	TxnRequest	success
+2127	8	4	32.213	32.264	RangeRequest	success
+2128	3	2	32.207	32.273	TxnRequest	success
+2129	1	2	32.198	32.273	TxnRequest	success
+2130	2	1	32.208	32.291	TxnRequest	success
+2131	4	3	32.254	32.293	TxnRequest	success
+2132	0	4	32.256	32.342	RangeRequest	success
+2133	5	4	32.256	32.351	TxnRequest	success
+2134	6	5	32.301	32.352	TxnRequest	success
+2135	2	3	32.331	32.364	TxnRequest	success
+2136	7	4	32.301	32.373	RangeRequest	success
+2137	8	4	32.304	32.381	RangeRequest	success
+2138	3	4	32.313	32.382	TxnRequest	success
+2139	4	5	32.333	32.388	RangeRequest	success
+2140	1	1	32.313	32.408	RangeRequest	success
+2141	5	3	32.391	32.421	TxnRequest	success
+2142	0	4	32.382	32.439	RangeRequest	success
+2143	2	5	32.404	32.443	RangeRequest	success
+2144	6	3	32.392	32.456	TxnRequest	success
+2145	7	3	32.413	32.457	TxnRequest	success
+2146	4	5	32.428	32.478	TxnRequest	success
+2147	1	3	32.448	32.484	TxnRequest	success
+2148	8	4	32.421	32.492	TxnRequest	success
+2149	3	4	32.422	32.499	RangeRequest	success
+2150	0	1	32.479	32.527	TxnRequest	success
+2151	5	2	32.461	32.534	TxnRequest	success
+2152	6	4	32.496	32.566	RangeRequest	success
+2153	4	5	32.518	32.574	RangeRequest	success
+2154	3	3	32.539	32.574	TxnRequest	success
+2155	2	4	32.483	32.583	TxnRequest	success
+2156	1	1	32.524	32.587	TxnRequest	success
+2157	8	4	32.532	32.614	TxnRequest	success
+2158	5	5	32.574	32.615	RangeRequest	success
+2159	7	4	32.497	32.621	TxnRequest	success
+2160	0	4	32.567	32.629	RangeRequest	success
+2161	3	5	32.614	32.643	RangeRequest	success
+2162	6	2	32.606	32.678	RangeRequest	success
+2163	1	5	32.627	32.688	RangeRequest	success
+2164	2	5	32.623	32.688	RangeRequest	success
+2165	4	4	32.614	32.690	TxnRequest	success
+2166	7	1	32.661	32.727	TxnRequest	success
+2167	8	4	32.654	32.738	TxnRequest	success
+2168	5	4	32.655	32.739	TxnRequest	success
+2169	0	2	32.669	32.752	TxnRequest	success
+2170	3	2	32.683	32.760	RangeRequest	success
+2171	2	5	32.728	32.767	TxnRequest	success
+2172	1	3	32.728	32.786	RangeRequest	success
+2173	6	2	32.718	32.796	TxnRequest	success
+2174	4	1	32.730	32.802	RangeRequest	success
+2175	5	3	32.779	32.811	TxnRequest	success
+2176	7	2	32.767	32.840	TxnRequest	success
+2177	0	5	32.792	32.849	RangeRequest	success
+2178	3	5	32.800	32.849	RangeRequest	success
+2179	6	3	32.836	32.863	TxnRequest	success
+2180	8	4	32.778	32.889	RangeRequest	success
+2181	2	1	32.807	32.900	RangeRequest	success
+2182	7	3	32.880	32.909	TxnRequest	success
+2183	4	2	32.842	32.913	TxnRequest	success
+2184	5	1	32.851	32.923	TxnRequest	success
+2185	1	5	32.826	32.936	TxnRequest	success
+2186	0	5	32.889	32.936	TxnRequest	success
+2187	3	4	32.889	32.959	TxnRequest	success
+2188	2	5	32.940	32.978	RangeRequest	success
+2189	6	2	32.903	32.988	TxnRequest	success
+2190	7	4	32.949	33.031	TxnRequest	success
+2191	0	5	32.976	33.050	RangeRequest	success
+2192	8	4	32.929	33.065	TxnRequest	success
+2193	4	4	32.953	33.065	RangeRequest	success
+2194	1	4	32.976	33.075	TxnRequest	success
+2195	3	2	32.999	33.075	RangeRequest	success
+2196	7	4	33.071	33.121	RangeRequest	success
+2197	0	5	33.090	33.149	RangeRequest	success
+2198	8	4	33.105	33.168	TxnRequest	success
+2199	1	2	33.115	33.185	TxnRequest	success
+2200	8	4	33.208	33.270	TxnRequest	success
+2201	1	2	33.225	33.290	RangeRequest	success
+2202	8	4	33.310	33.378	TxnRequest	success
+2203	1	2	33.330	33.410	TxnRequest	success
+2204	8	4	33.418	33.519	TxnRequest	success
+2205	1	4	33.450	33.519	RangeRequest	success
+2206	1	2	33.559	33.627	RangeRequest	success
+2207	8	4	33.559	33.681	TxnRequest	success
+2208	1	4	33.667	33.755	TxnRequest	success
+2209	8	4	33.721	33.803	TxnRequest	success
+2210	8	4	33.843	33.969	TxnRequest	success
+2211	8	4	34.009	34.076	RangeRequest	success
+2212	8	4	34.116	34.208	TxnRequest	success
+2213	8	4	34.248	34.313	RangeRequest	success
+2214	5	1	32.963	35.963	TxnRequest	error sim: client timed out, ambiguous true
+2215	2	1	33.018	36.018	TxnRequest	error sim: client timed out, ambiguous true
+2216	6	1	33.028	36.028	RangeRequest	error sim: client timed out, ambiguous true
+2217	4	1	33.105	36.105	TxnRequest	error sim: client timed out, ambiguous true
+2218	3	1	33.115	36.115	RangeRequest	error sim: client timed out, ambiguous true
+2219	7	1	33.161	36.161	RangeRequest	error sim: client timed out, ambiguous true
+2220	0	1	33.189	36.189	TxnRequest	error sim: client timed out, ambiguous true
+2221	5	5	36.326	36.357	RangeRequest	success
+2222	5	3	36.397	36.434	TxnRequest	success
+2223	3	5	36.450	36.477	RangeRequest	success
+2224	5	3	36.474	36.507	RangeRequest	success
+2225	2	3	36.574	36.610	TxnRequest	success
+2226	4	5	36.531	36.615	TxnRequest	success
+2227	4	4	36.655	36.655	TxnRequest	error sim: connection refused, ambiguous false
+2228	5	2	36.547	36.669	TxnRequest	success
+2229	2	3	36.650	36.685	TxnRequest	success
+2230	5	2	36.709	36.764	RangeRequest	success
+2231	3	1	36.517	36.779	TxnRequest	success
+2232	1	1	33.795	36.779	RangeRequest	success
+2233	2	1	36.725	36.800	TxnRequest	success
+2234	5	2	36.804	36.866	RangeRequest	success
+2235	3	1	36.819	36.889	RangeRequest	success
+2236	7	1	36.837	36.897	RangeRequest	success
+2237	1	2	36.819	36.914	RangeRequest	success
+2238	2	3	36.840	36.930	RangeRequest	success
+2239	7	4	36.937	36.937	RangeRequest	error sim: connection refused, ambiguous false
+2240	5	3	36.906	36.941	RangeRequest	success
+2241	6	2	36.809	36.953	TxnRequest	success
+2242	3	5	36.929	36.999	RangeRequest	success
+2243	1	2	36.954	37.035	RangeRequest	success
+2244	3	4	37.039	37.039	RangeRequest	error sim: connection refused, ambiguous false
+2245	2	2	36.970	37.113	TxnRequest	success
+2246	6	2	36.993	37.113	TxnRequest	success
+2247	5	2	36.981	37.114	RangeRequest	success
+2248	1	5	37.075	37.114	RangeRequest	success
+2249	5	4	37.154	37.154	TxnRequest	error sim: connection refused, ambiguous false
+2250	2	4	37.153	37.154	TxnRequest	error sim: connection refused, ambiguous false
+2251	6	4	37.153	37.154	TxnRequest	error sim: connection refused, ambiguous false
+2252	7	4	37.184	37.184	RangeRequest	error sim: connection refused, ambiguous false
+2253	1	2	37.154	37.223	RangeRequest	success
+2254	1	4	37.263	37.263	RangeRequest	error sim: connection refused, ambiguous false
+2255	8	4	34.353	37.353	TxnRequest	error sim: client timed out, ambiguous true
+2256	0	1	36.954	37.415	TxnRequest	success
+2257	0	4	37.455	37.455	RangeRequest	error sim: connection refused, ambiguous false
+2258	3	3	37.462	37.503	TxnRequest	success
+2259	5	2	37.425	37.513	TxnRequest	success
+2260	1	4	37.517	37.517	TxnRequest	error sim: connection refused, ambiguous false
+2261	5	3	37.553	37.593	TxnRequest	success
+2262	4	1	37.114	37.615	RangeRequest	success
+2263	7	1	37.240	37.684	RangeRequest	success
+2264	5	2	37.633	37.716	TxnRequest	success
+2265	7	4	37.724	37.725	TxnRequest	error sim: connection refused, ambiguous false
+2266	4	2	37.655	37.730	TxnRequest	success
+2267	6	1	37.298	37.749	TxnRequest	success
+2268	4	4	37.770	37.770	TxnRequest	error sim: connection refused, ambiguous false
+2269	6	5	37.789	37.830	RangeRequest	success
+2270	3	1	37.543	37.994	TxnRequest	success
+2271	3	3	38.034	38.068	RangeRequest	success
+2272	2	1	37.636	38.097	TxnRequest	success
+2273	3	4	38.108	38.108	TxnRequest	error sim: connection refused, ambiguous false
+2274	1	5	38.122	38.160	TxnRequest	success
+2275	5	1	37.756	38.248	TxnRequest	success
+2276	2	2	38.137	38.265	RangeRequest	success
+2277	3	5	38.225	38.280	TxnRequest	success
+2278	4	5	38.239	38.317	TxnRequest	success
+2279	2	3	38.305	38.350	TxnRequest	success
+2280	4	4	38.357	38.357	TxnRequest	error sim: connection refused, ambiguous false
+2281	5	5	38.288	38.366	RangeRequest	success
+2282	3	3	38.320	38.372	RangeRequest	success
+2283	2	4	38.390	38.390	RangeRequest	error sim: connection refused, ambiguous false
+2284	6	1	37.870	38.391	TxnRequest	success
+2285	0	1	37.873	38.391	TxnRequest	success
+2286	5	4	38.406	38.406	TxnRequest	error sim: connection refused, ambiguous false
+2287	3	3	38.412	38.457	TxnRequest	success
+2288	6	5	38.431	38.484	TxnRequest	success
+2289	6	5	38.524	38.583	RangeRequest	success
+2290	4	2	38.558	38.645	RangeRequest	success
+2291	1	1	38.200	38.686	RangeRequest	success
+2292	6	2	38.623	38.695	RangeRequest	success
+2293	5	5	38.649	38.728	TxnRequest	success
+2294	7	3	38.749	38.781	RangeRequest	success
+2295	1	5	38.726	38.802	TxnRequest	success
+2296	4	2	38.685	38.814	TxnRequest	success
+2297	4	4	38.854	38.854	TxnRequest	error sim: connection refused, ambiguous false
+2298	6	2	38.735	38.858	TxnRequest	success
+2299	0	1	38.431	38.889	RangeRequest	success
+2300	5	5	38.768	38.895	TxnRequest	success
+2301	7	2	38.821	38.904	TxnRequest	success
+2302	1	2	38.842	38.926	RangeRequest	success
+2303	6	3	38.898	38.934	TxnRequest	success
+2304	7	4	38.944	38.944	TxnRequest	error sim: connection refused, ambiguous false
+2305	3	1	38.497	38.946	TxnRequest	success
+2306	1	4	38.966	38.966	RangeRequest	error sim: connection refused, ambiguous false
+2307	0	5	38.929	38.975	TxnRequest	success
+2308	5	5	38.935	38.982	TxnRequest	success
+2309	6	3	38.974	39.006	RangeRequest	success
+2310	3	5	38.986	39.053	TxnRequest	success
+2311	0	5	39.015	39.056	TxnRequest	success
+2312	5	5	39.022	39.068	RangeRequest	success
+2313	3	3	39.093	39.126	TxnRequest	success
+2314	3	4	39.166	39.166	TxnRequest	error sim: connection refused, ambiguous false
+2315	2	1	38.762	39.280	TxnRequest	success
+2316	2	4	39.320	39.321	RangeRequest	error sim: connection refused, ambiguous false
+2317	7	4	39.379	39.379	TxnRequest	error sim: connection refused, ambiguous false
+2318	4	5	39.350	39.445	RangeRequest	success
+2319	6	1	39.046	39.494	RangeRequest	success
+2320	4	5	39.485	39.528	TxnRequest	success
+2321	0	1	39.096	39.548	TxnRequest	success
+2322	5	1	39.108	39.554	TxnRequest	success
+2323	5	4	39.594	39.594	TxnRequest	error sim: connection refused, ambiguous false
+2324	6	3	39.534	39.615	TxnRequest	success
+2325	0	5	39.588	39.684	TxnRequest	success
+2326	6	2	39.655	39.718	RangeRequest	success
+2327	0	3	39.724	39.796	TxnRequest	success
+2328	6	2	39.758	39.823	TxnRequest	success
+2329	0	4	39.836	39.836	TxnRequest	error sim: connection refused, ambiguous false
+2330	5	3	39.822	39.854	TxnRequest	success
+2331	2	3	39.805	39.854	TxnRequest	success
+2332	1	5	39.766	39.858	TxnRequest	success
+2333	3	4	39.881	39.881	TxnRequest	error sim: connection refused, ambiguous false
+2334	5	4	39.894	39.894	RangeRequest	error sim: connection refused, ambiguous false
+2335	4	1	39.568	39.897	TxnRequest	success
+2336	6	3	39.863	39.922	TxnRequest	success
+2337	1	2	39.898	39.962	RangeRequest	success
+2338	4	3	39.937	39.969	TxnRequest	success
+2339	2	1	39.894	39.979	TxnRequest	success
+2340	6	3	39.962	39.993	TxnRequest	success
+2341	2	3	40.019	40.058	TxnRequest	success
+2342	3	3	40.081	40.119	RangeRequest	success
+2343	5	4	40.120	40.120	RangeRequest	error sim: connection refused, ambiguous false
+2344	6	2	40.033	40.120	RangeRequest	success
+2345	4	2	40.009	40.154	TxnRequest	success
+2346	1	2	40.002	40.154	TxnRequest	success
+2347	0	4	40.158	40.158	CompactionRequest	error sim: connection refused, ambiguous false
+2348	2	2	40.098	40.180	TxnRequest	success
+2349	3	2	40.159	40.224	TxnRequest	success
+2350	4	3	40.194	40.229	TxnRequest	success
+2351	1	3	40.194	40.239	TxnRequest	success
+2352	6	5	40.160	40.257	TxnRequest	success
+2353	2	1	40.220	40.316	RangeRequest	success
+2354	0	2	40.247	40.331	CompactionRequest	success
+2355	4	5	40.269	40.335	RangeRequest	success
+2356	1	1	40.279	40.361	RangeRequest	success
+2357	3	2	40.264	40.373	TxnRequest	success
+2358	6	2	40.297	40.383	TxnRequest	success
+2359	2	3	40.356	40.396	TxnRequest	success
+2360	0	5	40.371	40.423	TxnRequest	success
+2361	7	1	40.359	40.427	RangeRequest	success
+2362	4	2	40.375	40.433	TxnRequest	success
+2363	1	1	40.401	40.462	RangeRequest	success
+2364	0	4	40.463	40.464	TxnRequest	error sim: connection refused, ambiguous false
+2365	3	5	40.413	40.466	TxnRequest	success
+2366	2	3	40.436	40.472	TxnRequest	success
+2367	6	2	40.423	40.495	TxnRequest	success
+2368	2	4	40.512	40.512	TxnRequest	error sim: connection refused, ambiguous false
+2369	7	5	40.467	40.528	RangeRequest	success
+2370	4	5	40.473	40.528	TxnRequest	success
+2371	3	3	40.506	40.543	TxnRequest	success
+2372	1	5	40.502	40.546	TxnRequest	success
+2373	7	4	40.568	40.569	TxnRequest	error sim: connection refused, ambiguous false
+2374	4	4	40.568	40.569	TxnRequest	error sim: connection refused, ambiguous false
+2375	5	5	40.510	40.578	TxnRequest	success
+2376	6	1	40.535	40.589	TxnRequest	success
+2377	1	3	40.586	40.624	TxnRequest	success
+2378	3	5	40.583	40.659	TxnRequest	success
+2379	5	2	40.618	40.688	TxnRequest	success
+2380	6	5	40.629	40.691	TxnRequest	success
+2381	8	4	37.702	40.702	TxnRequest	error sim: client timed out, ambiguous true
+2382	1	2	40.664	40.742	TxnRequest	success
+2383	5	3	40.728	40.761	RangeRequest	success
+2384	6	3	40.731	40.766	RangeRequest	success
+2385	3	2	40.699	40.773	TxnRequest	success
+2386	2	1	40.733	40.791	TxnRequest	success
+2387	6	1	40.806	40.849	TxnRequest	success
+2388	1	2	40.782	40.880	TxnRequest	success
+2389	5	3	40.801	40.882	TxnRequest	success
+2390	4	3	40.835	40.883	TxnRequest	success
+2391	3	2	40.813	40.890	TxnRequest	success
+2392	2	2	40.831	40.910	TxnRequest	success
+2393	4	4	40.923	40.924	TxnRequest	error sim: connection refused, ambiguous false
+2394	6	2	40.889	40.955	TxnRequest	success
+2395	2	3	40.950	40.973	RangeRequest	success
+2396	1	5	40.920	40.973	TxnRequest	success
+2397	6	4	40.995	40.995	TxnRequest	error sim: connection refused, ambiguous false
+2398	1	4	41.013	41.013	TxnRequest	error sim: connection refused, ambiguous false
+2399	3	2	40.930	41.030	TxnRequest	success
+2400	5	2	40.922	41.030	TxnRequest	success
+2401	2	3	41.013	41.043	TxnRequest	success
+2402	3	5	41.070	41.102	TxnRequest	success
+2403	5	2	41.070	41.125	TxnRequest	success
+2404	2	1	41.083	41.129	TxnRequest	success
+2405	3	5	41.142	41.196	RangeRequest	success
+2406	5	5	41.165	41.196	TxnRequest	success
+2407	5	3	41.236	41.260	TxnRequest	success
+2408	2	5	41.169	41.281	TxnRequest	success
+2409	3	1	41.236	41.285	RangeRequest	success
+2410	3	4	41.325	41.325	TxnRequest	error sim: connection refused, ambiguous false
+2411	5	5	41.300	41.332	TxnRequest	success
+2412	2	5	41.321	41.353	TxnRequest	success
+2413	5	4	41.372	41.372	TxnRequest	error sim: connection refused, ambiguous false
+2414	2	3	41.393	41.434	TxnRequest	success
+2415	0	5	41.383	41.498	RangeRequest	success
+2416	2	1	41.474	41.550	TxnRequest	success
+2417	0	3	41.538	41.562	TxnRequest	success
+2418	2	4	41.590	41.590	TxnRequest	error sim: connection refused, ambiguous false
+2419	7	3	41.600	41.627	RangeRequest	success
+2420	0	1	41.602	41.648	RangeRequest	success
+2421	7	4	41.667	41.667	RangeRequest	error sim: connection refused, ambiguous false
+2422	0	5	41.688	41.728	TxnRequest	success
+2423	1	5	41.731	41.762	RangeRequest	success
+2424	0	2	41.768	41.862	TxnRequest	success
+2425	6	1	41.787	41.872	TxnRequest	success
+2426	1	2	41.802	41.901	RangeRequest	success
+2427	6	4	41.912	41.912	TxnRequest	error sim: connection refused, ambiguous false
+2428	5	3	41.885	41.956	TxnRequest	success
+2429	0	1	41.902	41.960	RangeRequest	success
+2430	1	3	41.941	41.969	TxnRequest	success
+2431	4	2	41.912	41.980	TxnRequest	success
+2432	5	5	41.996	42.053	RangeRequest	success
+2433	0	1	42.000	42.062	RangeRequest	success
+2434	1	1	42.009	42.068	TxnRequest	success
+2435	2	1	42.015	42.075	TxnRequest	success
+2436	0	5	42.102	42.135	TxnRequest	success
+2437	2	3	42.115	42.141	TxnRequest	success
+2438	4	2	42.020	42.145	TxnRequest	success
+2439	5	2	42.093	42.166	TxnRequest	success
+2440	0	4	42.175	42.175	TxnRequest	error sim: connection refused, ambiguous false
+2441	1	2	42.108	42.190	TxnRequest	success
+2442	2	1	42.181	42.226	TxnRequest	success
+2443	1	4	42.230	42.230	RangeRequest	error sim: connection refused, ambiguous false
+2444	4	5	42.185	42.255	TxnRequest	success
+2445	5	2	42.206	42.268	RangeRequest	success
+2446	4	4	42.295	42.295	TxnRequest	error sim: connection refused, ambiguous false
+2447	2	5	42.266	42.317	TxnRequest	success
+2448	5	1	42.308	42.353	TxnRequest	success
+2449	3	1	42.334	42.374	TxnRequest	success
+2450	1	3	42.363	42.389	TxnRequest	success
+2451	2	2	42.357	42.409	RangeRequest	success
+2452	5	1	42.393	42.439	TxnRequest	success
+2453	3	5	42.414	42.444	TxnRequest	success
+2454	1	5	42.429	42.471	TxnRequest	success
+2455	2	5	42.449	42.499	RangeRequest	success
+2456	5	3	42.479	42.505	RangeRequest	success
+2457	7	1	42.447	42.508	RangeRequest	success
+2458	1	4	42.511	42.511	TxnRequest	error sim: connection refused, ambiguous false
+2459	3	1	42.484	42.534	TxnRequest	success
+2460	5	4	42.545	42.545	RangeRequest	error sim: connection refused, ambiguous false
+2461	3	4	42.574	42.574	TxnRequest	error sim: connection refused, ambiguous false
+2462	7	5	42.548	42.595	TxnRequest	success
+2463	2	1	42.539	42.602	TxnRequest	success
+2464	7	1	42.635	42.687	TxnRequest	success
+2465	2	1	42.642	42.702	RangeRequest	success
+2466	0	4	42.744	42.744	TxnRequest	error sim: connection refused, ambiguous false
+2467	4	2	42.686	42.755	TxnRequest	success
+2468	2	3	42.742	42.780	RangeRequest	success
+2469	7	2	42.727	42.802	RangeRequest	success
+2470	4	5	42.795	42.838	TxnRequest	success
+2471	2	3	42.820	42.846	TxnRequest	success
+2472	6	3	42.844	42.868	TxnRequest	success
+2473	4	4	42.878	42.878	RangeRequest	error sim: connection refused, ambiguous false
+2474	7	2	42.842	42.901	TxnRequest	success
+2475	2	5	42.886	42.957	TxnRequest	success
+2476	6	2	42.908	42.995	RangeRequest	success
+2477	4	4	43.034	43.034	TxnRequest	error sim: connection refused, ambiguous false
+2478	7	1	42.941	43.035	TxnRequest	success
+2479	7	4	43.075	43.075	TxnRequest	error sim: connection refused, ambiguous false
+2480	2	5	42.997	43.077	TxnRequest	success
+2481	6	5	43.035	43.080	TxnRequest	success
+2482	1	2	43.046	43.135	TxnRequest	success
+2483	2	5	43.117	43.152	TxnRequest	success
+2484	6	1	43.120	43.162	TxnRequest	success
+2485	2	4	43.192	43.192	RangeRequest	error sim: connection refused, ambiguous false
+2486	1	5	43.175	43.227	TxnRequest	success
+2487	5	1	43.185	43.233	TxnRequest	success
+2488	1	4	43.267	43.267	TxnRequest	error sim: connection refused, ambiguous false
+2489	6	2	43.202	43.280	TxnRequest	success
+2490	5	5	43.273	43.306	RangeRequest	success
+2491	6	5	43.320	43.355	TxnRequest	success
+2492	5	3	43.346	43.370	TxnRequest	success
+2493	2	2	43.322	43.386	TxnRequest	success
+2494	3	4	43.400	43.400	TxnRequest	error sim: connection refused, ambiguous false
+2495	0	4	43.408	43.408	TxnRequest	error sim: connection refused, ambiguous false
+2496	2	5	43.426	43.451	RangeRequest	success
+2497	6	1	43.395	43.473	RangeRequest	success
+2498	5	3	43.410	43.481	RangeRequest	success
+2499	6	3	43.513	43.537	RangeRequest	success
+2500	5	1	43.521	43.572	RangeRequest	success
+2501	2	2	43.491	43.579	TxnRequest	success
+2502	4	2	43.522	43.588	RangeRequest	success
+2503	6	3	43.577	43.602	RangeRequest	success
+2504	5	3	43.612	43.640	TxnRequest	success
+2505	2	1	43.619	43.664	TxnRequest	success
+2506	4	1	43.628	43.679	RangeRequest	success
+2507	6	1	43.642	43.695	TxnRequest	success
+2508	7	1	43.662	43.708	RangeRequest	success
+2509	5	3	43.680	43.710	TxnRequest	success
+2510	2	2	43.704	43.777	TxnRequest	success
+2511	5	3	43.750	43.790	TxnRequest	success
+2512	6	5	43.735	43.798	TxnRequest	success
+2513	7	5	43.748	43.798	TxnRequest	success
+2514	2	4	43.817	43.817	TxnRequest	error sim: connection refused, ambiguous false
+2515	5	4	43.830	43.830	RangeRequest	error sim: connection refused, ambiguous false
+2516	7	4	43.838	43.838	TxnRequest	error sim: connection refused, ambiguous false
+2517	4	2	43.719	43.848	TxnRequest	success
+2518	6	1	43.838	43.892	RangeRequest	success
+2519	5	4	43.893	43.894	TxnRequest	error sim: connection refused, ambiguous false
+2520	4	1	43.888	43.946	RangeRequest	success
+2521	6	1	43.932	43.982	TxnRequest	success
+2522	4	3	43.986	44.018	RangeRequest	success
+2523	1	2	44.001	44.072	TxnRequest	success
+2524	6	2	44.022	44.100	TxnRequest	success
+2525	4	1	44.058	44.168	TxnRequest	success
+2526	6	5	44.140	44.198	TxnRequest	success
+2527	1	2	44.112	44.203	RangeRequest	success
+2528	8	4	41.206	44.206	TxnRequest	error sim: client timed out, ambiguous true
+2529	0	3	44.221	44.247	TxnRequest	success
+2530	4	1	44.208	44.257	TxnRequest	success
+2531	0	4	44.287	44.287	TxnRequest	error sim: connection refused, ambiguous false
+2532	6	5	44.238	44.303	TxnRequest	success
+2533	4	3	44.297	44.324	TxnRequest	success
+2534	6	4	44.343	44.343	RangeRequest	error sim: connection refused, ambiguous false
+2535	1	2	44.243	44.387	TxnRequest	success
+2536	3	4	44.398	44.398	TxnRequest	error sim: connection refused, ambiguous false
+2537	1	4	44.427	44.427	TxnRequest	error sim: connection refused, ambiguous false
+2538	4	5	44.364	44.438	TxnRequest	success
+2539	2	5	44.459	44.521	RangeRequest	success
+2540	4	5	44.478	44.534	RangeRequest	success
+2541	2	4	44.561	44.561	RangeRequest	error sim: connection refused, ambiguous false
+2542	5	4	44.659	44.659	RangeRequest	error sim: connection refused, ambiguous false
+2543	3	3	44.645	44.666	TxnRequest	success
+2544	3	1	44.706	44.759	TxnRequest	success
+2545	7	1	44.800	44.886	RangeRequest	success
+2546	7	4	44.926	44.927	TxnRequest	error sim: connection refused, ambiguous false
+2547	6	3	45.124	45.145	RangeRequest	success
+2548	7	5	45.124	45.157	TxnRequest	success
+2549	0	4	45.161	45.161	TxnRequest	error sim: connection refused, ambiguous false
+2550	6	3	45.185	45.209	TxnRequest	success
+2551	4	2	44.574	45.240	RangeRequest	success
+2552	3	2	44.799	45.240	RangeRequest	success
+2553	4	4	45.280	45.281	TxnRequest	error sim: connection refused, ambiguous false
+2554	7	1	45.197	45.283	TxnRequest	success
+2555	6	5	45.249	45.334	RangeRequest	success
+2556	7	5	45.323	45.361	TxnRequest	success
+2557	3	1	45.280	45.361	TxnRequest	success
+2558	1	2	45.333	45.392	RangeRequest	success
+2559	6	5	45.374	45.424	RangeRequest	success
+2560	0	3	45.415	45.453	TxnRequest	success
+2561	7	1	45.401	45.459	TxnRequest	success
+2562	3	2	45.401	45.478	TxnRequest	success
+2563	5	5	45.414	45.496	RangeRequest	success
+2564	3	4	45.518	45.518	RangeRequest	error sim: connection refused, ambiguous false
+2565	7	3	45.499	45.528	RangeRequest	success
+2566	0	5	45.493	45.536	TxnRequest	success
+2567	1	2	45.432	45.536	TxnRequest	success
+2568	6	1	45.464	45.577	TxnRequest	success
+2569	5	1	45.536	45.615	TxnRequest	success
+2570	7	1	45.568	45.616	RangeRequest	success
+2571	1	1	45.576	45.619	RangeRequest	success
+2572	0	5	45.576	45.635	TxnRequest	success
+2573	2	3	45.601	45.645	TxnRequest	success
+2574	4	4	45.673	45.673	TxnRequest	error sim: connection refused, ambiguous false
+2575	6	3	45.617	45.676	RangeRequest	success
+2576	1	1	45.659	45.702	RangeRequest	success
+2577	5	3	45.655	45.708	RangeRequest	success
+2578	2	3	45.685	45.728	TxnRequest	success
+2579	7	2	45.656	45.729	TxnRequest	success
+2580	0	1	45.675	45.730	RangeRequest	success
+2581	1	4	45.742	45.742	TxnRequest	error sim: connection refused, ambiguous false
+2582	2	4	45.768	45.768	RangeRequest	error sim: connection refused, ambiguous false
+2583	5	5	45.748	45.784	TxnRequest	success
+2584	6	1	45.716	45.813	TxnRequest	success
+2585	1	5	45.809	45.842	TxnRequest	success
+2586	0	3	45.770	45.848	TxnRequest	success
+2587	7	3	45.769	45.848	TxnRequest	success
+2588	1	4	45.882	45.882	RangeRequest	error sim: connection refused, ambiguous false
+2589	0	4	45.888	45.888	RangeRequest	error sim: connection refused, ambiguous false
+2590	2	2	45.820	45.901	RangeRequest	success
+2591	6	1	45.853	45.907	TxnRequest	success
+2592	7	5	45.888	45.914	RangeRequest	success
+2593	5	2	45.824	45.922	RangeRequest	success
+2594	6	4	45.947	45.947	RangeRequest	error sim: connection refused, ambiguous false
+2595	7	1	45.954	45.999	TxnRequest	success
+2596	2	2	45.941	45.999	TxnRequest	success
+2597	5	1	45.962	46.007	TxnRequest	success
+2598	0	2	46.003	46.074	TxnRequest	success
+2599	2	5	46.039	46.080	TxnRequest	success
+2600	4	3	46.063	46.087	RangeRequest	success
+2601	5	5	46.047	46.090	TxnRequest	success
+2602	7	2	46.039	46.129	TxnRequest	success
+2603	6	4	46.130	46.130	TxnRequest	error sim: connection refused, ambiguous false
+2604	2	5	46.120	46.163	TxnRequest	success
+2605	5	3	46.130	46.167	RangeRequest	success
+2606	0	2	46.114	46.175	RangeRequest	success
+2607	4	1	46.127	46.202	TxnRequest	success
+2608	2	3	46.203	46.227	TxnRequest	success
+2609	5	3	46.207	46.233	TxnRequest	success
+2610	0	3	46.215	46.239	RangeRequest	success
+2611	4	4	46.242	46.243	TxnRequest	error sim: connection refused, ambiguous false
+2612	2	4	46.267	46.268	TxnRequest	error sim: connection refused, ambiguous false
+2613	5	4	46.273	46.273	TxnRequest	error sim: connection refused, ambiguous false
+2614	7	2	46.169	46.292	TxnRequest	success
+2615	3	3	46.267	46.303	RangeRequest	success
+2616	0	3	46.279	46.318	TxnRequest	success
+2617	7	3	46.332	46.354	TxnRequest	success
+2618	0	3	46.358	46.385	TxnRequest	success
+2619	3	1	46.343	46.388	TxnRequest	success
+2620	0	5	46.425	46.455	TxnRequest	success
+2621	3	1	46.428	46.483	TxnRequest	success
+2622	7	2	46.394	46.502	RangeRequest	success
+2623	0	5	46.495	46.528	TxnRequest	success
+2624	7	4	46.542	46.542	RangeRequest	error sim: connection refused, ambiguous false
+2625	3	3	46.523	46.546	TxnRequest	success
+2626	0	4	46.568	46.568	RangeRequest	error sim: connection refused, ambiguous false
+2627	2	5	46.542	46.574	TxnRequest	success
+2628	3	5	46.586	46.612	RangeRequest	success
+2629	2	5	46.614	46.643	TxnRequest	success
+2630	3	5	46.652	46.733	TxnRequest	success
+2631	2	3	46.683	46.750	TxnRequest	success
+2632	3	4	46.773	46.774	TxnRequest	error sim: connection refused, ambiguous false
+2633	2	1	46.790	46.835	TxnRequest	success
+2634	1	3	46.847	46.904	TxnRequest	success
+2635	6	3	46.865	46.936	TxnRequest	success
+2636	7	2	46.857	46.937	TxnRequest	success
+2637	2	1	46.875	46.940	TxnRequest	success
+2638	2	4	46.980	46.980	TxnRequest	error sim: connection refused, ambiguous false
+2639	1	2	46.944	47.037	TxnRequest	success
+2640	7	5	46.977	47.049	TxnRequest	success
+2641	6	5	46.976	47.049	TxnRequest	success
+2642	1	4	47.077	47.078	TxnRequest	error sim: connection refused, ambiguous false
+2643	6	4	47.089	47.089	TxnRequest	error sim: connection refused, ambiguous false
+2644	5	2	47.185	47.186	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2645	4	4	47.282	47.283	TxnRequest	error sim: connection refused, ambiguous false
+2646	0	4	47.319	47.319	TxnRequest	error sim: connection refused, ambiguous false
+2647	1	5	47.382	47.382	RangeRequest	error sim: connection refused, ambiguous false
+2648	6	5	47.436	47.436	TxnRequest	error sim: connection refused, ambiguous false
+2649	6	1	47.514	47.514	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2650	3	3	47.253	47.537	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2651	7	3	47.089	47.537	RangeRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2652	4	1	47.616	47.616	TxnRequest	error sim: connection refused, ambiguous false
+2653	2	1	47.625	47.625	RangeRequest	error sim: connection refused, ambiguous false
+2654	8	4	44.775	47.775	TxnRequest	error sim: client timed out, ambiguous true
+2655	5	1	47.841	47.841	TxnRequest	error sim: connection refused, ambiguous false
+2656	1	4	47.857	47.857	TxnRequest	error sim: connection refused, ambiguous false
+2657	5	1	47.939	47.939	TxnRequest	error sim: connection refused, ambiguous false
+2658	1	3	48.024	48.024	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2659	6	3	48.043	48.043	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2660	0	2	48.174	48.758	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2661	3	2	48.131	48.758	RangeRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2662	2	2	48.099	48.758	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2663	1	2	48.086	48.758	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2664	4	2	48.059	48.758	RangeRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2665	7	2	47.996	48.758	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2666	6	3	48.575	48.792	RangeRequest	error sim: connection lost, ambiguous true
+2667	5	2	48.847	48.847	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2668	4	3	48.875	48.875	RangeRequest	error sim: connection refused, ambiguous false
+2669	2	1	48.913	48.913	TxnRequest	error sim: connection refused, ambiguous false
+2670	3	4	49.064	49.064	TxnRequest	error sim: connection refused, ambiguous false
+2671	0	1	49.119	49.119	RangeRequest	error sim: connection refused, ambiguous false
+2672	4	3	49.335	49.335	RangeRequest	error sim: connection refused, ambiguous false
+2673	4	1	49.393	49.393	TxnRequest	error sim: connection refused, ambiguous false
+2674	6	4	49.539	49.539	TxnRequest	error sim: connection refused, ambiguous false
+2675	5	5	49.678	49.678	TxnRequest	error sim: connection refused, ambiguous false
+2676	0	1	49.707	49.708	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2677	1	5	49.725	49.725	TxnRequest	error sim: connection refused, ambiguous false
+2678	2	1	49.759	49.759	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2679	7	2	49.779	49.779	TxnRequest	error sim: connection refused, ambiguous false
+2680	5	4	49.959	49.959	RangeRequest	error sim: connection refused, ambiguous false
+2681	4	4	50.001	50.001	TxnRequest	error sim: connection refused, ambiguous false
+2682	2	1	50.047	50.047	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2683	3	1	50.067	50.068	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2684	1	1	50.148	50.148	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2685	6	4	50.324	50.324	TxnRequest	error sim: connection refused, ambiguous false
+2686	4	5	50.330	50.330	RangeRequest	error sim: connection refused, ambiguous false
+2687	1	4	50.488	50.489	TxnRequest	error sim: connection refused, ambiguous false
+2688	3	4	50.808	50.808	RangeRequest	error sim: connection refused, ambiguous false
+2689	4	4	50.864	50.864	TxnRequest	error sim: connection refused, ambiguous false
+2690	1	1	51.254	51.254	TxnRequest	error sim: connection refused, ambiguous false
+2691	5	3	50.772	51.543	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2692	3	3	51.285	51.543	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2693	6	3	51.288	51.543	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2694	0	3	50.173	51.543	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2695	2	3	51.057	51.543	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2696	7	3	50.088	51.543	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2697	4	3	51.523	51.543	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2698	3	2	51.654	51.654	RangeRequest	error sim: connection refused, ambiguous false
+2699	8	4	48.750	51.750	TxnRequest	error sim: client timed out, ambiguous true
+2700	3	3	51.796	51.797	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2701	1	5	51.834	51.834	RangeRequest	error sim: connection refused, ambiguous false
+2702	6	3	51.898	51.899	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "error reading server preface: sim: connection reset", ambiguous true
+2703	7	5	51.954	51.954	TxnRequest	error sim: connection refused, ambiguous false
+2704	5	1	52.108	52.108	TxnRequest	error sim: connection refused, ambiguous false
+2705	1	2	52.182	52.182	TxnRequest	error sim: connection refused, ambiguous false
+2706	7	5	52.259	52.259	RangeRequest	error sim: connection refused, ambiguous false
+2707	4	4	52.374	52.374	RangeRequest	error sim: connection refused, ambiguous false
+2708	5	1	52.378	52.379	RangeRequest	error sim: connection refused, ambiguous false
+2709	0	5	52.437	52.437	TxnRequest	error sim: connection refused, ambiguous false
+2710	2	4	52.529	52.529	RangeRequest	error sim: connection refused, ambiguous false
+2711	0	4	52.692	52.692	RangeRequest	error sim: connection refused, ambiguous false
+2712	5	2	52.827	52.827	RangeRequest	error sim: connection refused, ambiguous false
+2713	3	1	52.498	52.842	RangeRequest	error sim: connection lost, ambiguous true
+2714	4	1	52.676	52.842	TxnRequest	error sim: connection lost, ambiguous true
+2715	6	2	52.843	52.843	TxnRequest	error sim: connection refused, ambiguous false
+2716	0	1	52.893	52.893	RangeRequest	error sim: connection refused, ambiguous false
+2717	7	2	52.952	52.952	RangeRequest	error sim: connection refused, ambiguous false
+2718	3	3	52.995	52.996	TxnRequest	error sim: connection refused, ambiguous false
+2719	3	2	53.045	53.045	TxnRequest	error sim: connection refused, ambiguous false
+2720	7	5	53.049	53.049	TxnRequest	error sim: connection refused, ambiguous false
+2721	1	3	53.159	53.159	RangeRequest	error sim: connection refused, ambiguous false
+2722	5	3	53.174	53.174	TxnRequest	error sim: connection refused, ambiguous false
+2723	4	3	53.251	53.251	TxnRequest	error sim: connection refused, ambiguous false
+2724	2	3	53.487	53.487	TxnRequest	error sim: connection refused, ambiguous false
+2725	3	4	53.521	53.522	TxnRequest	error sim: connection refused, ambiguous false
+2726	6	2	53.635	53.636	TxnRequest	error sim: connection refused, ambiguous false
+2727	7	5	53.738	53.739	TxnRequest	error sim: connection refused, ambiguous false
+2728	0	5	53.830	53.830	TxnRequest	error sim: connection refused, ambiguous false
+2729	5	5	53.860	53.860	RangeRequest	error sim: connection refused, ambiguous false
+2730	0	4	53.947	53.948	TxnRequest	error sim: connection refused, ambiguous false
+2731	7	2	53.987	53.987	TxnRequest	error sim: connection refused, ambiguous false
+2732	6	5	53.996	53.996	RangeRequest	error sim: connection refused, ambiguous false
+2733	4	1	54.040	54.040	TxnRequest	error sim: connection refused, ambiguous false
+2734	1	1	54.115	54.115	TxnRequest	error sim: connection refused, ambiguous false
+2735	1	1	54.213	54.213	RangeRequest	error sim: connection refused, ambiguous false
+2736	2	1	54.273	54.274	TxnRequest	error sim: connection refused, ambiguous false
+2737	0	1	54.341	54.341	TxnRequest	error sim: connection refused, ambiguous false
+2738	3	4	54.375	54.375	TxnRequest	error sim: connection refused, ambiguous false
+2739	4	5	54.509	54.509	RangeRequest	error sim: connection refused, ambiguous false
+2740	6	5	54.618	54.618	TxnRequest	error sim: connection refused, ambiguous false
+2741	3	1	54.656	54.656	TxnRequest	error sim: connection refused, ambiguous false
+2742	6	1	54.728	54.728	RangeRequest	error sim: connection refused, ambiguous false
+2743	5	2	54.755	54.755	TxnRequest	error sim: connection refused, ambiguous false
+2744	6	3	54.795	54.795	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2745	8	4	51.892	54.892	TxnRequest	error sim: client timed out, ambiguous true
+2746	2	4	54.896	54.896	RangeRequest	error sim: connection refused, ambiguous false
+2747	1	3	54.999	54.999	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2748	7	5	55.006	55.007	TxnRequest	error sim: connection refused, ambiguous false
+2749	1	5	55.050	55.051	RangeRequest	error sim: connection refused, ambiguous false
+2750	3	4	55.055	55.055	TxnRequest	error sim: connection refused, ambiguous false
+2751	0	1	55.162	55.162	RangeRequest	error sim: connection refused, ambiguous false
+2752	2	5	55.183	55.183	RangeRequest	error sim: connection refused, ambiguous false
+2753	4	1	55.533	55.533	TxnRequest	error sim: connection refused, ambiguous false
+2754	1	5	55.552	55.552	TxnRequest	error sim: connection refused, ambiguous false
+2755	5	3	55.600	55.600	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+2756	2	3	55.692	55.693	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+2757	6	2	55.756	55.756	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+2758	3	3	55.771	55.771	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+2759	4	3	55.808	55.808	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+2760	7	4	55.813	55.813	TxnRequest	error sim: connection refused, ambiguous false
+2761	0	5	56.162	56.163	TxnRequest	error sim: connection refused, ambiguous false
+2762	6	1	56.375	56.376	TxnRequest	error sim: connection refused, ambiguous false
+2763	5	2	55.979	56.443	RangeRequest	error sim: connection lost, ambiguous true
+2764	2	3	56.483	56.483	TxnRequest	error sim: connection refused, ambiguous false
+2765	7	5	56.495	56.495	TxnRequest	error sim: connection refused, ambiguous false
+2766	1	1	56.507	56.507	TxnRequest	error sim: connection refused, ambiguous false
+2767	2	5	56.609	56.609	TxnRequest	error sim: connection refused, ambiguous false
+2768	0	5	56.656	56.656	RangeRequest	error sim: connection refused, ambiguous false
+2769	4	1	56.762	56.762	TxnRequest	error sim: connection refused, ambiguous false
+2770	3	4	56.793	56.793	TxnRequest	error sim: connection refused, ambiguous false
+2771	6	2	56.846	56.846	RangeRequest	error sim: connection refused, ambiguous false
+2772	2	4	57.016	57.016	RangeRequest	error sim: connection refused, ambiguous false
+2773	1	2	57.106	57.106	RangeRequest	error sim: connection refused, ambiguous false
+2774	7	4	57.116	57.116	TxnRequest	error sim: connection refused, ambiguous false
+2775	0	2	57.298	57.299	TxnRequest	error sim: connection refused, ambiguous false
+2776	6	1	57.304	57.304	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+2777	7	5	57.309	57.309	RangeRequest	error sim: connection refused, ambiguous false
+2778	5	4	57.425	57.425	TxnRequest	error sim: connection refused, ambiguous false
+2779	4	1	57.536	57.536	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2780	0	3	57.540	57.541	TxnRequest	error sim: connection refused, ambiguous false
+2781	7	4	57.547	57.547	TxnRequest	error sim: connection refused, ambiguous false
+2782	6	3	57.583	57.583	TxnRequest	error sim: connection refused, ambiguous false
+2783	3	4	57.710	57.710	TxnRequest	error sim: connection refused, ambiguous false
+2784	1	1	57.739	57.740	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2785	1	2	57.787	57.787	RangeRequest	error sim: connection refused, ambiguous false
+2786	2	2	57.870	57.870	TxnRequest	error sim: connection refused, ambiguous false
+2787	3	5	58.078	58.079	RangeRequest	error sim: connection refused, ambiguous false
+2788	8	4	55.190	58.190	RangeRequest	error sim: client timed out, ambiguous true
+2789	0	2	58.236	58.236	TxnRequest	error sim: connection refused, ambiguous false
+2790	5	1	58.381	58.381	TxnRequest	error sim: connection refused, ambiguous false
+2791	7	1	58.395	58.395	RangeRequest	error sim: connection refused, ambiguous false
+2792	4	5	58.451	58.451	TxnRequest	error sim: connection refused, ambiguous false
+2793	6	4	58.540	58.540	TxnRequest	error sim: connection refused, ambiguous false
+2794	3	1	58.679	58.679	TxnRequest	error sim: connection refused, ambiguous false
+2795	1	2	58.523	58.860	TxnRequest	error sim: connection lost, ambiguous true
+2796	4	1	58.871	58.871	RangeRequest	error sim: connection refused, ambiguous false
+2797	2	5	58.909	58.910	TxnRequest	error sim: connection refused, ambiguous false
+2798	2	5	59.003	59.003	TxnRequest	error sim: connection refused, ambiguous false
+2799	3	5	59.037	59.037	TxnRequest	error sim: connection refused, ambiguous false
+2800	1	5	59.139	59.139	TxnRequest	error sim: connection refused, ambiguous false
+2801	5	1	59.202	59.202	TxnRequest	error sim: connection refused, ambiguous false
+2802	0	3	59.275	59.275	TxnRequest	error sim: connection refused, ambiguous false
+2803	5	3	59.349	59.349	TxnRequest	error sim: connection refused, ambiguous false
+2804	7	2	59.374	59.374	TxnRequest	error sim: connection refused, ambiguous false
+2805	5	4	59.409	59.409	TxnRequest	error sim: connection refused, ambiguous false
+2806	6	5	59.413	59.413	TxnRequest	error sim: connection refused, ambiguous false
+2807	0	3	59.476	59.476	RangeRequest	error sim: connection refused, ambiguous false
+2808	1	5	59.578	59.579	TxnRequest	error sim: connection refused, ambiguous false
+2809	4	2	59.583	59.583	RangeRequest	error sim: connection refused, ambiguous false
+2810	5	4	59.676	59.676	TxnRequest	error sim: connection refused, ambiguous false
+2811	2	1	59.834	59.834	TxnRequest	error sim: connection refused, ambiguous false
+2812	3	5	59.879	59.879	RangeRequest	error sim: connection refused, ambiguous false
+2813	1	2	59.891	59.892	TxnRequest	error sim: connection refused, ambiguous false
+2814	5	2	59.966	59.967	TxnRequest	error sim: connection refused, ambiguous false
+2815	4	4	60.088	60.088	RangeRequest	error sim: connection refused, ambiguous false
+2816	4	5	60.349	60.349	TxnRequest	error sim: connection refused, ambiguous false
+2817	0	2	60.355	60.355	CompactionRequest	error sim: connection refused, ambiguous false
+2818	7	2	60.380	60.380	TxnRequest	error sim: connection refused, ambiguous false
+2819	6	3	60.291	60.411	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+2820	2	3	60.011	60.411	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+2821	1	3	59.992	60.411	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+2822	2	4	60.475	60.475	TxnRequest	error sim: connection refused, ambiguous false
+2823	2	1	60.592	60.592	RangeRequest	error sim: connection refused, ambiguous false
+2824	7	3	60.769	60.769	RangeRequest	error sim: connection refused, ambiguous false
+2825	3	5	60.794	60.794	TxnRequest	error sim: connection refused, ambiguous false
+2826	2	3	60.826	60.826	TxnRequest	error sim: connection refused, ambiguous false
+2827	5	4	60.966	60.966	TxnRequest	error sim: connection refused, ambiguous false
+2828	4	3	61.026	61.026	TxnRequest	error sim: connection refused, ambiguous false
+2829	6	4	61.163	61.163	TxnRequest	error sim: connection refused, ambiguous false
+2830	1	1	61.167	61.167	RangeRequest	error sim: connection refused, ambiguous false
+2831	0	4	61.310	61.310	CompactionRequest	error sim: connection refused, ambiguous false
+2832	6	5	61.352	61.353	TxnRequest	error sim: connection refused, ambiguous false
+2833	7	5	61.538	61.538	RangeRequest	error sim: connection refused, ambiguous false
+2834	1	1	61.565	61.565	TxnRequest	error sim: connection refused, ambiguous false
+2835	5	5	61.623	61.624	TxnRequest	error sim: connection refused, ambiguous false
+2836	3	2	61.685	61.686	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2837	6	3	61.694	61.694	TxnRequest	error sim: connection refused, ambiguous false
+2838	3	3	61.796	61.796	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2839	2	4	61.853	61.853	RangeRequest	error sim: connection refused, ambiguous false
+2840	4	5	61.890	61.890	TxnRequest	error sim: connection refused, ambiguous false
+2841	8	4	58.924	61.924	TxnRequest	error sim: client timed out, ambiguous true
+2842	6	4	62.014	62.014	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2843	1	2	62.040	62.041	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2844	1	4	62.191	62.191	RangeRequest	error sim: connection refused, ambiguous false
+2845	2	1	62.254	62.255	RangeRequest	error sim: connection refused, ambiguous false
+2846	5	4	62.258	62.258	TxnRequest	error sim: connection refused, ambiguous false
+2847	3	1	62.347	62.347	TxnRequest	error sim: connection refused, ambiguous false
+2848	0	2	62.348	62.349	CompactionRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2849	4	4	62.349	62.349	TxnRequest	error sim: connection refused, ambiguous false
+2850	5	5	62.378	62.379	TxnRequest	error sim: connection refused, ambiguous false
+2851	7	4	62.406	62.406	RangeRequest	error sim: connection refused, ambiguous false
+2852	6	3	62.406	62.406	TxnRequest	error sim: connection refused, ambiguous false
+2853	7	3	62.454	62.454	TxnRequest	error sim: connection refused, ambiguous false
+2854	6	2	62.498	62.498	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+2855	4	3	62.551	62.551	TxnRequest	error sim: connection refused, ambiguous false
+2856	6	5	62.652	62.652	TxnRequest	error sim: connection refused, ambiguous false
+2857	2	2	62.724	62.724	RangeRequest	error sim: connection refused, ambiguous false
+2858	4	3	62.877	62.877	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2859	5	3	62.956	62.956	RangeRequest	error sim: connection refused, ambiguous false
+2860	4	4	63.037	63.037	TxnRequest	error sim: connection refused, ambiguous false
+2861	1	4	63.115	63.116	TxnRequest	error sim: connection refused, ambiguous false
+2862	0	4	63.133	63.133	CompactionRequest	error sim: connection refused, ambiguous false
+2863	7	5	63.223	63.223	TxnRequest	error sim: connection refused, ambiguous false
+2864	3	3	63.334	63.334	RangeRequest	error sim: connection refused, ambiguous false
+2865	6	3	63.339	63.339	TxnRequest	error sim: connection refused, ambiguous false
+2866	5	4	63.378	63.378	RangeRequest	error sim: connection refused, ambiguous false
+2867	2	4	63.435	63.435	TxnRequest	error sim: connection refused, ambiguous false
+2868	4	2	63.474	63.474	TxnRequest	error sim: connection refused, ambiguous false
+2869	5	3	63.897	63.897	RangeRequest	error sim: connection refused, ambiguous false
+2870	2	1	63.935	63.935	RangeRequest	error sim: connection refused, ambiguous false
+2871	6	5	64.019	64.019	TxnRequest	error sim: connection refused, ambiguous false
+2872	7	5	64.020	64.020	TxnRequest	error sim: connection refused, ambiguous false
+2873	1	3	64.105	64.105	RangeRequest	error sim: connection refused, ambiguous false
+2874	2	3	64.113	64.113	TxnRequest	error sim: connection refused, ambiguous false
+2875	0	5	64.124	64.124	CompactionRequest	error sim: connection refused, ambiguous false
+2876	6	5	64.168	64.168	RangeRequest	error sim: connection refused, ambiguous false
+2877	5	5	64.219	64.219	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2878	3	2	64.277	64.277	TxnRequest	error sim: connection refused, ambiguous false
+2879	4	4	64.360	64.360	RangeRequest	error sim: connection refused, ambiguous false
+2880	2	1	64.241	64.423	TxnRequest	error sim: connection lost, ambiguous true
+2881	5	1	64.316	64.423	TxnRequest	error sim: connection lost, ambiguous true
+2882	2	5	64.508	64.508	RangeRequest	error sim: connection refused, ambiguous false
+2883	4	5	64.763	64.763	RangeRequest	error sim: connection refused, ambiguous false
+2884	7	5	64.802	64.802	TxnRequest	error sim: connection refused, ambiguous false
+2885	4	1	64.943	64.943	RangeRequest	error sim: connection refused, ambiguous false
+2886	2	1	64.965	64.965	RangeRequest	error sim: connection refused, ambiguous false
+2887	3	4	64.976	64.976	RangeRequest	error sim: connection refused, ambiguous false
+2888	6	2	65.003	65.003	TxnRequest	error sim: connection refused, ambiguous false
+2889	3	1	65.123	65.123	TxnRequest	error sim: connection refused, ambiguous false
+2890	0	3	64.911	65.157	CompactionRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+2891	1	3	64.921	65.157	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+2892	0	2	65.220	65.220	CompactionRequest	error sim: connection refused, ambiguous false
+2893	8	4	62.271	65.271	RangeRequest	error sim: client timed out, ambiguous true
+2894	5	4	65.451	65.451	TxnRequest	error sim: connection refused, ambiguous false
+2895	3	1	65.468	65.468	TxnRequest	error sim: connection refused, ambiguous false
+2896	5	4	65.557	65.557	RangeRequest	error sim: connection refused, ambiguous false
+2897	2	4	65.666	65.667	TxnRequest	error sim: connection refused, ambiguous false
+2898	7	4	65.804	65.804	RangeRequest	error sim: connection refused, ambiguous false
+2899	0	1	65.960	65.961	CompactionRequest	error sim: connection refused, ambiguous false
+2900	5	5	65.980	65.980	TxnRequest	error sim: connection refused, ambiguous false
+2901	7	3	66.203	66.203	TxnRequest	error sim: connection refused, ambiguous false
+2902	2	4	66.218	66.218	RangeRequest	error sim: connection refused, ambiguous false
+2903	3	3	66.296	66.296	TxnRequest	error sim: connection refused, ambiguous false
+2904	2	5	66.471	66.472	TxnRequest	error sim: connection refused, ambiguous false
+2905	4	2	65.356	66.578	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2906	6	2	65.863	66.578	RangeRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2907	5	2	66.536	66.578	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2908	1	2	65.658	66.578	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+2909	5	5	66.714	66.714	RangeRequest	error sim: connection refused, ambiguous false
+2910	0	1	66.281	66.778	CompactionRequest	error sim: connection lost, ambiguous true
+2911	7	3	66.812	66.812	TxnRequest	error sim: connection refused, ambiguous false
+2912	3	1	66.824	66.824	TxnRequest	error sim: connection refused, ambiguous false
+2913	1	5	66.881	66.881	TxnRequest	error sim: connection refused, ambiguous false
+2914	2	5	67.011	67.011	TxnRequest	error sim: connection refused, ambiguous false
+2915	1	1	67.017	67.017	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2916	2	2	67.060	67.060	RangeRequest	error sim: connection refused, ambiguous false
+2917	5	1	67.109	67.109	TxnRequest	error sim: connection refused, ambiguous false
+2918	7	2	67.137	67.137	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2919	1	3	67.144	67.144	RangeRequest	error sim: connection refused, ambiguous false
+2920	6	1	67.155	67.155	RangeRequest	error sim: connection refused, ambiguous false
+2921	0	2	67.213	67.213	CompactionRequest	error sim: connection refused, ambiguous false
+2922	4	5	67.218	67.218	RangeRequest	error sim: connection refused, ambiguous false
+2923	5	5	67.238	67.239	RangeRequest	error sim: connection refused, ambiguous false
+2924	4	2	67.323	67.323	TxnRequest	error sim: connection refused, ambiguous false
+2925	5	4	67.457	67.457	TxnRequest	error sim: connection refused, ambiguous false
+2926	0	4	67.686	67.686	CompactionRequest	error sim: connection refused, ambiguous false
+2927	2	5	67.813	67.813	RangeRequest	error sim: connection refused, ambiguous false
+2928	1	4	68.137	68.137	TxnRequest	error sim: connection refused, ambiguous false
+2929	5	2	68.166	68.167	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+2930	7	3	68.175	68.176	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+2931	1	3	68.432	68.433	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+2932	0	5	68.486	68.486	CompactionRequest	error sim: connection refused, ambiguous false
+2933	8	4	65.527	68.527	RangeRequest	error sim: client timed out, ambiguous true
+2934	5	3	68.636	68.637	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+2935	1	4	68.647	68.647	TxnRequest	error sim: connection refused, ambiguous false
+2936	2	4	68.717	68.717	TxnRequest	error sim: connection refused, ambiguous false
+2937	6	1	67.448	68.917	RangeRequest	success
+2938	3	1	67.638	68.917	RangeRequest	success
+2939	7	3	68.909	68.978	RangeRequest	success
+2940	6	1	68.957	69.003	TxnRequest	success
+2941	3	2	68.957	69.055	TxnRequest	success
+2942	4	2	67.897	69.094	RangeRequest	success
+2943	7	3	69.018	69.097	TxnRequest	success
+2944	6	2	69.043	69.130	RangeRequest	success
+2945	1	2	69.049	69.145	TxnRequest	success
+2946	7	1	69.137	69.169	RangeRequest	success
+2947	3	3	69.095	69.176	TxnRequest	success
+2948	6	1	69.170	69.208	TxnRequest	success
+2949	1	3	69.185	69.265	LeaseGrantRequest	success
+2950	7	3	69.209	69.285	TxnRequest	success
+2951	3	2	69.216	69.298	RangeRequest	success
+2952	3	1	69.338	69.377	TxnRequest	success
+2953	7	3	69.325	69.402	TxnRequest	success
+2954	0	2	69.405	69.496	CompactionRequest	success
+2955	0	3	69.536	69.601	RangeRequest	success
+2956	7	5	69.442	69.615	TxnRequest	success
+2957	5	3	69.610	69.686	TxnRequest	success
+2958	0	3	69.641	69.695	RangeRequest	success
+2959	7	3	69.655	69.716	LeaseGrantRequest	success
+2960	4	5	69.134	69.727	RangeRequest	success
+2961	0	1	69.735	69.764	RangeRequest	success
+2962	5	2	69.726	69.810	RangeRequest	success
+2963	4	3	69.767	69.835	TxnRequest	success
+2964	0	2	69.804	69.870	TxnRequest	success
+2965	4	1	69.875	69.912	TxnRequest	success
+2966	5	3	69.850	69.923	TxnRequest	success
+2967	0	1	69.910	69.939	TxnRequest	success
+2968	4	5	69.952	70.010	RangeRequest	success
+2969	3	5	69.417	70.027	RangeRequest	success
+2970	5	3	69.963	70.040	TxnRequest	success
+2971	8	4	68.615	70.099	TxnRequest	success
+2972	0	4	69.979	70.099	TxnRequest	success
+2973	4	3	70.050	70.120	RangeRequest	success
+2974	3	2	70.067	70.141	TxnRequest	success
+2975	0	1	70.139	70.171	RangeRequest	success
+2976	5	4	70.080	70.179	TxnRequest	success
+2977	8	4	70.139	70.228	LeaseGrantRequest	success
+2978	4	2	70.160	70.236	RangeRequest	success
+2979	3	3	70.181	70.245	TxnRequest	success
+2980	0	2	70.211	70.281	RangeRequest	success
+2981	5	2	70.219	70.299	RangeRequest	success
+2982	4	3	70.276	70.341	TxnRequest	success
+2983	3	3	70.285	70.357	RangeRequest	success
+2984	8	4	70.268	70.367	TxnRequest	success
+2985	5	5	70.339	70.388	RangeRequest	success
+2986	7	4	69.756	70.416	RangeRequest	success
+2987	0	4	70.321	70.418	TxnRequest	success
+2988	3	5	70.397	70.441	TxnRequest	success
+2989	5	1	70.428	70.456	RangeRequest	success
+2990	4	4	70.381	70.481	TxnRequest	success
+2991	0	1	70.458	70.497	TxnRequest	success
+2992	8	4	70.407	70.502	TxnRequest	success
+2993	5	1	70.496	70.529	TxnRequest	success
+2994	7	4	70.456	70.547	TxnRequest	success
+2995	3	3	70.481	70.550	TxnRequest	success
+2996	4	5	70.521	70.574	TxnRequest	success
+2997	5	1	70.569	70.604	RangeRequest	success
+2998	0	2	70.537	70.611	RangeRequest	success
+2999	2	4	69.341	70.612	RangeRequest	success
+3000	3	1	70.590	70.627	RangeRequest	success
+3001	8	4	70.542	70.640	TxnRequest	success
+3002	7	3	70.587	70.661	TxnRequest	success
+3003	4	4	70.614	70.701	RangeRequest	success
+3004	2	5	70.652	70.701	TxnRequest	success
+3005	5	3	70.644	70.704	TxnRequest	success
+3006	3	5	70.667	70.709	TxnRequest	success
+3007	7	5	70.701	70.742	TxnRequest	success
+3008	0	4	70.651	70.744	TxnRequest	success
+3009	2	1	70.741	70.776	TxnRequest	success
+3010	8	4	70.680	70.785	TxnRequest	success
+3011	3	5	70.749	70.795	RangeRequest	success
+3012	5	3	70.744	70.809	TxnRequest	success
+3013	7	5	70.782	70.832	TxnRequest	success
+3014	4	4	70.741	70.848	TxnRequest	success
+3015	2	5	70.816	70.858	TxnRequest	success
+3016	0	2	70.784	70.859	TxnRequest	success
+3017	5	5	70.849	70.899	TxnRequest	success
+3018	8	4	70.825	70.927	RangeRequest	success
+3019	3	4	70.835	70.927	RangeRequest	success
+3020	7	2	70.872	70.945	RangeRequest	success
+3021	4	2	70.888	70.964	RangeRequest	success
+3022	0	3	70.899	70.966	RangeRequest	success
+3023	2	2	70.898	70.966	RangeRequest	success
+3024	5	3	70.939	71.005	TxnRequest	success
+3025	3	2	70.967	71.027	RangeRequest	success
+3026	7	5	70.985	71.033	TxnRequest	success
+3027	4	5	71.004	71.051	TxnRequest	success
+3028	8	4	70.967	71.063	RangeRequest	success
+3029	0	3	71.006	71.064	LeaseGrantRequest	success
+3030	2	2	71.006	71.090	TxnRequest	success
+3031	5	3	71.045	71.107	TxnRequest	success
+3032	7	5	71.073	71.118	RangeRequest	success
+3033	0	1	71.104	71.136	RangeRequest	success
+3034	3	2	71.067	71.147	TxnRequest	success
+3035	4	4	71.091	71.177	TxnRequest	success
+3036	2	2	71.130	71.203	TxnRequest	success
+3037	8	4	71.103	71.206	TxnRequest	success
+3038	0	1	71.176	71.210	RangeRequest	success
+3039	7	3	71.158	71.217	TxnRequest	success
+3040	5	4	71.147	71.234	RangeRequest	success
+3041	2	1	71.243	71.271	TxnRequest	success
+3042	3	4	71.187	71.280	RangeRequest	success
+3043	0	5	71.250	71.297	TxnRequest	success
+3044	4	4	71.217	71.315	TxnRequest	success
+3045	7	2	71.257	71.326	TxnRequest	success
+3046	8	4	71.246	71.328	TxnRequest	success
+3047	5	2	71.274	71.352	TxnRequest	success
+3048	2	2	71.311	71.384	TxnRequest	success
+3049	3	3	71.320	71.397	RangeRequest	success
+3050	0	3	71.337	71.416	TxnRequest	success
+3051	4	3	71.355	71.433	TxnRequest	success
+3052	7	2	71.366	71.436	TxnRequest	success
+3053	5	3	71.392	71.460	TxnRequest	success
+3054	8	4	71.368	71.461	TxnRequest	success
+3055	2	5	71.424	71.481	LeaseGrantRequest	success
+3056	3	4	71.437	71.527	RangeRequest	success
+3057	4	5	71.473	71.531	TxnRequest	success
+3058	0	2	71.456	71.537	RangeRequest	success
+3059	5	1	71.500	71.542	TxnRequest	success
+3060	7	2	71.476	71.565	TxnRequest	success
+3061	2	3	71.521	71.580	TxnRequest	success
+3062	8	4	71.501	71.591	TxnRequest	success
+3063	3	1	71.567	71.609	RangeRequest	success
+3064	0	3	71.577	71.637	RangeRequest	success
+3065	4	2	71.571	71.652	RangeRequest	success
+3066	5	3	71.582	71.653	TxnRequest	success
+3067	2	5	71.620	71.672	TxnRequest	success
+3068	3	5	71.649	71.702	TxnRequest	success
+3069	7	4	71.605	71.712	TxnRequest	success
+3070	8	4	71.631	71.724	TxnRequest	success
+3071	4	5	71.692	71.734	TxnRequest	success
+3072	0	4	71.677	71.769	TxnRequest	success
+3073	5	2	71.693	71.776	TxnRequest	success
+3074	2	3	71.712	71.784	TxnRequest	success
+3075	3	5	71.742	71.796	TxnRequest	success
+3076	4	1	71.774	71.812	TxnRequest	success
+3077	7	4	71.752	71.837	TxnRequest	success
+3078	8	4	71.764	71.854	TxnRequest	success
+3079	0	5	71.809	71.860	TxnRequest	success
+3080	3	1	71.836	71.860	LeaseGrantRequest	success
+3081	2	2	71.824	71.912	TxnRequest	success
+3082	5	4	71.816	71.918	TxnRequest	success
+3083	7	3	71.877	71.949	RangeRequest	success
+3084	4	4	71.852	71.950	TxnRequest	success
+3085	0	2	71.900	71.972	RangeRequest	success
+3086	3	2	71.900	71.982	RangeRequest	success
+3087	8	4	71.894	71.989	RangeRequest	success
+3088	2	1	71.952	71.992	RangeRequest	success
+3089	5	2	71.958	72.038	TxnRequest	success
+3090	7	2	71.989	72.075	TxnRequest	success
+3091	4	2	71.990	72.075	RangeRequest	success
+3092	0	4	72.012	72.095	TxnRequest	success
+3093	5	1	72.078	72.116	TxnRequest	success
+3094	8	4	72.029	72.120	RangeRequest	success
+3095	3	4	72.022	72.120	RangeRequest	success
+3096	2	4	72.032	72.125	TxnRequest	success
+3097	4	3	72.115	72.178	RangeRequest	success
+3098	0	5	72.135	72.183	TxnRequest	success
+3099	7	3	72.115	72.186	TxnRequest	success
+3100	3	2	72.160	72.231	RangeRequest	success
+3101	5	2	72.156	72.231	TxnRequest	success
+3102	2	3	72.165	72.235	TxnRequest	success
+3103	8	4	72.160	72.246	TxnRequest	success
+3104	6	5	69.248	72.248	TxnRequest	error sim: client timed out, ambiguous true
+3105	0	1	72.223	72.259	TxnRequest	success
+3106	7	1	72.226	72.261	TxnRequest	success
+3107	4	2	72.218	72.290	RangeRequest	success
+3108	1	5	69.305	72.305	TxnRequest	error sim: client timed out, ambiguous true
+3109	3	3	72.271	72.333	TxnRequest	success
+3110	5	3	72.271	72.338	RangeRequest	success
+3111	2	3	72.275	72.355	TxnRequest	success
+3112	0	2	72.299	72.378	TxnRequest	success
+3113	8	4	72.286	72.383	TxnRequest	success
+3114	7	4	72.301	72.385	TxnRequest	success
+3115	2	1	72.395	72.434	RangeRequest	success
+3116	4	4	72.330	72.439	RangeRequest	success
+3117	5	3	72.378	72.442	TxnRequest	success
+3118	3	4	72.373	72.458	RangeRequest	success
+3119	7	3	72.425	72.486	TxnRequest	success
+3120	4	1	72.479	72.504	RangeRequest	success
+3121	0	4	72.418	72.515	RangeRequest	success
+3122	8	4	72.423	72.526	TxnRequest	success
+3123	2	5	72.474	72.529	RangeRequest	success
+3124	5	5	72.482	72.535	TxnRequest	success
+3125	7	1	72.526	72.553	TxnRequest	success
+3126	3	2	72.498	72.571	TxnRequest	success
+3127	0	1	72.555	72.592	TxnRequest	success
+3128	4	5	72.544	72.594	TxnRequest	success
+3129	5	1	72.575	72.608	TxnRequest	success
+3130	7	1	72.593	72.629	TxnRequest	success
+3131	3	5	72.611	72.652	RangeRequest	success
+3132	8	4	72.566	72.666	TxnRequest	success
+3133	0	1	72.632	72.667	TxnRequest	success
+3134	2	4	72.569	72.667	RangeRequest	success
+3135	4	1	72.634	72.675	TxnRequest	success
+3136	5	3	72.648	72.723	TxnRequest	success
+3137	4	1	72.715	72.748	TxnRequest	success
+3138	2	5	72.707	72.749	TxnRequest	success
+3139	7	4	72.669	72.766	RangeRequest	success
+3140	3	4	72.692	72.783	TxnRequest	success
+3141	0	2	72.707	72.793	RangeRequest	success
+3142	8	4	72.706	72.799	RangeRequest	success
+3143	6	3	72.741	72.804	TxnRequest	success
+3144	5	2	72.763	72.834	TxnRequest	success
+3145	2	5	72.789	72.842	RangeRequest	success
+3146	7	3	72.806	72.874	TxnRequest	success
+3147	4	4	72.788	72.894	TxnRequest	success
+3148	5	1	72.874	72.914	LeaseGrantRequest	success
+3149	6	3	72.844	72.916	LeaseGrantRequest	success
+3150	3	4	72.823	72.916	RangeRequest	success
+3151	0	4	72.833	72.936	RangeRequest	success
+3152	8	4	72.839	72.938	TxnRequest	success
+3153	2	5	72.882	72.938	RangeRequest	success
+3154	7	1	72.914	72.952	TxnRequest	success
+3155	4	3	72.934	73.004	LeaseGrantRequest	success
+3156	5	3	72.954	73.024	TxnRequest	success
+3157	6	3	72.956	73.024	TxnRequest	success
+3158	3	3	72.956	73.026	TxnRequest	success
+3159	2	3	72.978	73.040	RangeRequest	success
+3160	7	3	72.992	73.064	TxnRequest	success
+3161	0	4	72.976	73.078	TxnRequest	success
+3162	8	4	72.978	73.082	TxnRequest	success
+3163	6	1	73.064	73.097	RangeRequest	success
+3164	4	2	73.044	73.117	TxnRequest	success
+3165	3	3	73.066	73.141	TxnRequest	success
+3166	7	1	73.104	73.145	TxnRequest	success
+3167	2	2	73.080	73.155	TxnRequest	success
+3168	5	4	73.064	73.162	TxnRequest	success
+3169	0	2	73.118	73.193	TxnRequest	success
+3170	4	5	73.157	73.211	TxnRequest	success
+3171	8	4	73.122	73.215	RangeRequest	success
+3172	6	4	73.137	73.218	RangeRequest	success
+3173	3	1	73.181	73.219	TxnRequest	success
+3174	5	1	73.202	73.237	TxnRequest	success
+3175	7	2	73.185	73.258	RangeRequest	success
+3176	0	1	73.233	73.265	TxnRequest	success
+3177	2	2	73.195	73.275	TxnRequest	success
+3178	3	1	73.259	73.301	TxnRequest	success
+3179	4	5	73.251	73.306	TxnRequest	success
+3180	5	5	73.277	73.328	RangeRequest	success
+3181	6	2	73.258	73.338	RangeRequest	success
+3182	8	4	73.255	73.338	TxnRequest	success
+3183	0	1	73.305	73.342	RangeRequest	success
+3184	1	2	73.283	73.369	TxnRequest	success
+3185	3	1	73.341	73.375	TxnRequest	success
+3186	2	3	73.315	73.388	TxnRequest	success
+3187	7	4	73.298	73.390	TxnRequest	success
+3188	4	5	73.346	73.404	RangeRequest	success
+3189	6	1	73.378	73.416	RangeRequest	success
+3190	5	3	73.368	73.431	TxnRequest	success
+3191	0	3	73.382	73.460	TxnRequest	success
+3192	8	4	73.378	73.477	TxnRequest	success
+3193	1	2	73.409	73.487	TxnRequest	success
+3194	3	3	73.415	73.493	RangeRequest	success
+3195	7	2	73.430	73.500	TxnRequest	success
+3196	2	4	73.428	73.522	TxnRequest	success
+3197	0	1	73.500	73.533	TxnRequest	success
+3198	4	4	73.444	73.538	TxnRequest	success
+3199	6	2	73.456	73.539	TxnRequest	success
+3200	3	5	73.533	73.574	RangeRequest	success
+3201	5	4	73.471	73.574	RangeRequest	success
+3202	1	3	73.527	73.584	TxnRequest	success
+3203	7	3	73.540	73.609	RangeRequest	success
+3204	0	1	73.573	73.611	RangeRequest	success
+3205	8	4	73.517	73.611	TxnRequest	success
+3206	4	5	73.578	73.635	RangeRequest	success
+3207	2	2	73.562	73.643	TxnRequest	success
+3208	6	3	73.579	73.645	TxnRequest	success
+3209	3	3	73.614	73.686	RangeRequest	success
+3210	5	2	73.614	73.694	TxnRequest	success
+3211	1	4	73.624	73.719	TxnRequest	success
+3212	7	4	73.649	73.722	TxnRequest	success
+3213	0	2	73.651	73.724	TxnRequest	success
+3214	2	3	73.683	73.752	TxnRequest	success
+3215	6	3	73.685	73.752	TxnRequest	success
+3216	8	4	73.651	73.757	RangeRequest	success
+3217	4	2	73.675	73.759	TxnRequest	success
+3218	5	1	73.734	73.771	RangeRequest	success
+3219	3	5	73.726	73.778	TxnRequest	success
+3220	7	1	73.762	73.803	TxnRequest	success
+3221	0	3	73.764	73.838	TxnRequest	success
+3222	4	5	73.799	73.855	RangeRequest	success
+3223	6	3	73.792	73.862	TxnRequest	success
+3224	1	4	73.759	73.868	TxnRequest	success
+3225	2	2	73.792	73.875	TxnRequest	success
+3226	5	2	73.811	73.879	RangeRequest	success
+3227	7	5	73.843	73.889	RangeRequest	success
+3228	8	4	73.797	73.889	TxnRequest	success
+3229	3	2	73.818	73.900	TxnRequest	success
+3230	6	1	73.902	73.943	RangeRequest	success
+3231	2	5	73.915	73.953	RangeRequest	success
+3232	5	5	73.919	73.964	TxnRequest	success
+3233	4	2	73.895	73.967	RangeRequest	success
+3234	0	4	73.878	73.972	RangeRequest	success
+3235	1	3	73.908	73.973	RangeRequest	success
+3236	3	3	73.940	74.014	TxnRequest	success
+3237	7	4	73.929	74.023	TxnRequest	success
+3238	8	4	73.929	74.029	TxnRequest	success
+3239	1	1	74.013	74.043	RangeRequest	success
+3240	2	3	73.993	74.059	RangeRequest	success
+3241	6	3	73.983	74.059	RangeRequest	success
+3242	0	3	74.012	74.087	TxnRequest	success
+3243	5	4	74.004	74.093	RangeRequest	success
+3244	4	4	74.007	74.101	TxnRequest	success
+3245	7	3	74.063	74.128	TxnRequest	success
+3246	3	4	74.054	74.136	TxnRequest	success
+3247	1	5	74.083	74.136	TxnRequest	success
+3248	8	4	74.069	74.157	TxnRequest	success
+3249	6	3	74.099	74.167	TxnRequest	success
+3250	0	5	74.127	74.179	RangeRequest	success
+3251	2	2	74.099	74.182	TxnRequest	success
+3252	5	3	74.133	74.210	RangeRequest	success
+3253	4	2	74.141	74.221	TxnRequest	success
+3254	7	3	74.168	74.245	RangeRequest	success
+3255	3	3	74.176	74.247	RangeRequest	success
+3256	6	5	74.207	74.256	TxnRequest	success
+3257	1	4	74.176	74.275	TxnRequest	success
+3258	5	5	74.250	74.300	RangeRequest	success
+3259	8	4	74.197	74.302	TxnRequest	success
+3260	0	2	74.219	74.303	TxnRequest	success
+3261	2	2	74.222	74.303	RangeRequest	success
+3262	7	5	74.285	74.339	RangeRequest	success
+3263	3	5	74.287	74.340	RangeRequest	success
+3264	6	5	74.296	74.347	TxnRequest	success
+3265	4	4	74.261	74.357	TxnRequest	success
+3266	5	5	74.340	74.386	RangeRequest	success
+3267	1	4	74.315	74.405	TxnRequest	success
+3268	0	3	74.343	74.416	TxnRequest	success
+3269	3	1	74.380	74.421	RangeRequest	success
+3270	2	2	74.343	74.422	TxnRequest	success
+3271	8	4	74.342	74.445	TxnRequest	success
+3272	7	3	74.379	74.453	RangeRequest	success
+3273	6	3	74.387	74.457	TxnRequest	success
+3274	4	2	74.397	74.482	TxnRequest	success
+3275	5	3	74.426	74.493	TxnRequest	success
+3276	3	1	74.461	74.499	TxnRequest	success
+3277	0	3	74.456	74.523	TxnRequest	success
+3278	1	4	74.445	74.527	TxnRequest	success
+3279	6	5	74.497	74.548	TxnRequest	success
+3280	2	4	74.462	74.558	TxnRequest	success
+3281	4	5	74.522	74.564	RangeRequest	success
+3282	8	4	74.485	74.576	RangeRequest	success
+3283	7	4	74.493	74.582	TxnRequest	success
+3284	3	5	74.539	74.589	TxnRequest	success
+3285	5	3	74.533	74.605	RangeRequest	success
+3286	0	5	74.563	74.614	TxnRequest	success
+3287	1	3	74.567	74.645	TxnRequest	success
+3288	6	3	74.588	74.651	TxnRequest	success
+3289	2	3	74.598	74.664	TxnRequest	success
+3290	5	1	74.645	74.671	TxnRequest	success
+3291	4	4	74.604	74.691	RangeRequest	success
+3292	7	2	74.622	74.696	RangeRequest	success
+3293	8	4	74.616	74.709	TxnRequest	success
+3294	0	3	74.654	74.717	TxnRequest	success
+3295	3	4	74.629	74.720	TxnRequest	success
+3296	2	1	74.704	74.741	TxnRequest	success
+3297	6	3	74.691	74.752	TxnRequest	success
+3298	1	2	74.685	74.766	TxnRequest	success
+3299	5	4	74.711	74.786	RangeRequest	success
+3300	7	5	74.736	74.791	RangeRequest	success
+3301	4	2	74.731	74.804	TxnRequest	success
+3302	3	5	74.760	74.817	TxnRequest	success
+3303	0	2	74.757	74.825	TxnRequest	success
+3304	8	4	74.749	74.835	RangeRequest	success
+3305	6	5	74.792	74.838	RangeRequest	success
+3306	2	4	74.781	74.873	RangeRequest	success
+3307	5	5	74.826	74.881	TxnRequest	success
+3308	3	1	74.857	74.895	RangeRequest	success
+3309	1	4	74.806	74.907	TxnRequest	success
+3310	7	4	74.831	74.935	TxnRequest	success
+3311	4	4	74.844	74.941	TxnRequest	success
+3312	0	2	74.865	74.945	RangeRequest	success
+3313	6	2	74.878	74.959	TxnRequest	success
+3314	8	4	74.875	74.962	TxnRequest	success
+3315	5	3	74.921	74.987	TxnRequest	success
+3316	2	3	74.913	74.987	TxnRequest	success
+3317	3	3	74.935	75.006	RangeRequest	success
+3318	1	3	74.947	75.022	RangeRequest	success
+3319	7	2	74.975	75.054	RangeRequest	success
+3320	4	3	74.981	75.054	TxnRequest	success
+3321	0	2	74.985	75.066	RangeRequest	success
+3322	8	4	75.002	75.091	TxnRequest	success
+3323	6	4	74.999	75.091	RangeRequest	success
+3324	5	3	75.027	75.095	TxnRequest	success
+3325	3	2	75.046	75.114	RangeRequest	success
+3326	7	1	75.094	75.122	RangeRequest	success
+3327	2	4	75.027	75.123	TxnRequest	success
+3328	1	4	75.062	75.158	TxnRequest	success
+3329	5	5	75.135	75.180	RangeRequest	success
+3330	4	4	75.094	75.188	RangeRequest	success
+3331	0	4	75.106	75.198	RangeRequest	success
+3332	3	5	75.154	75.204	TxnRequest	success
+3333	2	5	75.163	75.221	TxnRequest	success
+3334	8	4	75.131	75.238	RangeRequest	success
+3335	6	4	75.131	75.239	TxnRequest	success
+3336	7	2	75.162	75.242	RangeRequest	success
+3337	0	1	75.238	75.268	RangeRequest	success
+3338	5	5	75.220	75.275	TxnRequest	success
+3339	1	4	75.198	75.294	TxnRequest	success
+3340	7	1	75.282	75.311	RangeRequest	success
+3341	4	4	75.228	75.312	TxnRequest	success
+3342	3	3	75.244	75.315	RangeRequest	success
+3343	2	2	75.261	75.343	TxnRequest	success
+3344	6	3	75.279	75.351	TxnRequest	success
+3345	5	5	75.315	75.362	TxnRequest	success
+3346	0	3	75.308	75.378	RangeRequest	success
+3347	8	4	75.278	75.378	RangeRequest	success
+3348	7	1	75.351	75.388	TxnRequest	success
+3349	1	5	75.334	75.388	RangeRequest	success
+3350	3	3	75.355	75.421	TxnRequest	success
+3351	4	2	75.352	75.424	TxnRequest	success
+3352	6	1	75.391	75.426	TxnRequest	success
+3353	2	2	75.383	75.462	TxnRequest	success
+3354	5	2	75.402	75.484	RangeRequest	success
+3355	6	1	75.466	75.501	RangeRequest	success
+3356	4	1	75.464	75.501	TxnRequest	success
+3357	1	3	75.428	75.503	RangeRequest	success
+3358	7	2	75.428	75.509	TxnRequest	success
+3359	8	4	75.418	75.512	RangeRequest	success
+3360	0	4	75.418	75.512	TxnRequest	success
+3361	3	3	75.461	75.536	RangeRequest	success
+3362	2	5	75.502	75.551	RangeRequest	success
+3363	6	1	75.541	75.574	TxnRequest	success
+3364	7	1	75.549	75.587	TxnRequest	success
+3365	4	5	75.541	75.592	RangeRequest	success
+3366	3	1	75.576	75.605	TxnRequest	success
+3367	5	4	75.524	75.610	TxnRequest	success
+3368	1	2	75.543	75.616	TxnRequest	success
+3369	8	4	75.552	75.643	RangeRequest	success
+3370	0	4	75.552	75.646	TxnRequest	success
+3371	7	1	75.627	75.659	RangeRequest	success
+3372	6	5	75.614	75.665	TxnRequest	success
+3373	2	4	75.591	75.673	RangeRequest	success
+3374	5	1	75.650	75.684	TxnRequest	success
+3375	1	1	75.656	75.693	TxnRequest	success
+3376	3	5	75.645	75.696	TxnRequest	success
+3377	4	4	75.632	75.735	TxnRequest	success
+3378	0	5	75.686	75.742	RangeRequest	success
+3379	1	1	75.733	75.761	RangeRequest	success
+3380	8	4	75.683	75.773	TxnRequest	success
+3381	5	5	75.724	75.777	TxnRequest	success
+3382	2	2	75.713	75.792	RangeRequest	success
+3383	3	3	75.736	75.801	RangeRequest	success
+3384	6	4	75.705	75.805	RangeRequest	success
+3385	7	4	75.699	75.806	TxnRequest	success
+3386	4	5	75.775	75.821	TxnRequest	success
+3387	0	5	75.782	75.824	TxnRequest	success
+3388	1	1	75.801	75.826	RangeRequest	success
+3389	3	5	75.841	75.886	TxnRequest	success
+3390	5	2	75.817	75.890	TxnRequest	success
+3391	2	2	75.832	75.901	TxnRequest	success
+3392	1	1	75.866	75.904	RangeRequest	success
+3393	8	4	75.813	75.905	TxnRequest	success
+3394	0	5	75.864	75.911	RangeRequest	success
+3395	4	2	75.861	75.932	RangeRequest	success
+3396	6	4	75.845	75.943	TxnRequest	success
+3397	7	4	75.846	75.953	TxnRequest	success
+3398	5	1	75.930	75.956	RangeRequest	success
+3399	2	1	75.941	75.971	TxnRequest	success
+3400	0	5	75.951	75.997	TxnRequest	success
+3401	1	3	75.944	76.000	TxnRequest	success
+3402	4	1	75.972	76.004	TxnRequest	success
+3403	3	4	75.926	76.018	TxnRequest	success
+3404	8	4	75.945	76.046	RangeRequest	success
+3405	6	2	75.983	76.055	TxnRequest	success
+3406	2	5	76.011	76.062	TxnRequest	success
+3407	5	3	75.996	76.067	TxnRequest	success
+3408	7	2	75.993	76.067	TxnRequest	success
+3409	3	1	76.058	76.098	TxnRequest	success
+3410	0	2	76.037	76.112	TxnRequest	success
+3411	4	3	76.044	76.116	RangeRequest	success
+3412	1	4	76.040	76.130	TxnRequest	success
+3413	6	5	76.095	76.146	TxnRequest	success
+3414	5	3	76.107	76.174	TxnRequest	success
+3415	2	3	76.102	76.174	TxnRequest	success
+3416	8	4	76.086	76.182	RangeRequest	success
+3417	7	4	76.107	76.204	TxnRequest	success
+3418	3	3	76.138	76.207	TxnRequest	success
+3419	1	1	76.170	76.208	RangeRequest	success
+3420	4	3	76.156	76.233	TxnRequest	success
+3421	0	2	76.152	76.234	RangeRequest	success
+3422	5	1	76.214	76.243	RangeRequest	success
+3423	6	3	76.186	76.252	TxnRequest	success
+3424	2	2	76.214	76.289	TxnRequest	success
+3425	0	1	76.274	76.308	TxnRequest	success
+3426	8	4	76.222	76.330	RangeRequest	success
+3427	7	4	76.244	76.331	RangeRequest	success
+3428	3	4	76.247	76.341	TxnRequest	success
+3429	1	4	76.248	76.344	TxnRequest	success
+3430	4	2	76.273	76.355	TxnRequest	success
+3431	5	4	76.283	76.387	RangeRequest	success
+3432	6	4	76.292	76.397	TxnRequest	success
+3433	2	2	76.329	76.410	TxnRequest	success
+3434	0	2	76.348	76.421	TxnRequest	success
+3435	4	5	76.395	76.436	TxnRequest	success
+3436	7	2	76.371	76.453	RangeRequest	success
+3437	3	2	76.381	76.453	TxnRequest	success
+3438	8	4	76.370	76.466	TxnRequest	success
+3439	6	1	76.437	76.475	TxnRequest	success
+3440	5	5	76.427	76.479	TxnRequest	success
+3441	1	4	76.384	76.483	RangeRequest	success
+3442	0	1	76.461	76.500	RangeRequest	success
+3443	4	5	76.476	76.525	RangeRequest	success
+3444	7	1	76.493	76.532	TxnRequest	success
+3445	2	2	76.450	76.537	TxnRequest	success
+3446	3	2	76.493	76.574	TxnRequest	success
+3447	5	5	76.519	76.575	TxnRequest	success
+3448	8	4	76.506	76.593	TxnRequest	success
+3449	0	5	76.540	76.594	RangeRequest	success
+3450	1	2	76.523	76.603	TxnRequest	success
+3451	6	4	76.515	76.608	TxnRequest	success
+3452	7	1	76.572	76.608	TxnRequest	success
+3453	4	5	76.565	76.616	TxnRequest	success
+3454	2	2	76.577	76.650	TxnRequest	success
+3455	3	2	76.614	76.696	RangeRequest	success
+3456	0	2	76.634	76.703	RangeRequest	success
+3457	4	5	76.656	76.709	RangeRequest	success
+3458	1	3	76.643	76.711	TxnRequest	success
+3459	5	4	76.615	76.716	TxnRequest	success
+3460	6	2	76.648	76.725	TxnRequest	success
+3461	8	4	76.633	76.727	RangeRequest	success
+3462	7	2	76.648	76.740	TxnRequest	success
+3463	2	3	76.690	76.765	TxnRequest	success
+3464	1	1	76.751	76.784	RangeRequest	success
+3465	5	1	76.756	76.787	TxnRequest	success
+3466	3	5	76.736	76.787	TxnRequest	success
+3467	0	2	76.743	76.812	TxnRequest	success
+3468	4	3	76.749	76.813	TxnRequest	success
+3469	2	5	76.805	76.855	TxnRequest	success
+3470	7	2	76.780	76.856	TxnRequest	success
+3471	3	1	76.827	76.867	TxnRequest	success
+3472	6	4	76.765	76.869	TxnRequest	success
+3473	8	4	76.767	76.870	TxnRequest	success
+3474	5	5	76.827	76.876	TxnRequest	success
+3475	1	2	76.824	76.904	TxnRequest	success
+3476	0	3	76.852	76.922	TxnRequest	success
+3477	2	1	76.895	76.927	TxnRequest	success
+3478	4	2	76.853	76.930	RangeRequest	success
+3479	7	5	76.896	76.945	TxnRequest	success
+3480	5	1	76.916	76.948	RangeRequest	success
+3481	3	2	76.907	76.983	TxnRequest	success
+3482	6	2	76.909	76.987	RangeRequest	success
+3483	8	4	76.910	76.997	TxnRequest	success
+3484	2	1	76.967	76.998	RangeRequest	success
+3485	0	1	76.962	76.999	TxnRequest	success
+3486	1	2	76.944	77.024	TxnRequest	success
+3487	5	1	76.988	77.026	RangeRequest	success
+3488	7	1	76.985	77.026	RangeRequest	success
+3489	4	2	76.970	77.043	RangeRequest	success
+3490	2	1	77.038	77.074	TxnRequest	success
+3491	6	2	77.027	77.100	TxnRequest	success
+3492	0	3	77.039	77.110	TxnRequest	success
+3493	1	5	77.064	77.120	RangeRequest	success
+3494	5	5	77.066	77.120	TxnRequest	success
+3495	8	4	77.037	77.125	RangeRequest	success
+3496	3	4	77.023	77.125	RangeRequest	success
+3497	4	5	77.083	77.139	TxnRequest	success
+3498	2	5	77.114	77.160	RangeRequest	success
+3499	7	4	77.066	77.163	TxnRequest	success
+3500	0	1	77.150	77.185	TxnRequest	success
+3501	6	5	77.140	77.191	RangeRequest	success
+3502	3	1	77.165	77.203	RangeRequest	success
+3503	1	3	77.160	77.227	RangeRequest	success
+3504	5	3	77.160	77.232	TxnRequest	success
+3505	7	1	77.203	77.246	TxnRequest	success
+3506	4	2	77.179	77.255	TxnRequest	success
+3507	8	4	77.165	77.262	TxnRequest	success
+3508	6	1	77.231	77.268	RangeRequest	success
+3509	3	1	77.243	77.275	RangeRequest	success
+3510	2	3	77.200	77.275	TxnRequest	success
+3511	0	2	77.225	77.305	TxnRequest	success
+3512	5	1	77.272	77.307	TxnRequest	success
+3513	1	5	77.267	77.312	RangeRequest	success
+3514	4	1	77.295	77.326	TxnRequest	success
+3515	7	2	77.286	77.363	RangeRequest	success
+3516	6	3	77.308	77.380	RangeRequest	success
+3517	2	3	77.315	77.384	TxnRequest	success
+3518	3	3	77.315	77.384	RangeRequest	success
+3519	0	5	77.345	77.394	TxnRequest	success
+3520	8	4	77.302	77.402	TxnRequest	success
+3521	1	2	77.352	77.422	TxnRequest	success
+3522	4	3	77.366	77.425	TxnRequest	success
+3523	5	4	77.347	77.439	TxnRequest	success

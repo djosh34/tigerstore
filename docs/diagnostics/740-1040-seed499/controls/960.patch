@@ -1,0 +1,164 @@
+commit 57a5a75280b5bf51e816bd5886783c2aa8c252d8
+Author: Joshua Azimullah <35622390+djosh34@users.noreply.github.com>
+Date:   Sat Nov 28 17:44:22 2026 +0100
+
+    wl: a leader sends no copy of an append the follower has yet to answer (#770, #851)
+    
+    A leader probing a follower sends the same append again at every
+    heartbeat answer (go.etcd.io/raft's stepLeader). wl's ReadIndex rounds
+    are heartbeats, many a second, and their answers come back on their own
+    connection while the append waits on a slow link: each queued another
+    copy of up to 1 MiB, up to peerBacklog. The follower took copy after
+    copy, the leader dropped every new append past the backlog, and the
+    follower stopped applying until the copies drained: a member that
+    replaced a fenced node stalled after healing (#770), and the clients
+    waiting on it left the liveness rule too few calls (#851, seed 99).
+    
+    sendPeer now skips an append whose entries the appends sent before it
+    on the same connection carry, from the same index on, while those are
+    unanswered: while their bytes wait in the buffer, and for an election
+    timeout after, as a follower that drops an append for lack of room
+    answers nothing. TestAFollowerOnASlowLinkGetsEachAppendOnce reproduces
+    it: without the fix the follower gets the same append every 4.75 s and
+    never catches up.
+    
+    TestLeaseFreeForkTrace is re-pinned: with the skip turned off the run
+    gives main's hashes. Seeds 27, 38 (#770) and 99 (#851) leave
+    known-failures.txt.
+
+diff --git a/internal/wl/conn.go b/internal/wl/conn.go
+index 70549e44..03333d73 100644
+--- a/internal/wl/conn.go
++++ b/internal/wl/conn.go
+@@ -39,6 +39,8 @@ type sock struct {
+ 	stats   *counters
+ 	// sent, if any, counts the bytes written: a peer connection's.
+ 	sent *atomic.Uint64
++	// written counts the bytes this socket wrote (peerOut.queued).
++	written uint64
+ 	// broken is set when a reply came out another length than it said:
+ 	// the stream is corrupt, and the connection is closed at its flush.
+ 	broken bool
+@@ -405,6 +407,7 @@ func (s *sock) flush() (bool, error) {
+ 		n, err := sysWrite(s.fd, s.out[s.ow:])
+ 		if n > 0 {
+ 			s.ow += n
++			s.written += uint64(n)
+ 			if s.sent != nil {
+ 				s.sent.Add(uint64(n))
+ 			}
+diff --git a/internal/wl/loop.go b/internal/wl/loop.go
+index 3e0fa647..b0e56644 100644
+--- a/internal/wl/loop.go
++++ b/internal/wl/loop.go
+@@ -32,6 +32,20 @@ type peerOut struct {
+ 	// appSince is when the first append sent since the peer last
+ 	// answered one went out, zero while none waits (onBeats).
+ 	appSince time.Time
++	// queued are the appends sent one after another and not answered
++	// yet (sendPeer).
++	queued queued
++}
++
++// queued are appends sent to a peer, one after another at one term, and
++// not answered yet: the index before their first entry, their last
++// entry, where the last one's bytes end, counted as sock.written counts,
++// when they were all seen written, and whether each carried the batches
++// it would name.
++type queued struct {
++	term, prev, last, end uint64
++	out                   time.Time
++	carry                 bool
+ }
+ 
+ type peerIn struct {
+diff --git a/internal/wl/raft.go b/internal/wl/raft.go
+index ae22a28a..ea4e30b0 100644
+--- a/internal/wl/raft.go
++++ b/internal/wl/raft.go
+@@ -561,6 +561,11 @@ func (n *node) sendPeer(m *pb.Message) {
+ 	if p == nil || p.dead {
+ 		return
+ 	}
++	to := m.GetTo()
++	carry := time.Now().Before(n.carryUntil[to])
++	if p.holds(m, carry, n.now) {
++		return
++	}
+ 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
+ 		// The peer takes less than it is sent, as one that catches up:
+ 		// Raft probes it again instead of piling up appends here.
+@@ -569,8 +574,6 @@ func (n *node) sendPeer(m *pb.Message) {
+ 	}
+ 	ents := m.GetEntries()
+ 	app := m.GetType() == pb.MsgApp
+-	to := m.GetTo()
+-	carry := time.Now().Before(n.carryUntil[to])
+ 	mctx := n.propContext(m)
+ 	size := msgHdr + 4 + len(mctx)
+ 	for _, e := range ents {
+@@ -633,6 +636,56 @@ func (n *node) sendPeer(m *pb.Message) {
+ 	if app && p.appSince.IsZero() {
+ 		p.appSince = n.now
+ 	}
++	if app && len(ents) > 0 {
++		p.queue(m, carry)
++	}
++}
++
++// holds reports whether append m carries only entries that appends sent
++// on p and not answered yet carry, from the same index on: those reach
++// the follower first, and m would add nothing. Raft sends a follower it
++// probes the same append again at each heartbeat answer, and the
++// ReadIndex rounds answer many a second: on a slow link the copies, each
++// up to MaxSizePerMsg, queued behind each other, and the entries after
++// them waited seconds (#770, #851). Raft takes m as lost, and sends it
++// again later if it must. A follower that drops an append for lack of
++// room answers nothing (followerDrops), so m waits only while the appends
++// before it are still in p's buffer, and for an election timeout after.
++// An append that carries the batches it would name (carry) goes, unless
++// those before it carried theirs too: the follower lacked one.
++func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
++	ents := m.GetEntries()
++	q := &p.queued
++	if m.GetType() != pb.MsgApp || len(ents) == 0 || q.last == 0 || m.GetTerm() != q.term ||
++		m.GetIndex() < q.prev || ents[len(ents)-1].GetIndex() > q.last || carry && !q.carry {
++		return false
++	}
++	if p.written < q.end {
++		return true
++	}
++	if q.out.IsZero() {
++		q.out = now
++	}
++	return now.Sub(q.out) < electionTicks*tickEvery
++}
++
++// queue notes append m, just put in p's buffer (queued).
++func (p *peerOut) queue(m *pb.Message, carry bool) {
++	ents := m.GetEntries()
++	q := &p.queued
++	if q.last == 0 || m.GetTerm() != q.term || m.GetIndex() != q.last {
++		*q = queued{term: m.GetTerm(), prev: m.GetIndex(), carry: true}
++	}
++	q.last, q.carry, q.out = ents[len(ents)-1].GetIndex(), q.carry && carry, time.Time{}
++	q.end = p.written + uint64(len(p.out)-p.ow)
++}
++
++// answered notes the follower's answer m to an append sent on p: a
++// rejection, or an answer that it holds the queued appends, ends them.
++func (p *peerOut) answered(m *pb.Message) {
++	if m.GetReject() || m.GetIndex() >= p.queued.last {
++		p.queued = queued{}
++	}
+ }
+ 
+ // onBeats reports whether m goes on its peer's connection of heartbeats
+@@ -685,6 +738,7 @@ func (n *node) noteLanes(p *peerIn, m *pb.Message) {
+ 	if t == pb.MsgAppResp {
+ 		if o := n.peersOut[p.from]; o != nil {
+ 			o.appSince = time.Time{}
++			o.answered(m)
+ 		}
+ 	}
+ 	if t == pb.MsgHeartbeat && p.beat != n.beatAsked[p.from] {

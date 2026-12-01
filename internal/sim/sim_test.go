@@ -73,7 +73,7 @@ func runWith(t *testing.T, cfg Config, inspect func(*Sim) error) (*Result, error
 		simrun.Artifact("hashes", []byte(strings.Join(hashLines, "\n")+"\n"))
 		// The driver's double runs keep both runs' files, for when they
 		// differ, once the seed's last simulation is over.
-		if os.Getenv("SIM_KEEP") != "" {
+		if os.Getenv("SIM_KEEP") != "" || cfg.Seed == 499 { // DIAG: retain passing controls too.
 			cmd := cfg.replay
 			if cmd == "" {
 				cmd = replayCommand(t.Name(), cfg.Seed)

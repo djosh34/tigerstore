@@ -24,6 +24,11 @@ func (s *Sim) checkLive(res *Result) error {
 	live := 0
 	liveFrom := s.liveFrom()
 	answered := busyAnswered(res.History, liveFrom)
+	fmt.Printf("DIAG heal=%d liveFrom=%d stop=%d end=%d lateStop=%d grayHealed=%d LiveAfter=%d Heal=%d\n", s.healAt, liveFrom, s.stopAt, s.endAt, s.lateStopAt, s.grayHealedAt, s.cfg.LiveAfter, s.cfg.Heal)
+	for _, n := range s.nodes {
+		fmt.Printf("DIAG node=%d fenced=%v out=%v stalls=%v\n", n.id, n.fenced, n.out(), n.stalls)
+	}
+	defer func() { fmt.Printf("DIAG counted=%d\n", live) }()
 	for i, r := range res.History {
 		if r.Call < liveFrom {
 			continue

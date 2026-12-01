@@ -1,0 +1,1873 @@
+source_line	client	node_slot	call_s	return_s	request_type	result
+1	0	5	0.269	0.269	LeaseGrantRequest	error sim: connection refused, ambiguous false
+2	1	1	0.290	0.290	LeaseGrantRequest	error sim: connection refused, ambiguous false
+3	6	5	0.292	0.292	LeaseGrantRequest	error sim: connection refused, ambiguous false
+4	4	4	0.259	0.329	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+5	2	4	0.319	0.329	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+6	7	4	0.334	0.337	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+7	3	3	0.326	0.341	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+8	5	1	0.352	0.353	LeaseGrantRequest	error sim: connection refused, ambiguous false
+9	8	4	0.332	0.382	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+10	8	4	0.476	0.476	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+11	0	2	0.472	0.514	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+12	4	3	0.650	0.651	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+13	4	1	0.747	0.747	LeaseGrantRequest	error sim: connection refused, ambiguous false
+14	2	5	0.770	0.770	LeaseGrantRequest	error sim: connection refused, ambiguous false
+15	6	2	0.834	0.839	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+16	1	2	0.840	0.841	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+17	5	4	0.892	0.892	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+18	3	1	0.833	0.893	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+19	0	4	0.917	0.918	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+20	2	5	0.944	0.945	LeaseGrantRequest	error sim: connection refused, ambiguous false
+21	4	1	0.963	0.963	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+22	0	1	0.994	1.008	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+23	6	4	1.017	1.018	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+24	5	4	1.046	1.047	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+25	3	3	1.046	1.070	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+26	7	3	1.114	1.115	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+27	8	4	1.133	1.136	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+28	7	3	1.166	1.177	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+29	0	1	1.200	1.200	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+30	4	3	1.294	1.294	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+31	4	2	1.356	1.356	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+32	6	3	1.434	1.460	LeaseGrantRequest	success
+33	6	3	1.500	1.561	TxnRequest	success
+34	3	5	1.587	1.661	LeaseGrantRequest	success
+35	6	5	1.601	1.661	TxnRequest	success
+36	7	2	1.639	1.678	LeaseGrantRequest	success
+37	5	1	1.662	1.701	LeaseGrantRequest	success
+38	1	2	1.689	1.723	LeaseGrantRequest	success
+39	6	3	1.701	1.730	TxnRequest	success
+40	7	4	1.718	1.777	TxnRequest	success
+41	3	1	1.701	1.781	TxnRequest	success
+42	5	4	1.741	1.797	TxnRequest	success
+43	1	1	1.763	1.817	TxnRequest	success
+44	6	2	1.770	1.829	TxnRequest	success
+45	2	3	1.803	1.842	LeaseGrantRequest	success
+46	7	3	1.817	1.853	TxnRequest	success
+47	3	3	1.821	1.854	TxnRequest	success
+48	4	4	1.841	1.893	LeaseGrantRequest	success
+49	5	1	1.837	1.905	TxnRequest	success
+50	5	3	1.945	1.973	TxnRequest	success
+51	4	3	1.933	1.973	TxnRequest	success
+52	2	1	1.882	1.976	TxnRequest	success
+53	3	2	1.894	1.980	TxnRequest	success
+54	6	4	1.869	1.984	TxnRequest	success
+55	1	5	1.857	1.987	TxnRequest	success
+56	7	4	1.893	1.990	TxnRequest	success
+57	5	4	2.013	2.082	TxnRequest	success
+58	8	4	2.018	2.097	LeaseGrantRequest	success
+59	0	2	2.053	2.103	LeaseGrantRequest	success
+60	1	2	2.027	2.103	TxnRequest	success
+61	3	1	2.020	2.116	TxnRequest	success
+62	2	1	2.016	2.116	TxnRequest	success
+63	4	1	2.013	2.116	TxnRequest	success
+64	6	5	2.024	2.123	TxnRequest	success
+65	7	5	2.030	2.123	TxnRequest	success
+66	4	3	2.156	2.165	TxnRequest	success
+67	1	2	2.143	2.167	TxnRequest	success
+68	5	5	2.122	2.188	TxnRequest	success
+69	8	4	2.137	2.192	TxnRequest	success
+70	2	1	2.156	2.209	TxnRequest	success
+71	3	3	2.156	2.222	TxnRequest	success
+72	6	3	2.163	2.222	RangeRequest	success
+73	1	2	2.207	2.263	TxnRequest	success
+74	0	5	2.143	2.281	TxnRequest	success
+75	7	5	2.163	2.285	TxnRequest	success
+76	8	4	2.232	2.318	TxnRequest	success
+77	4	4	2.205	2.321	TxnRequest	success
+78	5	1	2.228	2.332	TxnRequest	success
+79	6	4	2.262	2.336	TxnRequest	success
+80	1	3	2.303	2.336	TxnRequest	success
+81	2	2	2.249	2.347	TxnRequest	success
+82	3	5	2.262	2.356	TxnRequest	success
+83	7	2	2.325	2.389	TxnRequest	success
+84	0	5	2.321	2.391	TxnRequest	success
+85	3	3	2.396	2.426	TxnRequest	success
+86	5	2	2.372	2.444	RangeRequest	success
+87	8	4	2.358	2.447	TxnRequest	success
+88	4	4	2.361	2.447	TxnRequest	success
+89	1	5	2.376	2.466	RangeRequest	success
+90	2	4	2.387	2.472	TxnRequest	success
+91	7	3	2.429	2.479	RangeRequest	success
+92	6	5	2.376	2.483	RangeRequest	success
+93	4	3	2.487	2.519	RangeRequest	success
+94	0	3	2.431	2.519	TxnRequest	success
+95	3	3	2.466	2.519	TxnRequest	success
+96	5	1	2.484	2.536	RangeRequest	success
+97	8	4	2.487	2.539	TxnRequest	success
+98	6	1	2.523	2.545	RangeRequest	success
+99	7	4	2.519	2.562	TxnRequest	success
+100	1	2	2.506	2.582	RangeRequest	success
+101	4	1	2.559	2.591	RangeRequest	success
+102	0	2	2.559	2.592	TxnRequest	success
+103	2	5	2.512	2.618	RangeRequest	success
+104	3	1	2.559	2.632	RangeRequest	success
+105	6	2	2.585	2.632	RangeRequest	success
+106	5	2	2.576	2.632	TxnRequest	success
+107	8	4	2.579	2.639	TxnRequest	success
+108	0	3	2.632	2.643	TxnRequest	success
+109	1	2	2.622	2.646	TxnRequest	success
+110	4	1	2.631	2.662	RangeRequest	success
+111	7	1	2.602	2.705	TxnRequest	success
+112	3	3	2.672	2.706	TxnRequest	success
+113	6	2	2.672	2.712	RangeRequest	success
+114	5	2	2.672	2.713	RangeRequest	success
+115	2	4	2.658	2.721	RangeRequest	success
+116	8	4	2.679	2.737	TxnRequest	success
+117	0	4	2.683	2.737	TxnRequest	success
+118	1	4	2.686	2.737	TxnRequest	success
+119	4	3	2.702	2.761	TxnRequest	success
+120	3	1	2.746	2.794	TxnRequest	success
+121	0	2	2.777	2.805	RangeRequest	success
+122	6	5	2.752	2.808	RangeRequest	success
+123	2	1	2.761	2.816	TxnRequest	success
+124	1	2	2.777	2.818	TxnRequest	success
+125	5	5	2.753	2.821	TxnRequest	success
+126	8	4	2.777	2.835	RangeRequest	success
+127	7	4	2.745	2.835	TxnRequest	success
+128	4	5	2.801	2.854	TxnRequest	success
+129	3	3	2.834	2.874	TxnRequest	success
+130	0	5	2.845	2.891	RangeRequest	success
+131	6	1	2.848	2.896	TxnRequest	success
+132	5	1	2.861	2.896	RangeRequest	success
+133	1	5	2.858	2.913	RangeRequest	success
+134	2	2	2.856	2.929	TxnRequest	success
+135	4	1	2.894	2.932	RangeRequest	success
+136	8	4	2.875	2.968	RangeRequest	success
+137	7	5	2.875	2.971	TxnRequest	success
+138	6	1	2.936	2.973	TxnRequest	success
+139	0	2	2.931	2.986	RangeRequest	success
+140	5	4	2.936	2.986	TxnRequest	success
+141	3	5	2.914	2.987	TxnRequest	success
+142	1	3	2.953	3.032	RangeRequest	success
+143	2	1	2.969	3.050	TxnRequest	success
+144	7	3	3.011	3.057	RangeRequest	success
+145	4	5	2.972	3.058	TxnRequest	success
+146	5	2	3.026	3.097	RangeRequest	success
+147	8	4	3.008	3.100	RangeRequest	success
+148	7	3	3.097	3.108	TxnRequest	success
+149	0	4	3.026	3.108	RangeRequest	success
+150	3	5	3.027	3.113	RangeRequest	success
+151	6	4	3.013	3.125	TxnRequest	success
+152	2	2	3.090	3.143	RangeRequest	success
+153	4	5	3.098	3.161	TxnRequest	success
+154	1	4	3.072	3.164	TxnRequest	success
+155	8	4	3.140	3.179	TxnRequest	success
+156	5	1	3.137	3.197	RangeRequest	success
+157	6	3	3.165	3.206	TxnRequest	success
+158	4	3	3.201	3.217	RangeRequest	success
+159	1	3	3.204	3.217	RangeRequest	success
+160	7	5	3.148	3.238	TxnRequest	success
+161	3	5	3.153	3.238	RangeRequest	success
+162	0	5	3.148	3.238	RangeRequest	success
+163	2	5	3.183	3.250	RangeRequest	success
+164	8	4	3.219	3.292	TxnRequest	success
+165	5	4	3.237	3.293	TxnRequest	success
+166	6	1	3.246	3.319	RangeRequest	success
+167	7	1	3.278	3.319	RangeRequest	success
+168	1	1	3.257	3.319	RangeRequest	success
+169	3	3	3.278	3.323	TxnRequest	success
+170	4	2	3.257	3.340	TxnRequest	success
+171	0	2	3.278	3.340	RangeRequest	success
+172	2	5	3.290	3.360	RangeRequest	success
+173	5	5	3.333	3.369	TxnRequest	success
+174	8	4	3.332	3.379	TxnRequest	success
+175	3	4	3.363	3.403	RangeRequest	success
+176	0	3	3.380	3.414	TxnRequest	success
+177	6	5	3.359	3.425	RangeRequest	success
+178	1	5	3.359	3.426	TxnRequest	success
+179	4	4	3.380	3.433	RangeRequest	success
+180	2	3	3.400	3.435	RangeRequest	success
+181	5	3	3.409	3.442	TxnRequest	success
+182	7	2	3.359	3.444	TxnRequest	success
+183	8	4	3.419	3.482	TxnRequest	success
+184	6	3	3.465	3.494	TxnRequest	success
+185	3	2	3.443	3.510	RangeRequest	success
+186	4	2	3.473	3.538	TxnRequest	success
+187	0	2	3.454	3.538	RangeRequest	success
+188	2	3	3.475	3.538	TxnRequest	success
+189	7	5	3.484	3.573	TxnRequest	success
+190	1	1	3.466	3.574	TxnRequest	success
+191	5	2	3.482	3.587	TxnRequest	success
+192	3	2	3.550	3.623	RangeRequest	success
+193	8	4	3.522	3.626	TxnRequest	success
+194	6	4	3.534	3.626	RangeRequest	success
+195	0	5	3.578	3.632	RangeRequest	success
+196	7	5	3.613	3.680	RangeRequest	success
+197	2	1	3.578	3.694	TxnRequest	success
+198	4	1	3.578	3.694	TxnRequest	success
+199	1	4	3.614	3.695	TxnRequest	success
+200	3	3	3.663	3.707	RangeRequest	success
+201	5	3	3.627	3.724	TxnRequest	success
+202	6	3	3.666	3.724	TxnRequest	success
+203	1	1	3.735	3.771	TxnRequest	success
+204	7	5	3.720	3.781	TxnRequest	success
+205	0	4	3.672	3.783	TxnRequest	success
+206	8	4	3.666	3.783	TxnRequest	success
+207	2	5	3.734	3.788	TxnRequest	success
+208	6	3	3.764	3.794	RangeRequest	success
+209	5	2	3.764	3.807	RangeRequest	success
+210	4	3	3.734	3.809	TxnRequest	success
+211	3	4	3.747	3.810	TxnRequest	success
+212	2	3	3.828	3.839	TxnRequest	success
+213	0	1	3.823	3.842	RangeRequest	success
+214	1	4	3.811	3.853	TxnRequest	success
+215	8	4	3.823	3.877	TxnRequest	success
+216	7	5	3.821	3.886	TxnRequest	success
+217	4	4	3.849	3.895	RangeRequest	success
+218	5	1	3.847	3.909	TxnRequest	success
+219	6	1	3.834	3.909	TxnRequest	success
+220	2	1	3.879	3.909	TxnRequest	success
+221	3	3	3.850	3.915	RangeRequest	success
+222	0	1	3.882	3.922	TxnRequest	success
+223	1	1	3.893	3.952	TxnRequest	success
+224	8	4	3.917	3.977	TxnRequest	success
+225	5	3	3.949	3.978	TxnRequest	success
+226	7	5	3.926	3.985	RangeRequest	success
+227	4	4	3.935	3.994	TxnRequest	success
+228	6	4	3.949	4.001	RangeRequest	success
+229	2	5	3.949	4.001	RangeRequest	success
+230	3	4	3.955	4.010	RangeRequest	success
+231	1	2	3.992	4.038	TxnRequest	success
+232	0	3	3.962	4.039	RangeRequest	success
+233	8	4	4.017	4.077	RangeRequest	success
+234	4	3	4.034	4.083	TxnRequest	success
+235	5	5	4.018	4.085	RangeRequest	success
+236	7	5	4.025	4.111	TxnRequest	success
+237	2	2	4.041	4.121	TxnRequest	success
+238	3	1	4.050	4.126	RangeRequest	success
+239	1	1	4.078	4.126	RangeRequest	success
+240	6	1	4.041	4.126	RangeRequest	success
+241	0	4	4.079	4.155	TxnRequest	success
+242	5	5	4.125	4.177	TxnRequest	success
+243	4	5	4.123	4.177	RangeRequest	success
+244	8	4	4.117	4.190	RangeRequest	success
+245	2	4	4.161	4.199	TxnRequest	success
+246	1	5	4.166	4.234	TxnRequest	success
+247	7	2	4.151	4.240	TxnRequest	success
+248	3	5	4.166	4.247	TxnRequest	success
+249	4	1	4.217	4.248	RangeRequest	success
+250	5	1	4.217	4.248	TxnRequest	success
+251	0	4	4.195	4.255	TxnRequest	success
+252	2	3	4.239	4.256	TxnRequest	success
+253	8	4	4.230	4.270	RangeRequest	success
+254	6	2	4.166	4.272	TxnRequest	success
+255	5	3	4.288	4.299	TxnRequest	success
+256	1	4	4.274	4.307	RangeRequest	success
+257	2	4	4.296	4.343	RangeRequest	success
+258	3	5	4.287	4.353	RangeRequest	success
+259	8	4	4.310	4.362	TxnRequest	success
+260	0	4	4.295	4.363	TxnRequest	success
+261	6	1	4.312	4.383	TxnRequest	success
+262	4	1	4.288	4.383	TxnRequest	success
+263	7	1	4.280	4.383	RangeRequest	success
+264	1	4	4.347	4.402	RangeRequest	success
+265	5	5	4.339	4.444	TxnRequest	success
+266	8	4	4.402	4.449	RangeRequest	success
+267	7	3	4.423	4.460	TxnRequest	success
+268	1	2	4.442	4.490	TxnRequest	success
+269	4	1	4.423	4.494	TxnRequest	success
+270	0	5	4.403	4.500	TxnRequest	success
+271	6	5	4.423	4.500	TxnRequest	success
+272	2	4	4.383	4.508	TxnRequest	success
+273	3	4	4.393	4.508	TxnRequest	success
+274	8	4	4.489	4.532	RangeRequest	success
+275	5	1	4.484	4.548	TxnRequest	success
+276	7	1	4.500	4.557	TxnRequest	success
+277	4	1	4.534	4.563	TxnRequest	success
+278	1	3	4.530	4.612	RangeRequest	success
+279	2	2	4.548	4.617	RangeRequest	success
+280	6	5	4.540	4.620	RangeRequest	success
+281	5	3	4.588	4.641	TxnRequest	success
+282	7	2	4.597	4.649	RangeRequest	success
+283	3	2	4.548	4.649	RangeRequest	success
+284	0	5	4.540	4.657	TxnRequest	success
+285	1	5	4.652	4.717	TxnRequest	success
+286	6	5	4.660	4.729	TxnRequest	success
+287	3	1	4.689	4.770	RangeRequest	success
+288	7	2	4.689	4.777	RangeRequest	success
+289	0	2	4.697	4.777	TxnRequest	success
+290	6	3	4.769	4.780	RangeRequest	success
+291	3	1	4.810	4.829	RangeRequest	success
+292	3	2	4.869	4.890	TxnRequest	success
+293	3	3	4.930	4.971	TxnRequest	success
+294	3	1	5.011	5.028	TxnRequest	success
+295	3	1	5.068	5.087	TxnRequest	success
+296	3	3	5.127	5.137	TxnRequest	success
+297	8	4	4.572	7.572	RangeRequest	error sim: client timed out, ambiguous true
+298	4	4	4.603	7.603	TxnRequest	error sim: client timed out, ambiguous true
+299	2	4	4.657	7.657	TxnRequest	error sim: client timed out, ambiguous true
+300	5	4	4.681	7.681	TxnRequest	error sim: client timed out, ambiguous true
+301	1	4	4.757	7.757	RangeRequest	error sim: client timed out, ambiguous true
+302	7	4	4.817	7.817	TxnRequest	error sim: client timed out, ambiguous true
+303	0	4	4.817	7.817	TxnRequest	error sim: client timed out, ambiguous true
+304	6	4	4.820	7.820	TxnRequest	error sim: client timed out, ambiguous true
+305	5	1	8.054	8.107	RangeRequest	success
+306	5	2	8.147	8.172	RangeRequest	success
+307	3	4	5.177	8.177	TxnRequest	error sim: client timed out, ambiguous true
+308	5	1	8.212	8.303	RangeRequest	success
+309	3	3	8.942	8.952	RangeRequest	success
+310	5	3	8.343	9.748	TxnRequest	success
+311	4	1	7.694	9.751	TxnRequest	success
+312	1	1	8.779	9.751	TxnRequest	success
+313	0	1	8.467	9.751	TxnRequest	success
+314	6	2	8.382	9.754	TxnRequest	success
+315	2	2	8.273	9.754	TxnRequest	success
+316	3	5	8.992	9.758	TxnRequest	success
+317	7	5	8.845	9.758	TxnRequest	success
+318	8	4	8.575	9.762	RangeRequest	success
+319	1	3	9.791	9.800	RangeRequest	success
+320	6	3	9.794	9.803	TxnRequest	success
+321	5	1	9.788	9.812	TxnRequest	success
+322	7	1	9.798	9.816	TxnRequest	success
+323	4	5	9.791	9.853	TxnRequest	success
+324	1	5	9.840	9.881	RangeRequest	success
+325	8	4	9.802	9.891	TxnRequest	success
+326	7	2	9.856	9.901	TxnRequest	success
+327	4	4	9.893	9.934	TxnRequest	success
+328	0	5	9.791	9.942	TxnRequest	success
+329	6	5	9.843	9.942	TxnRequest	success
+330	3	5	9.798	9.942	TxnRequest	success
+331	2	5	9.794	9.942	TxnRequest	success
+332	5	5	9.852	9.942	RangeRequest	success
+333	1	1	9.921	9.951	RangeRequest	success
+334	8	4	9.931	9.982	RangeRequest	success
+335	4	1	9.974	10.001	TxnRequest	success
+336	2	1	9.982	10.001	RangeRequest	success
+337	1	3	9.991	10.017	TxnRequest	success
+338	5	4	9.982	10.032	TxnRequest	success
+339	0	5	9.982	10.057	TxnRequest	success
+340	6	5	9.982	10.057	TxnRequest	success
+341	7	5	9.941	10.057	TxnRequest	success
+342	5	3	10.072	10.094	RangeRequest	success
+343	3	5	9.982	10.100	TxnRequest	success
+344	4	1	10.041	10.137	TxnRequest	success
+345	1	1	10.057	10.137	TxnRequest	success
+346	8	4	10.022	10.139	TxnRequest	success
+347	6	3	10.097	10.140	TxnRequest	success
+348	0	3	10.097	10.142	TxnRequest	success
+349	7	5	10.097	10.150	TxnRequest	success
+350	2	4	10.041	10.156	TxnRequest	success
+351	4	1	10.177	10.208	TxnRequest	success
+352	3	4	10.140	10.209	TxnRequest	success
+353	5	4	10.134	10.209	TxnRequest	success
+354	8	4	10.179	10.213	RangeRequest	success
+355	6	2	10.180	10.223	RangeRequest	success
+356	2	3	10.196	10.226	TxnRequest	success
+357	0	1	10.182	10.255	TxnRequest	success
+358	7	4	10.190	10.256	RangeRequest	success
+359	1	5	10.177	10.277	TxnRequest	success
+360	5	5	10.249	10.306	TxnRequest	success
+361	4	1	10.248	10.315	TxnRequest	success
+362	7	3	10.296	10.319	RangeRequest	success
+363	3	4	10.249	10.352	TxnRequest	success
+364	8	4	10.253	10.352	TxnRequest	success
+365	6	5	10.263	10.353	RangeRequest	success
+366	7	3	10.359	10.370	RangeRequest	success
+367	0	5	10.295	10.384	RangeRequest	success
+368	2	5	10.266	10.384	TxnRequest	success
+369	5	5	10.346	10.386	TxnRequest	success
+370	1	4	10.317	10.387	TxnRequest	success
+371	4	1	10.355	10.391	RangeRequest	success
+372	3	3	10.392	10.404	TxnRequest	success
+373	6	1	10.393	10.412	RangeRequest	success
+374	8	4	10.392	10.442	RangeRequest	success
+375	7	1	10.410	10.442	TxnRequest	success
+376	6	3	10.452	10.462	RangeRequest	success
+377	5	2	10.426	10.466	RangeRequest	success
+378	1	2	10.427	10.480	TxnRequest	success
+379	4	2	10.431	10.480	TxnRequest	success
+380	2	4	10.424	10.485	TxnRequest	success
+381	3	5	10.444	10.527	TxnRequest	success
+382	2	1	10.525	10.552	RangeRequest	success
+383	0	4	10.424	10.563	TxnRequest	success
+384	8	4	10.482	10.563	RangeRequest	success
+385	5	4	10.506	10.563	RangeRequest	success
+386	7	5	10.482	10.575	TxnRequest	success
+387	4	2	10.520	10.592	RangeRequest	success
+388	6	2	10.502	10.606	TxnRequest	success
+389	3	2	10.567	10.606	TxnRequest	success
+390	1	1	10.520	10.608	TxnRequest	success
+391	2	4	10.592	10.643	RangeRequest	success
+392	8	4	10.603	10.657	TxnRequest	success
+393	5	1	10.603	10.668	RangeRequest	success
+394	7	1	10.615	10.669	TxnRequest	success
+395	4	4	10.632	10.682	TxnRequest	success
+396	1	3	10.648	10.687	TxnRequest	success
+397	3	3	10.646	10.687	RangeRequest	success
+398	0	3	10.603	10.687	TxnRequest	success
+399	6	4	10.646	10.722	TxnRequest	success
+400	7	3	10.709	10.738	RangeRequest	success
+401	2	4	10.683	10.740	TxnRequest	success
+402	8	4	10.697	10.786	RangeRequest	success
+403	4	4	10.722	10.791	TxnRequest	success
+404	0	4	10.727	10.791	TxnRequest	success
+405	6	1	10.762	10.795	RangeRequest	success
+406	7	3	10.778	10.801	RangeRequest	success
+407	5	2	10.708	10.801	RangeRequest	success
+408	2	1	10.780	10.805	TxnRequest	success
+409	3	2	10.727	10.872	TxnRequest	success
+410	1	2	10.727	10.872	TxnRequest	success
+411	5	5	10.841	10.911	TxnRequest	success
+412	4	1	10.831	10.912	TxnRequest	success
+413	2	1	10.845	10.912	TxnRequest	success
+414	6	1	10.835	10.913	RangeRequest	success
+415	8	4	10.826	10.913	RangeRequest	success
+416	0	4	10.831	10.913	RangeRequest	success
+417	7	2	10.841	10.938	TxnRequest	success
+418	1	2	10.912	10.950	RangeRequest	success
+419	3	4	10.912	10.957	RangeRequest	success
+420	5	3	10.951	10.978	TxnRequest	success
+421	0	2	10.953	10.991	TxnRequest	success
+422	2	4	10.952	11.001	TxnRequest	success
+423	8	4	10.953	11.003	TxnRequest	success
+424	4	4	10.952	11.003	TxnRequest	success
+425	3	1	10.997	11.036	RangeRequest	success
+426	7	5	10.978	11.047	TxnRequest	success
+427	6	5	10.953	11.047	RangeRequest	success
+428	0	3	11.031	11.060	RangeRequest	success
+429	1	2	10.990	11.064	RangeRequest	success
+430	2	3	11.041	11.083	RangeRequest	success
+431	8	4	11.043	11.086	TxnRequest	success
+432	5	5	11.018	11.117	TxnRequest	success
+433	6	3	11.087	11.117	RangeRequest	success
+434	3	1	11.076	11.118	TxnRequest	success
+435	4	5	11.043	11.120	TxnRequest	success
+436	7	5	11.087	11.146	TxnRequest	success
+437	0	1	11.100	11.171	RangeRequest	success
+438	1	1	11.104	11.171	TxnRequest	success
+439	8	4	11.126	11.202	TxnRequest	success
+440	2	4	11.123	11.202	TxnRequest	success
+441	3	3	11.158	11.207	TxnRequest	success
+442	6	1	11.157	11.207	RangeRequest	success
+443	1	1	11.211	11.232	RangeRequest	success
+444	5	4	11.157	11.241	RangeRequest	success
+445	4	2	11.160	11.252	TxnRequest	success
+446	2	3	11.242	11.278	TxnRequest	success
+447	0	4	11.211	11.288	RangeRequest	success
+448	7	5	11.186	11.302	TxnRequest	success
+449	5	3	11.281	11.308	TxnRequest	success
+450	8	4	11.242	11.312	TxnRequest	success
+451	3	2	11.247	11.318	RangeRequest	success
+452	1	2	11.272	11.319	TxnRequest	success
+453	6	4	11.247	11.332	TxnRequest	success
+454	4	5	11.292	11.351	TxnRequest	success
+455	2	4	11.318	11.364	TxnRequest	success
+456	0	4	11.328	11.381	TxnRequest	success
+457	1	1	11.359	11.408	TxnRequest	success
+458	3	1	11.358	11.409	TxnRequest	success
+459	7	4	11.342	11.419	RangeRequest	success
+460	8	4	11.352	11.420	TxnRequest	success
+461	5	4	11.348	11.437	TxnRequest	success
+462	4	4	11.391	11.438	TxnRequest	success
+463	6	1	11.372	11.443	RangeRequest	success
+464	2	2	11.404	11.444	RangeRequest	success
+465	0	3	11.421	11.467	RangeRequest	success
+466	7	2	11.459	11.488	TxnRequest	success
+467	3	4	11.449	11.494	TxnRequest	success
+468	4	3	11.478	11.501	RangeRequest	success
+469	0	3	11.507	11.521	RangeRequest	success
+470	5	1	11.477	11.540	RangeRequest	success
+471	8	4	11.460	11.551	TxnRequest	success
+472	2	4	11.484	11.560	TxnRequest	success
+473	7	3	11.528	11.569	RangeRequest	success
+474	6	2	11.483	11.573	TxnRequest	success
+475	1	5	11.448	11.577	TxnRequest	success
+476	3	1	11.534	11.584	TxnRequest	success
+477	4	4	11.541	11.588	TxnRequest	success
+478	5	3	11.580	11.608	RangeRequest	success
+479	2	3	11.600	11.626	RangeRequest	success
+480	0	4	11.561	11.634	RangeRequest	success
+481	8	4	11.591	11.639	RangeRequest	success
+482	7	2	11.609	11.644	TxnRequest	success
+483	1	5	11.617	11.683	TxnRequest	success
+484	6	5	11.613	11.683	TxnRequest	success
+485	3	1	11.624	11.696	TxnRequest	success
+486	4	4	11.628	11.703	RangeRequest	success
+487	7	1	11.684	11.705	TxnRequest	success
+488	2	1	11.666	11.705	TxnRequest	success
+489	5	2	11.648	11.715	TxnRequest	success
+490	8	4	11.679	11.720	TxnRequest	success
+491	0	4	11.674	11.721	TxnRequest	success
+492	2	3	11.745	11.766	RangeRequest	success
+493	6	2	11.723	11.775	TxnRequest	success
+494	1	4	11.723	11.782	TxnRequest	success
+495	7	4	11.745	11.782	RangeRequest	success
+496	4	1	11.743	11.784	RangeRequest	success
+497	0	3	11.761	11.790	TxnRequest	success
+498	3	5	11.736	11.799	TxnRequest	success
+499	5	1	11.755	11.803	TxnRequest	success
+500	8	4	11.760	11.836	RangeRequest	success
+501	1	4	11.822	11.876	RangeRequest	success
+502	0	2	11.830	11.881	RangeRequest	success
+503	2	5	11.806	11.882	TxnRequest	success
+504	6	1	11.815	11.884	TxnRequest	success
+505	7	1	11.822	11.884	TxnRequest	success
+506	4	5	11.824	11.884	RangeRequest	success
+507	5	1	11.843	11.885	TxnRequest	success
+508	3	3	11.839	11.930	TxnRequest	success
+509	8	4	11.876	11.936	TxnRequest	success
+510	6	3	11.924	11.949	TxnRequest	success
+511	1	2	11.916	11.952	RangeRequest	success
+512	4	2	11.924	11.959	RangeRequest	success
+513	0	1	11.921	11.966	TxnRequest	success
+514	7	1	11.924	11.974	TxnRequest	success
+515	2	5	11.922	11.985	TxnRequest	success
+516	5	4	11.925	11.993	TxnRequest	success
+517	6	3	11.989	12.017	TxnRequest	success
+518	3	4	11.970	12.048	TxnRequest	success
+519	8	4	11.976	12.049	TxnRequest	success
+520	4	1	11.999	12.062	TxnRequest	success
+521	2	3	12.025	12.069	TxnRequest	success
+522	1	2	11.992	12.080	TxnRequest	success
+523	5	3	12.033	12.084	TxnRequest	success
+524	0	5	12.006	12.088	RangeRequest	success
+525	7	2	12.014	12.090	TxnRequest	success
+526	6	5	12.057	12.139	TxnRequest	success
+527	1	4	12.120	12.170	RangeRequest	success
+528	2	2	12.109	12.191	RangeRequest	success
+529	8	4	12.089	12.215	TxnRequest	success
+530	0	2	12.128	12.238	RangeRequest	success
+531	7	2	12.130	12.238	RangeRequest	success
+532	3	2	12.088	12.238	TxnRequest	success
+533	4	2	12.102	12.238	TxnRequest	success
+534	5	2	12.124	12.238	TxnRequest	success
+535	1	3	12.210	12.256	TxnRequest	success
+536	6	1	12.179	12.275	TxnRequest	success
+537	2	5	12.231	12.287	RangeRequest	success
+538	8	4	12.255	12.308	RangeRequest	success
+539	3	3	12.278	12.329	TxnRequest	success
+540	4	1	12.278	12.333	TxnRequest	success
+541	7	1	12.278	12.333	RangeRequest	success
+542	0	4	12.278	12.335	TxnRequest	success
+543	1	2	12.296	12.372	RangeRequest	success
+544	6	1	12.315	12.372	TxnRequest	success
+545	2	1	12.327	12.373	RangeRequest	success
+546	5	2	12.278	12.375	TxnRequest	success
+547	7	3	12.373	12.411	TxnRequest	success
+548	8	4	12.348	12.423	TxnRequest	success
+549	4	1	12.373	12.441	TxnRequest	success
+550	3	1	12.369	12.441	RangeRequest	success
+551	1	4	12.412	12.444	RangeRequest	success
+552	0	5	12.375	12.448	TxnRequest	success
+553	5	1	12.415	12.450	TxnRequest	success
+554	2	3	12.413	12.463	TxnRequest	success
+555	7	3	12.451	12.477	RangeRequest	success
+556	6	5	12.412	12.494	RangeRequest	success
+557	8	4	12.463	12.512	RangeRequest	success
+558	4	5	12.481	12.521	RangeRequest	success
+559	3	3	12.481	12.521	RangeRequest	success
+560	0	3	12.488	12.522	TxnRequest	success
+561	2	3	12.503	12.524	TxnRequest	success
+562	5	1	12.490	12.525	RangeRequest	success
+563	7	2	12.517	12.564	TxnRequest	success
+564	4	3	12.561	12.585	RangeRequest	success
+565	1	4	12.484	12.590	TxnRequest	success
+566	3	3	12.561	12.600	TxnRequest	success
+567	0	3	12.562	12.601	TxnRequest	success
+568	6	4	12.534	12.602	TxnRequest	success
+569	8	4	12.552	12.614	TxnRequest	success
+570	2	4	12.564	12.624	TxnRequest	success
+571	5	1	12.565	12.645	TxnRequest	success
+572	4	3	12.625	12.647	TxnRequest	success
+573	7	4	12.604	12.678	TxnRequest	success
+574	6	1	12.642	12.682	RangeRequest	success
+575	1	1	12.630	12.691	TxnRequest	success
+576	0	2	12.641	12.691	TxnRequest	success
+577	3	4	12.640	12.705	TxnRequest	success
+578	8	4	12.654	12.709	RangeRequest	success
+579	2	4	12.664	12.730	TxnRequest	success
+580	1	3	12.731	12.741	RangeRequest	success
+581	5	4	12.685	12.750	RangeRequest	success
+582	4	4	12.687	12.753	RangeRequest	success
+583	0	2	12.731	12.774	TxnRequest	success
+584	6	2	12.722	12.774	TxnRequest	success
+585	7	5	12.718	12.783	TxnRequest	success
+586	8	4	12.749	12.821	RangeRequest	success
+587	2	5	12.770	12.835	TxnRequest	success
+588	6	1	12.814	12.848	RangeRequest	success
+589	0	4	12.814	12.852	TxnRequest	success
+590	7	3	12.823	12.854	TxnRequest	success
+591	4	2	12.793	12.870	RangeRequest	success
+592	1	2	12.781	12.870	TxnRequest	success
+593	5	2	12.790	12.870	RangeRequest	success
+594	3	2	12.745	12.870	TxnRequest	success
+595	0	4	12.892	12.933	TxnRequest	success
+596	1	3	12.910	12.937	TxnRequest	success
+597	3	3	12.910	12.938	TxnRequest	success
+598	6	1	12.888	12.941	RangeRequest	success
+599	8	4	12.861	12.947	RangeRequest	success
+600	2	5	12.875	12.957	TxnRequest	success
+601	5	4	12.910	12.960	TxnRequest	success
+602	7	5	12.894	12.978	TxnRequest	success
+603	4	5	12.910	12.978	RangeRequest	success
+604	0	2	12.973	13.029	RangeRequest	success
+605	1	4	12.977	13.035	TxnRequest	success
+606	8	4	12.987	13.035	TxnRequest	success
+607	2	1	12.997	13.056	TxnRequest	success
+608	3	1	12.978	13.056	TxnRequest	success
+609	5	2	13.000	13.062	TxnRequest	success
+610	6	2	12.981	13.062	TxnRequest	success
+611	4	5	13.018	13.099	TxnRequest	success
+612	7	5	13.018	13.099	TxnRequest	success
+613	8	4	13.075	13.107	RangeRequest	success
+614	1	4	13.075	13.112	TxnRequest	success
+615	6	3	13.102	13.146	RangeRequest	success
+616	5	4	13.102	13.167	RangeRequest	success
+617	0	2	13.069	13.177	RangeRequest	success
+618	3	4	13.096	13.190	TxnRequest	success
+619	2	5	13.096	13.205	TxnRequest	success
+620	8	4	13.147	13.208	TxnRequest	success
+621	4	1	13.139	13.209	RangeRequest	success
+622	7	1	13.139	13.211	TxnRequest	success
+623	1	4	13.152	13.235	TxnRequest	success
+624	5	3	13.207	13.242	RangeRequest	success
+625	6	4	13.186	13.246	RangeRequest	success
+626	0	4	13.217	13.263	RangeRequest	success
+627	7	2	13.251	13.269	RangeRequest	success
+628	3	3	13.230	13.280	TxnRequest	success
+629	8	4	13.248	13.291	TxnRequest	success
+630	2	1	13.245	13.305	TxnRequest	success
+631	5	1	13.282	13.316	TxnRequest	success
+632	0	2	13.303	13.325	TxnRequest	success
+633	6	4	13.286	13.334	RangeRequest	success
+634	1	4	13.275	13.334	TxnRequest	success
+635	8	4	13.331	13.366	TxnRequest	success
+636	3	4	13.320	13.372	TxnRequest	success
+637	4	5	13.249	13.374	TxnRequest	success
+638	7	5	13.309	13.374	TxnRequest	success
+639	5	2	13.356	13.406	RangeRequest	success
+640	0	4	13.365	13.414	RangeRequest	success
+641	2	5	13.345	13.433	RangeRequest	success
+642	6	5	13.374	13.434	TxnRequest	success
+643	1	5	13.374	13.436	TxnRequest	success
+644	8	4	13.406	13.462	RangeRequest	success
+645	3	5	13.412	13.465	RangeRequest	success
+646	7	5	13.414	13.465	RangeRequest	success
+647	4	2	13.414	13.469	TxnRequest	success
+648	0	4	13.454	13.516	TxnRequest	success
+649	2	4	13.473	13.529	TxnRequest	success
+650	8	4	13.502	13.533	RangeRequest	success
+651	6	5	13.474	13.542	TxnRequest	success
+652	5	5	13.446	13.542	TxnRequest	success
+653	3	4	13.505	13.543	TxnRequest	success
+654	7	5	13.505	13.568	RangeRequest	success
+655	1	3	13.476	13.597	TxnRequest	success
+656	0	4	13.556	13.603	TxnRequest	success
+657	4	5	13.509	13.608	TxnRequest	success
+658	5	2	13.582	13.616	RangeRequest	success
+659	2	3	13.569	13.644	TxnRequest	success
+660	7	5	13.608	13.660	TxnRequest	success
+661	3	2	13.583	13.663	RangeRequest	success
+662	6	2	13.582	13.663	TxnRequest	success
+663	8	4	13.573	13.665	TxnRequest	success
+664	4	3	13.648	13.697	TxnRequest	success
+665	5	3	13.656	13.698	TxnRequest	success
+666	0	5	13.643	13.702	TxnRequest	success
+667	1	5	13.637	13.702	TxnRequest	success
+668	2	2	13.684	13.732	RangeRequest	success
+669	3	3	13.703	13.770	TxnRequest	success
+670	6	3	13.703	13.771	TxnRequest	success
+671	5	3	13.738	13.772	TxnRequest	success
+672	1	5	13.742	13.793	RangeRequest	success
+673	8	4	13.705	13.802	TxnRequest	success
+674	7	4	13.700	13.808	RangeRequest	success
+675	0	4	13.742	13.808	TxnRequest	success
+676	4	4	13.737	13.808	RangeRequest	success
+677	2	4	13.772	13.824	TxnRequest	success
+678	6	2	13.811	13.838	RangeRequest	success
+679	3	1	13.810	13.843	TxnRequest	success
+680	5	4	13.812	13.876	RangeRequest	success
+681	1	4	13.833	13.883	RangeRequest	success
+682	8	4	13.842	13.901	TxnRequest	success
+683	7	4	13.848	13.911	TxnRequest	success
+684	0	4	13.848	13.911	RangeRequest	success
+685	4	2	13.848	13.931	TxnRequest	success
+686	2	5	13.864	13.932	RangeRequest	success
+687	3	1	13.883	13.934	RangeRequest	success
+688	1	1	13.923	13.958	RangeRequest	success
+689	5	4	13.916	13.968	RangeRequest	success
+690	6	4	13.878	13.968	RangeRequest	success
+691	8	4	13.941	13.989	TxnRequest	success
+692	0	2	13.951	13.995	TxnRequest	success
+693	4	2	13.971	14.015	RangeRequest	success
+694	7	4	13.951	14.027	TxnRequest	success
+695	2	4	13.972	14.036	TxnRequest	success
+696	3	4	13.974	14.036	TxnRequest	success
+697	1	2	13.998	14.058	RangeRequest	success
+698	5	5	14.008	14.067	RangeRequest	success
+699	0	3	14.035	14.074	TxnRequest	success
+700	7	3	14.067	14.079	TxnRequest	success
+701	6	5	14.008	14.088	RangeRequest	success
+702	8	4	14.029	14.093	RangeRequest	success
+703	4	1	14.055	14.129	TxnRequest	success
+704	5	3	14.107	14.134	TxnRequest	success
+705	3	4	14.076	14.136	RangeRequest	success
+706	0	3	14.114	14.140	TxnRequest	success
+707	2	4	14.076	14.141	TxnRequest	success
+708	6	4	14.128	14.174	TxnRequest	success
+709	8	4	14.133	14.180	RangeRequest	success
+710	1	2	14.098	14.208	RangeRequest	success
+711	7	2	14.119	14.208	TxnRequest	success
+712	2	3	14.181	14.210	RangeRequest	success
+713	4	3	14.169	14.210	TxnRequest	success
+714	5	5	14.174	14.246	RangeRequest	success
+715	1	3	14.248	14.282	TxnRequest	success
+716	3	5	14.176	14.295	TxnRequest	success
+717	0	5	14.180	14.295	TxnRequest	success
+718	7	1	14.248	14.302	RangeRequest	success
+719	6	4	14.214	14.304	RangeRequest	success
+720	8	4	14.220	14.305	TxnRequest	success
+721	4	4	14.250	14.320	RangeRequest	success
+722	2	5	14.250	14.326	TxnRequest	success
+723	5	5	14.286	14.327	TxnRequest	success
+724	1	3	14.322	14.332	TxnRequest	success
+725	3	3	14.335	14.375	RangeRequest	success
+726	0	2	14.335	14.396	TxnRequest	success
+727	2	2	14.366	14.396	TxnRequest	success
+728	8	4	14.345	14.399	RangeRequest	success
+729	6	5	14.344	14.418	RangeRequest	success
+730	4	3	14.360	14.423	TxnRequest	success
+731	7	3	14.342	14.423	RangeRequest	success
+732	5	3	14.367	14.423	TxnRequest	success
+733	1	2	14.372	14.431	TxnRequest	success
+734	2	2	14.436	14.483	RangeRequest	success
+735	6	1	14.458	14.490	RangeRequest	success
+736	8	4	14.439	14.506	TxnRequest	success
+737	3	5	14.415	14.519	RangeRequest	success
+738	5	5	14.463	14.519	RangeRequest	success
+739	0	5	14.436	14.519	TxnRequest	success
+740	4	1	14.463	14.529	TxnRequest	success
+741	6	3	14.530	14.540	TxnRequest	success
+742	1	2	14.471	14.540	TxnRequest	success
+743	7	4	14.463	14.567	RangeRequest	success
+744	2	5	14.523	14.571	RangeRequest	success
+745	5	3	14.559	14.584	TxnRequest	success
+746	3	2	14.559	14.606	RangeRequest	success
+747	8	4	14.546	14.611	TxnRequest	success
+748	0	5	14.559	14.624	TxnRequest	success
+749	4	5	14.569	14.630	TxnRequest	success
+750	6	2	14.580	14.646	RangeRequest	success
+751	1	2	14.580	14.646	TxnRequest	success
+752	2	4	14.611	14.662	RangeRequest	success
+753	5	4	14.624	14.683	TxnRequest	success
+754	0	3	14.664	14.690	RangeRequest	success
+755	7	1	14.607	14.695	TxnRequest	success
+756	1	3	14.686	14.696	TxnRequest	success
+757	8	4	14.651	14.710	TxnRequest	success
+758	3	4	14.646	14.710	TxnRequest	success
+759	6	4	14.686	14.719	RangeRequest	success
+760	4	5	14.670	14.730	TxnRequest	success
+761	2	4	14.702	14.763	TxnRequest	success
+762	0	1	14.730	14.777	TxnRequest	success
+763	3	2	14.750	14.789	TxnRequest	success
+764	6	2	14.759	14.793	RangeRequest	success
+765	8	4	14.750	14.796	RangeRequest	success
+766	4	1	14.770	14.814	TxnRequest	success
+767	7	4	14.735	14.828	TxnRequest	success
+768	5	5	14.723	14.836	TxnRequest	success
+769	1	5	14.736	14.836	TxnRequest	success
+770	2	5	14.803	14.871	TxnRequest	success
+771	3	1	14.829	14.875	TxnRequest	success
+772	6	3	14.833	14.882	TxnRequest	success
+773	4	3	14.854	14.882	RangeRequest	success
+774	8	4	14.836	14.889	RangeRequest	success
+775	0	5	14.817	14.907	RangeRequest	success
+776	2	3	14.911	14.938	RangeRequest	success
+777	1	2	14.876	14.958	TxnRequest	success
+778	7	2	14.868	14.958	TxnRequest	success
+779	6	4	14.922	14.971	RangeRequest	success
+780	5	2	14.876	15.000	TxnRequest	success
+781	4	2	14.922	15.000	TxnRequest	success
+782	8	4	14.929	15.001	TxnRequest	success
+783	0	4	14.947	15.020	TxnRequest	success
+784	3	4	14.915	15.021	TxnRequest	success
+785	7	3	14.998	15.021	RangeRequest	success
+786	1	1	14.998	15.029	RangeRequest	success
+787	2	5	14.978	15.034	TxnRequest	success
+788	6	3	15.011	15.046	TxnRequest	success
+789	5	1	15.040	15.074	TxnRequest	success
+790	4	2	15.040	15.076	RangeRequest	success
+791	7	1	15.061	15.081	TxnRequest	success
+792	8	4	15.041	15.088	TxnRequest	success
+793	3	2	15.061	15.102	TxnRequest	success
+794	2	1	15.074	15.120	TxnRequest	success
+795	0	5	15.060	15.129	TxnRequest	success
+796	1	5	15.069	15.131	TxnRequest	success
+797	6	4	15.086	15.154	RangeRequest	success
+798	4	1	15.116	15.163	TxnRequest	success
+799	5	2	15.114	15.163	TxnRequest	success
+800	8	4	15.128	15.178	TxnRequest	success
+801	7	5	15.121	15.208	RangeRequest	success
+802	2	2	15.160	15.215	TxnRequest	success
+803	0	5	15.169	15.233	RangeRequest	success
+804	3	5	15.142	15.233	TxnRequest	success
+805	1	5	15.171	15.246	TxnRequest	success
+806	8	4	15.218	15.274	RangeRequest	success
+807	7	1	15.248	15.282	TxnRequest	success
+808	4	5	15.203	15.285	RangeRequest	success
+809	5	5	15.203	15.285	RangeRequest	success
+810	6	2	15.194	15.292	TxnRequest	success
+811	0	3	15.273	15.297	RangeRequest	success
+812	2	4	15.255	15.320	TxnRequest	success
+813	3	5	15.273	15.322	TxnRequest	success
+814	1	2	15.286	15.324	TxnRequest	success
+815	6	3	15.332	15.360	RangeRequest	success
+816	8	4	15.314	15.374	RangeRequest	success
+817	1	3	15.364	15.388	RangeRequest	success
+818	4	2	15.325	15.391	RangeRequest	success
+819	7	2	15.322	15.391	RangeRequest	success
+820	0	1	15.337	15.414	TxnRequest	success
+821	2	5	15.360	15.431	TxnRequest	success
+822	3	5	15.362	15.431	RangeRequest	success
+823	6	3	15.400	15.442	TxnRequest	success
+824	5	4	15.325	15.446	TxnRequest	success
+825	8	4	15.414	15.458	RangeRequest	success
+826	7	3	15.431	15.466	TxnRequest	success
+827	4	3	15.431	15.478	TxnRequest	success
+828	0	2	15.454	15.508	RangeRequest	success
+829	3	4	15.471	15.515	RangeRequest	success
+830	1	4	15.428	15.515	TxnRequest	success
+831	2	2	15.471	15.518	TxnRequest	success
+832	5	1	15.486	15.537	TxnRequest	success
+833	7	1	15.506	15.537	TxnRequest	success
+834	6	5	15.482	15.548	RangeRequest	success
+835	8	4	15.498	15.553	TxnRequest	success
+836	4	2	15.518	15.556	TxnRequest	success
+837	0	2	15.548	15.625	TxnRequest	success
+838	5	2	15.577	15.625	RangeRequest	success
+839	7	4	15.577	15.627	RangeRequest	success
+840	3	1	15.555	15.631	RangeRequest	success
+841	2	1	15.558	15.632	TxnRequest	success
+842	1	3	15.555	15.646	TxnRequest	success
+843	6	4	15.588	15.653	RangeRequest	success
+844	8	4	15.593	15.663	RangeRequest	success
+845	5	3	15.665	15.689	RangeRequest	success
+846	4	1	15.596	15.692	RangeRequest	success
+847	2	3	15.672	15.713	TxnRequest	success
+848	3	3	15.671	15.713	TxnRequest	success
+849	7	2	15.667	15.732	RangeRequest	success
+850	0	4	15.665	15.738	TxnRequest	success
+851	1	4	15.686	15.743	TxnRequest	success
+852	8	4	15.703	15.753	TxnRequest	success
+853	5	4	15.729	15.761	RangeRequest	success
+854	6	5	15.693	15.781	TxnRequest	success
+855	3	1	15.753	15.791	TxnRequest	success
+856	4	2	15.732	15.791	TxnRequest	success
+857	2	5	15.753	15.803	RangeRequest	success
+858	1	3	15.783	15.822	TxnRequest	success
+859	7	1	15.772	15.826	RangeRequest	success
+860	0	2	15.778	15.838	TxnRequest	success
+861	8	4	15.793	15.848	RangeRequest	success
+862	5	4	15.801	15.851	TxnRequest	success
+863	2	3	15.843	15.863	RangeRequest	success
+864	3	2	15.831	15.866	RangeRequest	success
+865	4	2	15.831	15.897	TxnRequest	success
+866	6	5	15.821	15.906	TxnRequest	success
+867	1	1	15.862	15.915	RangeRequest	success
+868	5	1	15.891	15.928	TxnRequest	success
+869	0	1	15.878	15.928	RangeRequest	success
+870	8	4	15.888	15.953	TxnRequest	success
+871	7	4	15.866	15.953	TxnRequest	success
+872	3	1	15.906	15.965	TxnRequest	success
+873	2	5	15.903	15.968	TxnRequest	success
+874	6	5	15.946	16.021	TxnRequest	success
+875	4	4	15.937	16.038	TxnRequest	success
+876	2	1	16.008	16.039	RangeRequest	success
+877	1	3	15.955	16.053	TxnRequest	success
+878	7	3	15.993	16.053	RangeRequest	success
+879	0	3	15.968	16.054	TxnRequest	success
+880	3	2	16.005	16.060	TxnRequest	success
+881	8	4	15.993	16.080	RangeRequest	success
+882	5	1	15.968	16.095	TxnRequest	success
+883	7	3	16.093	16.119	TxnRequest	success
+884	3	3	16.100	16.124	RangeRequest	success
+885	4	5	16.078	16.143	RangeRequest	success
+886	6	2	16.061	16.157	RangeRequest	success
+887	1	5	16.093	16.174	RangeRequest	success
+888	2	5	16.079	16.174	TxnRequest	success
+889	8	4	16.120	16.188	TxnRequest	success
+890	0	2	16.094	16.192	TxnRequest	success
+891	7	3	16.159	16.197	TxnRequest	success
+892	3	2	16.164	16.202	RangeRequest	success
+893	6	3	16.197	16.206	RangeRequest	success
+894	4	2	16.183	16.209	TxnRequest	success
+895	5	4	16.135	16.213	TxnRequest	success
+896	1	3	16.214	16.244	TxnRequest	success
+897	8	4	16.228	16.263	RangeRequest	success
+898	2	5	16.214	16.293	RangeRequest	success
+899	6	1	16.246	16.299	RangeRequest	success
+900	4	3	16.249	16.319	TxnRequest	success
+901	3	5	16.242	16.326	RangeRequest	success
+902	0	1	16.232	16.334	TxnRequest	success
+903	5	5	16.253	16.343	RangeRequest	success
+904	1	1	16.284	16.344	TxnRequest	success
+905	7	4	16.237	16.348	TxnRequest	success
+906	2	2	16.333	16.366	RangeRequest	success
+907	6	3	16.339	16.382	TxnRequest	success
+908	8	4	16.303	16.387	TxnRequest	success
+909	3	3	16.366	16.395	TxnRequest	success
+910	5	1	16.383	16.426	RangeRequest	success
+911	4	1	16.359	16.426	RangeRequest	success
+912	0	1	16.374	16.427	TxnRequest	success
+913	7	3	16.388	16.448	RangeRequest	success
+914	1	3	16.384	16.448	TxnRequest	success
+915	2	4	16.406	16.455	RangeRequest	success
+916	6	4	16.422	16.460	RangeRequest	success
+917	8	4	16.427	16.472	RangeRequest	success
+918	3	2	16.435	16.496	RangeRequest	success
+919	4	2	16.466	16.498	TxnRequest	success
+920	7	1	16.488	16.512	RangeRequest	success
+921	6	1	16.500	16.521	TxnRequest	success
+922	5	5	16.466	16.528	RangeRequest	success
+923	1	3	16.488	16.532	RangeRequest	success
+924	2	4	16.495	16.535	TxnRequest	success
+925	0	2	16.467	16.553	TxnRequest	success
+926	4	3	16.538	16.555	TxnRequest	success
+927	8	4	16.512	16.572	TxnRequest	success
+928	3	1	16.536	16.600	RangeRequest	success
+929	7	1	16.552	16.624	RangeRequest	success
+930	2	1	16.575	16.625	TxnRequest	success
+931	6	4	16.561	16.635	RangeRequest	success
+932	1	2	16.572	16.649	RangeRequest	success
+933	5	2	16.568	16.649	TxnRequest	success
+934	0	5	16.593	16.661	RangeRequest	success
+935	4	3	16.595	16.668	TxnRequest	success
+936	8	4	16.612	16.670	RangeRequest	success
+937	2	4	16.665	16.715	TxnRequest	success
+938	7	1	16.664	16.719	TxnRequest	success
+939	6	1	16.675	16.719	TxnRequest	success
+940	1	2	16.689	16.726	TxnRequest	success
+941	4	1	16.708	16.727	TxnRequest	success
+942	3	5	16.640	16.739	RangeRequest	success
+943	0	2	16.701	16.741	RangeRequest	success
+944	5	3	16.689	16.757	TxnRequest	success
+945	8	4	16.710	16.783	TxnRequest	success
+946	1	1	16.766	16.825	RangeRequest	success
+947	6	3	16.759	16.829	TxnRequest	success
+948	4	3	16.767	16.833	TxnRequest	success
+949	7	5	16.759	16.839	TxnRequest	success
+950	3	4	16.779	16.849	RangeRequest	success
+951	2	4	16.755	16.857	TxnRequest	success
+952	0	4	16.781	16.875	TxnRequest	success
+953	8	4	16.823	16.875	TxnRequest	success
+954	5	5	16.797	16.881	TxnRequest	success
+955	6	3	16.869	16.896	TxnRequest	success
+956	4	4	16.873	16.926	RangeRequest	success
+957	1	2	16.865	16.943	TxnRequest	success
+958	7	1	16.879	16.950	RangeRequest	success
+959	2	4	16.897	16.975	TxnRequest	success
+960	3	1	16.889	16.987	TxnRequest	success
+961	5	1	16.921	16.987	TxnRequest	success
+962	0	2	16.915	16.990	TxnRequest	success
+963	8	4	16.915	17.025	RangeRequest	success
+964	4	4	16.966	17.025	RangeRequest	success
+965	6	4	16.936	17.025	TxnRequest	success
+966	1	5	16.983	17.031	TxnRequest	success
+967	2	3	17.015	17.054	TxnRequest	success
+968	7	1	16.990	17.057	RangeRequest	success
+969	5	1	17.027	17.079	RangeRequest	success
+970	3	2	17.027	17.082	RangeRequest	success
+971	4	2	17.065	17.121	TxnRequest	success
+972	0	2	17.030	17.121	TxnRequest	success
+973	6	4	17.065	17.121	RangeRequest	success
+974	8	4	17.065	17.124	TxnRequest	success
+975	2	3	17.094	17.146	TxnRequest	success
+976	1	1	17.071	17.146	TxnRequest	success
+977	7	3	17.097	17.167	TxnRequest	success
+978	3	1	17.122	17.206	TxnRequest	success
+979	5	4	17.119	17.207	TxnRequest	success
+980	0	2	17.161	17.208	TxnRequest	success
+981	8	4	17.164	17.229	TxnRequest	success
+982	4	4	17.161	17.230	TxnRequest	success
+983	6	1	17.161	17.244	RangeRequest	success
+984	1	2	17.186	17.254	TxnRequest	success
+985	2	5	17.186	17.259	TxnRequest	success
+986	7	5	17.207	17.276	TxnRequest	success
+987	3	5	17.246	17.307	TxnRequest	success
+988	6	1	17.284	17.312	RangeRequest	success
+989	5	1	17.247	17.321	TxnRequest	success
+990	8	4	17.269	17.329	TxnRequest	success
+991	0	1	17.248	17.334	TxnRequest	success
+992	2	3	17.299	17.335	RangeRequest	success
+993	4	1	17.270	17.340	TxnRequest	success
+994	1	2	17.294	17.351	TxnRequest	success
+995	6	3	17.352	17.363	TxnRequest	success
+996	7	5	17.316	17.367	TxnRequest	success
+997	5	1	17.361	17.387	TxnRequest	success
+998	2	1	17.375	17.394	TxnRequest	success
+999	0	2	17.374	17.397	TxnRequest	success
+1000	4	4	17.380	17.453	RangeRequest	success
+1001	1	4	17.391	17.453	RangeRequest	success
+1002	3	4	17.347	17.453	TxnRequest	success
+1003	6	4	17.403	17.454	RangeRequest	success
+1004	8	4	17.369	17.466	TxnRequest	success
+1005	7	4	17.407	17.477	TxnRequest	success
+1006	0	5	17.437	17.503	TxnRequest	success
+1007	2	4	17.434	17.506	TxnRequest	success
+1008	5	1	17.427	17.530	RangeRequest	success
+1009	6	1	17.494	17.548	TxnRequest	success
+1010	4	2	17.493	17.550	TxnRequest	success
+1011	1	2	17.493	17.551	TxnRequest	success
+1012	7	5	17.517	17.566	RangeRequest	success
+1013	8	4	17.506	17.568	TxnRequest	success
+1014	3	5	17.493	17.585	TxnRequest	success
+1015	0	4	17.543	17.602	RangeRequest	success
+1016	4	3	17.590	17.611	TxnRequest	success
+1017	5	2	17.570	17.636	RangeRequest	success
+1018	2	1	17.546	17.642	TxnRequest	success
+1019	6	2	17.588	17.646	RangeRequest	success
+1020	8	4	17.608	17.654	RangeRequest	success
+1021	7	2	17.606	17.658	RangeRequest	success
+1022	1	1	17.591	17.670	TxnRequest	success
+1023	3	1	17.625	17.678	TxnRequest	success
+1024	4	3	17.651	17.687	TxnRequest	success
+1025	7	3	17.698	17.710	RangeRequest	success
+1026	0	1	17.642	17.723	TxnRequest	success
+1027	2	2	17.682	17.732	TxnRequest	success
+1028	5	5	17.676	17.741	TxnRequest	success
+1029	8	4	17.694	17.750	RangeRequest	success
+1030	6	5	17.686	17.756	TxnRequest	success
+1031	3	2	17.718	17.756	TxnRequest	success
+1032	1	1	17.710	17.757	TxnRequest	success
+1033	7	3	17.750	17.762	TxnRequest	success
+1034	4	1	17.727	17.786	RangeRequest	success
+1035	1	3	17.797	17.812	TxnRequest	success
+1036	3	1	17.796	17.819	TxnRequest	success
+1037	8	4	17.790	17.826	RangeRequest	success
+1038	2	4	17.772	17.855	TxnRequest	success
+1039	0	4	17.763	17.855	TxnRequest	success
+1040	5	4	17.781	17.886	TxnRequest	success
+1041	3	3	17.859	17.890	TxnRequest	success
+1042	6	4	17.796	17.899	TxnRequest	success
+1043	4	5	17.826	17.899	TxnRequest	success
+1044	7	4	17.802	17.899	TxnRequest	success
+1045	8	4	17.866	17.909	RangeRequest	success
+1046	1	5	17.852	17.929	TxnRequest	success
+1047	5	3	17.926	17.936	RangeRequest	success
+1048	2	5	17.895	17.956	RangeRequest	success
+1049	0	1	17.895	17.957	TxnRequest	success
+1050	6	3	17.939	17.960	TxnRequest	success
+1051	4	2	17.939	18.000	TxnRequest	success
+1052	3	2	17.930	18.000	TxnRequest	success
+1053	8	4	17.949	18.032	TxnRequest	success
+1054	2	3	17.996	18.035	RangeRequest	success
+1055	6	3	18.000	18.036	TxnRequest	success
+1056	7	5	17.939	18.045	RangeRequest	success
+1057	0	5	17.997	18.057	RangeRequest	success
+1058	1	5	17.969	18.058	TxnRequest	success
+1059	5	5	17.976	18.058	TxnRequest	success
+1060	4	3	18.040	18.082	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: EOF, ambiguous true
+1061	7	3	18.085	18.085	TxnRequest	error sim: connection refused, ambiguous false
+1062	1	3	18.098	18.098	TxnRequest	error sim: connection refused, ambiguous false
+1063	1	3	18.861	18.862	TxnRequest	error sim: connection refused, ambiguous false
+1064	1	3	19.068	19.534	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1065	1	5	19.693	19.751	RangeRequest	success
+1066	7	1	19.116	19.777	RangeRequest	success
+1067	8	4	18.072	19.836	RangeRequest	success
+1068	3	4	18.040	19.836	RangeRequest	success
+1069	1	5	19.791	19.848	TxnRequest	success
+1070	6	5	18.076	19.852	RangeRequest	success
+1071	7	2	19.817	19.925	RangeRequest	success
+1072	3	4	19.876	19.937	TxnRequest	success
+1073	6	4	19.892	19.953	RangeRequest	success
+1074	1	3	19.888	19.963	TxnRequest	success
+1075	8	4	19.876	19.965	RangeRequest	success
+1076	0	1	18.097	19.968	RangeRequest	success
+1077	7	1	19.965	20.075	TxnRequest	success
+1078	8	4	20.005	20.083	RangeRequest	success
+1079	1	1	20.003	20.104	TxnRequest	success
+1080	6	1	19.993	20.104	TxnRequest	success
+1081	3	3	19.977	20.114	TxnRequest	success
+1082	7	5	20.115	20.149	TxnRequest	success
+1083	0	2	20.008	20.153	TxnRequest	success
+1084	8	4	20.123	20.177	RangeRequest	success
+1085	1	4	20.144	20.211	TxnRequest	success
+1086	6	2	20.144	20.242	TxnRequest	success
+1087	3	2	20.154	20.261	RangeRequest	success
+1088	8	4	20.217	20.263	TxnRequest	success
+1089	7	3	20.189	20.269	TxnRequest	success
+1090	0	3	20.193	20.276	TxnRequest	success
+1091	1	4	20.251	20.346	TxnRequest	success
+1092	6	4	20.282	20.364	RangeRequest	success
+1093	8	4	20.303	20.370	TxnRequest	success
+1094	3	2	20.301	20.394	TxnRequest	success
+1095	7	3	20.309	20.398	RangeRequest	success
+1096	0	2	20.316	20.421	TxnRequest	success
+1097	8	4	20.410	20.436	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+1098	5	4	18.098	20.436	TxnRequest	error sim: connection lost, ambiguous true
+1099	2	4	18.075	20.436	TxnRequest	error sim: connection lost, ambiguous true
+1100	3	5	20.434	20.493	RangeRequest	success
+1101	1	1	20.386	20.502	TxnRequest	success
+1102	0	5	20.461	20.503	TxnRequest	success
+1103	6	2	20.404	20.538	TxnRequest	success
+1104	7	3	20.438	20.567	TxnRequest	success
+1105	0	5	20.543	20.607	TxnRequest	success
+1106	0	4	20.647	20.647	TxnRequest	error sim: connection refused, ambiguous false
+1107	3	2	20.533	20.654	TxnRequest	success
+1108	1	2	20.542	20.654	RangeRequest	success
+1109	6	3	20.578	20.661	TxnRequest	success
+1110	7	2	20.607	20.724	RangeRequest	success
+1111	7	4	20.764	20.764	TxnRequest	error sim: connection refused, ambiguous false
+1112	3	2	20.694	20.795	TxnRequest	success
+1113	1	1	20.694	20.796	TxnRequest	success
+1114	6	3	20.701	20.807	RangeRequest	success
+1115	3	4	20.835	20.835	TxnRequest	error sim: connection refused, ambiguous false
+1116	1	4	20.836	20.836	TxnRequest	error sim: connection refused, ambiguous false
+1117	6	2	20.847	20.956	TxnRequest	success
+1118	1	4	21.040	21.040	TxnRequest	error sim: connection refused, ambiguous false
+1119	0	3	20.955	21.046	TxnRequest	success
+1120	6	3	20.996	21.078	TxnRequest	success
+1121	0	4	21.086	21.086	TxnRequest	error sim: connection refused, ambiguous false
+1122	6	1	21.118	21.190	TxnRequest	success
+1123	7	3	21.223	21.307	TxnRequest	success
+1124	6	2	21.230	21.327	TxnRequest	success
+1125	7	4	21.347	21.348	RangeRequest	error sim: connection refused, ambiguous false
+1126	2	1	21.312	21.437	TxnRequest	success
+1127	6	1	21.367	21.475	TxnRequest	success
+1128	5	1	21.399	21.509	TxnRequest	success
+1129	2	3	21.477	21.546	RangeRequest	success
+1130	6	3	21.515	21.593	TxnRequest	success
+1131	2	3	21.586	21.667	RangeRequest	success
+1132	2	4	21.707	21.707	TxnRequest	error sim: connection refused, ambiguous false
+1133	5	1	21.549	21.709	TxnRequest	success
+1134	6	2	21.633	21.714	RangeRequest	success
+1135	5	4	21.749	21.749	TxnRequest	error sim: connection refused, ambiguous false
+1136	1	2	21.708	21.808	RangeRequest	success
+1137	0	3	21.738	21.814	TxnRequest	success
+1138	6	2	21.754	21.854	TxnRequest	success
+1139	7	4	21.936	21.936	TxnRequest	error sim: connection refused, ambiguous false
+1140	3	1	21.834	21.947	TxnRequest	success
+1141	0	3	21.854	21.950	TxnRequest	success
+1142	1	2	21.848	21.961	TxnRequest	success
+1143	0	4	21.990	21.990	TxnRequest	error sim: connection refused, ambiguous false
+1144	6	1	21.894	22.027	TxnRequest	success
+1145	4	2	19.035	22.035	TxnRequest	error sim: client timed out, ambiguous true
+1146	3	5	21.987	22.069	RangeRequest	success
+1147	1	3	22.001	22.100	TxnRequest	success
+1148	6	3	22.067	22.170	RangeRequest	success
+1149	3	1	22.109	22.219	TxnRequest	success
+1150	3	4	22.259	22.259	TxnRequest	error sim: connection refused, ambiguous false
+1151	1	1	22.140	22.273	RangeRequest	success
+1152	6	1	22.210	22.330	RangeRequest	success
+1153	1	5	22.313	22.368	TxnRequest	success
+1154	5	2	22.337	22.456	TxnRequest	success
+1155	1	5	22.408	22.456	TxnRequest	success
+1156	6	3	22.370	22.466	RangeRequest	success
+1157	0	5	22.511	22.569	TxnRequest	success
+1158	2	1	22.469	22.573	TxnRequest	success
+1159	1	3	22.496	22.581	RangeRequest	success
+1160	5	1	22.496	22.593	TxnRequest	success
+1161	2	4	22.613	22.613	RangeRequest	error sim: connection refused, ambiguous false
+1162	6	1	22.506	22.617	RangeRequest	success
+1163	1	4	22.621	22.621	TxnRequest	error sim: connection refused, ambiguous false
+1164	5	5	22.633	22.651	TxnRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+1165	0	5	22.609	22.651	RangeRequest	error rpc error: code = Unavailable desc = error reading from server: sim: connection reset, ambiguous true
+1166	6	4	22.657	22.657	TxnRequest	error sim: connection refused, ambiguous false
+1167	4	4	22.775	22.775	TxnRequest	error sim: connection refused, ambiguous false
+1168	7	5	22.789	22.790	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1169	1	1	23.013	23.014	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1170	0	1	23.044	23.044	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1171	4	4	23.175	23.175	RangeRequest	error sim: connection refused, ambiguous false
+1172	3	1	23.194	23.195	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1173	6	5	23.358	23.359	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1174	2	2	23.126	23.401	TxnRequest	success
+1175	5	2	23.492	23.591	RangeRequest	success
+1176	4	5	23.636	23.636	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1177	5	2	23.631	23.740	TxnRequest	success
+1178	5	1	23.780	23.780	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1179	0	5	23.885	23.885	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1180	8	4	20.902	23.902	TxnRequest	error sim: client timed out, ambiguous true
+1181	3	2	23.933	24.047	TxnRequest	success
+1182	1	2	23.941	24.052	TxnRequest	success
+1183	1	4	24.092	24.092	TxnRequest	error sim: connection refused, ambiguous false
+1184	1	5	24.143	24.144	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1185	5	4	24.159	24.160	TxnRequest	error sim: connection refused, ambiguous false
+1186	0	1	24.382	24.382	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1187	4	5	24.414	24.415	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1188	5	5	24.606	24.607	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1189	1	1	24.646	24.646	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1190	1	3	24.694	24.695	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1191	4	4	25.023	25.023	TxnRequest	error sim: connection refused, ambiguous false
+1192	0	5	25.130	25.131	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1193	1	2	25.376	25.552	RangeRequest	success
+1194	1	1	25.592	25.592	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1195	0	5	25.652	25.652	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1196	5	2	25.567	25.837	TxnRequest	success
+1197	5	2	25.877	26.041	TxnRequest	success
+1198	4	2	25.973	26.106	TxnRequest	success
+1199	4	1	26.146	26.146	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1200	5	3	26.081	26.158	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1201	1	5	26.411	26.411	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1202	2	3	23.441	26.441	TxnRequest	error sim: client timed out, ambiguous true
+1203	5	2	26.427	26.577	TxnRequest	success
+1204	7	3	23.584	26.584	TxnRequest	error sim: client timed out, ambiguous true
+1205	5	4	26.617	26.617	TxnRequest	error sim: connection refused, ambiguous false
+1206	0	5	26.657	26.657	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1207	2	4	26.757	26.758	TxnRequest	error sim: connection refused, ambiguous false
+1208	5	4	26.937	26.938	RangeRequest	error sim: connection refused, ambiguous false
+1209	6	3	23.967	26.967	TxnRequest	error sim: client timed out, ambiguous true
+1210	8	4	24.013	27.013	TxnRequest	error sim: client timed out, ambiguous true
+1211	4	3	26.997	27.017	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1212	3	3	24.087	27.087	RangeRequest	error sim: client timed out, ambiguous true
+1213	6	5	27.127	27.127	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1214	5	5	27.150	27.150	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1215	1	1	27.304	27.304	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1216	4	5	27.398	27.398	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1217	0	5	27.445	27.445	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1218	2	4	27.540	27.541	TxnRequest	error sim: connection refused, ambiguous false
+1219	7	1	27.569	27.570	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1220	0	3	27.583	27.583	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1221	3	2	27.740	27.867	RangeRequest	success
+1222	0	4	27.895	27.895	TxnRequest	error sim: connection refused, ambiguous false
+1223	3	3	27.907	27.908	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1224	7	5	27.965	27.966	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1225	5	2	27.741	28.095	TxnRequest	success
+1226	6	2	27.798	28.095	TxnRequest	success
+1227	4	1	28.101	28.102	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1228	5	5	28.135	28.136	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1229	6	2	28.135	28.234	TxnRequest	success
+1230	6	3	28.274	28.296	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1231	4	4	28.349	28.350	TxnRequest	error sim: connection refused, ambiguous false
+1232	3	3	28.431	28.432	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1233	2	4	28.454	28.455	RangeRequest	error sim: connection refused, ambiguous false
+1234	6	4	28.508	28.508	TxnRequest	error sim: connection refused, ambiguous false
+1235	0	1	28.650	28.650	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1236	6	5	28.721	28.722	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1237	7	2	28.871	28.969	TxnRequest	success
+1238	2	4	28.991	28.991	RangeRequest	error sim: connection refused, ambiguous false
+1239	7	1	29.009	29.010	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1240	5	1	29.025	29.025	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1241	7	1	29.088	29.089	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1242	4	4	29.199	29.199	TxnRequest	error sim: connection refused, ambiguous false
+1243	6	4	29.278	29.278	TxnRequest	error sim: connection refused, ambiguous false
+1244	3	1	29.421	29.422	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1245	2	4	29.480	29.481	TxnRequest	error sim: connection refused, ambiguous false
+1246	6	3	29.524	29.525	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1247	0	5	29.558	29.559	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1248	0	4	29.678	29.678	TxnRequest	error sim: connection refused, ambiguous false
+1249	5	2	29.561	29.865	TxnRequest	success
+1250	4	5	29.881	29.881	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1251	3	5	29.891	29.892	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1252	5	3	29.905	29.928	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1253	7	5	30.058	30.059	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1254	8	4	27.192	30.192	TxnRequest	error sim: client timed out, ambiguous true
+1255	4	2	30.074	30.215	RangeRequest	success
+1256	6	2	30.212	30.323	RangeRequest	success
+1257	6	1	30.363	30.363	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1258	4	2	30.255	30.371	TxnRequest	success
+1259	3	4	30.377	30.377	TxnRequest	error sim: connection refused, ambiguous false
+1260	4	3	30.411	30.411	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1261	0	5	30.530	30.531	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1262	1	3	27.606	30.606	RangeRequest	error sim: client timed out, ambiguous true
+1263	0	4	30.945	30.945	RangeRequest	error sim: connection refused, ambiguous false
+1264	1	5	31.038	31.039	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1265	0	3	31.081	31.128	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1266	3	2	30.960	31.187	TxnRequest	success
+1267	7	2	30.832	31.187	TxnRequest	success
+1268	4	2	31.023	31.207	TxnRequest	success
+1269	7	4	31.227	31.227	RangeRequest	error sim: connection refused, ambiguous false
+1270	3	4	31.227	31.227	TxnRequest	error sim: connection refused, ambiguous false
+1271	4	1	31.247	31.247	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1272	6	4	31.260	31.260	RangeRequest	error sim: connection refused, ambiguous false
+1273	3	1	31.284	31.284	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1274	4	4	31.448	31.448	TxnRequest	error sim: connection refused, ambiguous false
+1275	0	4	31.564	31.564	TxnRequest	error sim: connection refused, ambiguous false
+1276	1	5	31.588	31.588	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1277	7	3	31.824	31.825	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1278	7	5	31.878	31.878	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1279	0	4	31.919	31.919	TxnRequest	error sim: connection refused, ambiguous false
+1280	3	2	31.830	31.929	TxnRequest	success
+1281	3	1	31.969	31.969	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1282	6	1	32.033	32.033	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1283	4	2	31.955	32.056	RangeRequest	success
+1284	4	2	32.096	32.207	TxnRequest	success
+1285	4	5	32.247	32.247	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1286	1	1	32.404	32.404	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1287	3	1	32.670	32.671	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1288	6	4	32.672	32.672	RangeRequest	error sim: connection refused, ambiguous false
+1289	0	3	32.832	32.832	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1290	4	4	32.868	32.868	RangeRequest	error sim: connection refused, ambiguous false
+1291	5	3	30.005	33.005	RangeRequest	error sim: client timed out, ambiguous true
+1292	0	2	32.944	33.053	RangeRequest	success
+1293	0	1	33.093	33.093	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1294	1	4	33.118	33.119	TxnRequest	error sim: connection refused, ambiguous false
+1295	2	3	30.202	33.202	RangeRequest	error sim: client timed out, ambiguous true
+1296	6	2	32.942	33.259	TxnRequest	success
+1297	6	5	33.299	33.299	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1298	3	1	33.408	33.408	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1299	5	4	33.677	33.678	TxnRequest	error sim: connection refused, ambiguous false
+1300	4	3	33.733	33.743	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1301	8	4	30.869	33.869	RangeRequest	error sim: client timed out, ambiguous true
+1302	6	2	33.712	33.882	TxnRequest	success
+1303	6	5	33.922	33.922	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1304	1	2	33.813	33.964	TxnRequest	success
+1305	2	4	34.010	34.011	RangeRequest	error sim: connection refused, ambiguous false
+1306	2	3	34.065	34.066	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1307	4	1	34.360	34.360	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1308	6	4	34.366	34.367	RangeRequest	error sim: connection refused, ambiguous false
+1309	3	4	34.389	34.390	RangeRequest	error sim: connection refused, ambiguous false
+1310	5	4	34.476	34.476	TxnRequest	error sim: connection refused, ambiguous false
+1311	4	4	34.477	34.477	RangeRequest	error sim: connection refused, ambiguous false
+1312	5	5	34.566	34.566	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1313	4	4	34.878	34.878	TxnRequest	error sim: connection refused, ambiguous false
+1314	2	5	35.096	35.096	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1315	3	3	35.250	35.255	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1316	6	1	35.302	35.302	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1317	7	3	32.373	35.373	RangeRequest	error sim: client timed out, ambiguous true
+1318	3	3	35.479	35.480	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1319	4	1	35.787	35.788	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1320	7	1	35.788	35.788	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1321	2	3	36.067	36.068	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1322	3	4	36.096	36.096	TxnRequest	error sim: connection refused, ambiguous false
+1323	2	4	36.299	36.299	RangeRequest	error sim: connection refused, ambiguous false
+1324	0	3	33.431	36.431	RangeRequest	error sim: client timed out, ambiguous true
+1325	3	1	36.438	36.438	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1326	4	2	36.510	36.562	RangeRequest	success
+1327	5	3	35.108	36.590	RangeRequest	success
+1328	1	3	34.004	36.590	RangeRequest	success
+1329	1	5	36.630	36.631	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1330	4	2	36.602	36.649	RangeRequest	success
+1331	5	2	36.630	36.684	RangeRequest	success
+1332	4	4	36.689	36.689	TxnRequest	error sim: connection refused, ambiguous false
+1333	7	4	36.713	36.713	TxnRequest	error sim: connection refused, ambiguous false
+1334	5	4	36.724	36.724	TxnRequest	error sim: connection refused, ambiguous false
+1335	2	1	36.819	36.819	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1336	7	1	36.995	36.996	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1337	8	4	34.025	37.025	RangeRequest	error sim: client timed out, ambiguous true
+1338	4	1	37.081	37.081	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1339	2	5	37.140	37.140	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1340	0	5	37.295	37.296	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1341	0	1	37.369	37.370	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1342	1	1	37.494	37.495	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1343	7	4	37.545	37.547	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1344	3	2	37.323	37.722	TxnRequest	success
+1345	4	1	37.724	37.725	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1346	5	3	37.243	37.742	TxnRequest	success
+1347	1	2	37.694	37.779	TxnRequest	success
+1348	5	2	37.782	37.838	TxnRequest	success
+1349	3	2	37.762	37.838	RangeRequest	success
+1350	5	1	37.878	37.878	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1351	3	1	37.878	37.879	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1352	4	5	37.915	37.915	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1353	8	4	37.982	37.983	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1354	5	4	37.992	37.992	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1355	1	3	37.819	38.070	RangeRequest	success
+1356	1	4	38.110	38.139	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1357	1	5	38.322	38.322	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1358	4	3	37.959	38.326	TxnRequest	success
+1359	7	5	38.334	38.335	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1360	5	1	38.338	38.339	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1361	8	4	38.358	38.358	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1362	4	4	38.366	38.366	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1363	3	1	38.499	38.500	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1364	0	3	38.342	38.557	RangeRequest	success
+1365	4	3	38.446	38.557	TxnRequest	success
+1366	8	4	38.546	38.577	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1367	0	2	38.597	38.965	RangeRequest	success
+1368	6	2	35.994	38.994	TxnRequest	error sim: client timed out, ambiguous true
+1369	4	2	38.597	39.032	RangeRequest	success
+1370	4	5	39.072	39.072	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1371	5	4	39.145	39.146	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1372	8	4	39.329	39.331	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1373	6	3	39.180	39.695	TxnRequest	success
+1374	3	3	38.986	39.695	TxnRequest	success
+1375	3	4	39.735	39.753	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1376	3	1	39.824	39.825	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1377	6	3	39.735	39.838	TxnRequest	success
+1378	6	5	39.878	39.878	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1379	4	4	39.935	39.936	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1380	5	4	40.119	40.119	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1381	8	4	40.181	40.200	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1382	3	3	40.681	40.782	RangeRequest	success
+1383	3	1	40.822	40.822	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1384	4	4	40.887	40.888	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1385	2	4	38.142	41.142	RangeRequest	error sim: client timed out, ambiguous true
+1386	5	2	41.131	41.181	TxnRequest	success
+1387	5	4	41.221	41.221	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1388	4	2	41.181	41.230	TxnRequest	success
+1389	4	4	41.270	41.271	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1390	3	4	41.489	41.490	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1391	1	4	38.549	41.549	RangeRequest	error sim: client timed out, ambiguous true
+1392	4	5	41.594	41.594	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1393	7	4	38.701	41.701	RangeRequest	error sim: client timed out, ambiguous true
+1394	2	1	41.954	41.954	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1395	5	1	41.962	41.963	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1396	0	4	39.005	42.005	RangeRequest	error sim: client timed out, ambiguous true
+1397	4	1	42.155	42.156	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1398	7	5	42.372	42.372	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1399	3	1	42.377	42.377	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1400	0	3	42.205	42.422	CompactionRequest	success
+1401	5	3	42.194	42.422	TxnRequest	success
+1402	2	3	42.086	42.422	TxnRequest	success
+1403	0	1	42.462	42.462	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1404	2	5	42.462	42.462	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1405	5	2	42.462	42.538	TxnRequest	success
+1406	1	5	42.579	42.580	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1407	4	1	42.593	42.593	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1408	5	2	42.578	42.640	TxnRequest	success
+1409	0	2	42.593	42.648	TxnRequest	success
+1410	5	1	42.680	42.680	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1411	0	2	42.688	42.745	TxnRequest	success
+1412	2	1	42.763	42.763	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1413	0	5	42.785	42.785	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1414	3	3	42.704	42.804	TxnRequest	success
+1415	3	2	42.844	42.898	RangeRequest	success
+1416	3	5	42.938	42.938	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1417	4	5	42.944	42.944	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1418	1	3	43.132	43.240	TxnRequest	success
+1419	1	1	43.280	43.280	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1420	7	1	43.293	43.293	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1421	7	1	43.381	43.381	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1422	6	4	40.390	43.390	RangeRequest	error sim: client timed out, ambiguous true
+1423	6	5	43.629	43.629	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1424	3	3	43.373	43.670	TxnRequest	success
+1425	2	3	43.423	43.670	TxnRequest	success
+1426	1	2	43.457	43.689	TxnRequest	success
+1427	2	1	43.710	43.710	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1428	3	5	43.710	43.710	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1429	1	1	43.729	43.729	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1430	8	4	40.821	43.821	RangeRequest	error sim: client timed out, ambiguous true
+1431	4	1	43.825	43.826	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1432	1	3	43.907	44.033	TxnRequest	success
+1433	1	1	44.073	44.073	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1434	4	4	44.112	44.122	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1435	3	3	44.192	44.287	TxnRequest	success
+1436	7	4	44.324	44.325	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1437	3	2	44.327	44.382	TxnRequest	success
+1438	4	3	44.506	44.592	RangeRequest	success
+1439	4	4	44.632	44.632	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1440	1	1	44.782	44.782	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1441	4	1	45.121	45.121	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1442	1	5	45.318	45.318	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1443	5	4	42.767	45.767	RangeRequest	error sim: client timed out, ambiguous true
+1444	4	1	46.083	46.083	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1445	1	3	45.986	46.249	TxnRequest	success
+1446	1	4	46.289	46.289	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1447	4	3	46.219	46.335	TxnRequest	success
+1448	0	4	43.712	46.712	RangeRequest	error sim: client timed out, ambiguous true
+1449	1	4	47.085	47.085	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1450	1	5	47.352	47.352	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1451	3	2	44.422	47.422	RangeRequest	error sim: client timed out, ambiguous true
+1452	6	2	44.440	47.440	TxnRequest	error sim: client timed out, ambiguous true
+1453	7	2	44.493	47.493	TxnRequest	error sim: client timed out, ambiguous true
+1454	2	2	44.588	47.588	TxnRequest	error sim: client timed out, ambiguous true
+1455	0	5	47.605	47.605	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1456	1	1	47.653	47.653	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1457	6	4	47.731	47.731	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1458	7	4	47.747	47.747	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1459	8	4	44.829	47.829	RangeRequest	error sim: client timed out, ambiguous true
+1460	5	2	46.582	47.901	RangeRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+1461	4	2	46.375	47.901	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+1462	1	2	47.901	47.901	TxnRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+1463	4	5	47.945	47.946	TxnRequest	error sim: connection refused, ambiguous false
+1464	2	1	48.032	48.032	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1465	1	4	48.123	48.123	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1466	6	2	48.138	48.138	TxnRequest	error sim: connection refused, ambiguous false
+1467	5	5	48.227	48.227	RangeRequest	error sim: connection refused, ambiguous false
+1468	6	4	48.250	48.251	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1469	0	2	48.314	48.315	RangeRequest	error sim: connection refused, ambiguous false
+1470	0	5	48.493	48.493	TxnRequest	error sim: connection refused, ambiguous false
+1471	2	4	48.777	48.778	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1472	4	1	48.859	48.860	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1473	3	3	48.207	48.880	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1474	1	3	48.639	48.880	RangeRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1475	7	3	48.234	48.880	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1476	2	1	48.921	48.921	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1477	3	5	49.123	49.123	RangeRequest	error sim: connection refused, ambiguous false
+1478	5	1	49.141	49.141	RangeRequest	error sim: connection refused, ambiguous false
+1479	6	2	49.172	49.172	TxnRequest	error sim: connection refused, ambiguous false
+1480	0	1	49.207	49.207	RangeRequest	error sim: connection refused, ambiguous false
+1481	5	1	49.244	49.244	RangeRequest	error sim: connection refused, ambiguous false
+1482	4	3	49.338	49.338	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1483	2	1	49.416	49.416	TxnRequest	error sim: connection refused, ambiguous false
+1484	0	1	49.597	49.597	TxnRequest	error sim: connection refused, ambiguous false
+1485	6	5	49.652	49.652	TxnRequest	error sim: connection refused, ambiguous false
+1486	7	3	49.752	49.752	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1487	6	4	49.836	49.836	TxnRequest	error sim: connection refused, ambiguous false
+1488	1	2	49.840	49.841	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1489	5	1	49.893	49.893	TxnRequest	error sim: connection refused, ambiguous false
+1490	7	1	50.008	50.009	RangeRequest	error sim: connection refused, ambiguous false
+1491	3	3	50.052	50.052	TxnRequest	error sim: connection refused, ambiguous false
+1492	2	3	50.191	50.192	TxnRequest	error sim: connection refused, ambiguous false
+1493	0	3	50.249	50.249	TxnRequest	error sim: connection refused, ambiguous false
+1494	3	3	50.250	50.250	TxnRequest	error sim: connection refused, ambiguous false
+1495	4	2	50.272	50.273	RangeRequest	error sim: connection refused, ambiguous false
+1496	2	3	50.319	50.319	TxnRequest	error sim: connection refused, ambiguous false
+1497	6	1	50.328	50.328	RangeRequest	error sim: connection refused, ambiguous false
+1498	5	3	50.358	50.358	TxnRequest	error sim: connection refused, ambiguous false
+1499	1	4	50.532	50.532	TxnRequest	error sim: connection refused, ambiguous false
+1500	2	2	50.607	50.607	TxnRequest	error sim: connection refused, ambiguous false
+1501	4	4	50.660	50.660	TxnRequest	error sim: connection refused, ambiguous false
+1502	3	4	50.676	50.676	RangeRequest	error sim: connection refused, ambiguous false
+1503	7	4	50.857	50.857	RangeRequest	error sim: connection refused, ambiguous false
+1504	5	5	50.937	50.937	RangeRequest	error sim: connection refused, ambiguous false
+1505	0	1	50.987	50.987	TxnRequest	error sim: connection refused, ambiguous false
+1506	2	1	51.032	51.032	TxnRequest	error sim: connection refused, ambiguous false
+1507	4	2	51.217	51.217	TxnRequest	error sim: connection refused, ambiguous false
+1508	1	5	51.276	51.276	TxnRequest	error sim: connection refused, ambiguous false
+1509	6	5	51.297	51.297	RangeRequest	error sim: connection refused, ambiguous false
+1510	7	1	51.471	51.471	TxnRequest	error sim: connection refused, ambiguous false
+1511	5	5	51.589	51.589	TxnRequest	error sim: connection refused, ambiguous false
+1512	8	4	48.868	51.602	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1513	1	1	51.672	51.672	RangeRequest	error sim: connection refused, ambiguous false
+1514	3	1	51.678	51.678	TxnRequest	error sim: connection refused, ambiguous false
+1515	6	5	51.716	51.716	RangeRequest	error sim: connection refused, ambiguous false
+1516	4	4	51.718	51.728	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1517	5	3	51.849	51.849	TxnRequest	error sim: connection refused, ambiguous false
+1518	3	3	51.849	51.849	RangeRequest	error sim: connection refused, ambiguous false
+1519	2	5	51.915	51.915	RangeRequest	error sim: connection refused, ambiguous false
+1520	5	1	51.925	51.925	TxnRequest	error sim: connection refused, ambiguous false
+1521	0	1	51.948	51.948	TxnRequest	error sim: connection refused, ambiguous false
+1522	6	1	52.047	52.047	RangeRequest	error sim: connection refused, ambiguous false
+1523	5	3	52.167	52.167	RangeRequest	error sim: connection refused, ambiguous false
+1524	5	5	52.283	52.284	TxnRequest	error sim: connection refused, ambiguous false
+1525	1	2	52.348	52.348	RangeRequest	error sim: connection refused, ambiguous false
+1526	7	4	52.348	52.348	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1527	2	5	52.372	52.373	RangeRequest	error sim: connection refused, ambiguous false
+1528	4	1	52.412	52.412	TxnRequest	error sim: connection refused, ambiguous false
+1529	4	3	52.529	52.529	TxnRequest	error sim: connection refused, ambiguous false
+1530	3	4	52.680	52.681	TxnRequest	error sim: connection refused, ambiguous false
+1531	7	4	53.047	53.048	RangeRequest	error sim: connection refused, ambiguous false
+1532	5	1	53.057	53.057	TxnRequest	error sim: connection refused, ambiguous false
+1533	4	4	53.169	53.169	RangeRequest	error sim: connection refused, ambiguous false
+1534	1	4	53.204	53.204	RangeRequest	error sim: connection refused, ambiguous false
+1535	2	2	53.256	53.257	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1536	3	2	53.250	53.309	RangeRequest	error sim: connection lost, ambiguous true
+1537	0	3	52.969	53.345	TxnRequest	error sim: connection lost, ambiguous true
+1538	6	3	52.982	53.345	TxnRequest	error sim: connection lost, ambiguous true
+1539	1	2	53.346	53.346	TxnRequest	error sim: connection refused, ambiguous false
+1540	3	2	53.595	53.595	TxnRequest	error sim: connection refused, ambiguous false
+1541	2	1	53.636	53.636	TxnRequest	error sim: connection refused, ambiguous false
+1542	4	1	53.753	53.753	TxnRequest	error sim: connection refused, ambiguous false
+1543	0	5	53.791	53.791	RangeRequest	error sim: connection refused, ambiguous false
+1544	6	4	53.833	53.833	TxnRequest	error sim: connection refused, ambiguous false
+1545	5	5	53.908	53.908	TxnRequest	error sim: connection refused, ambiguous false
+1546	7	5	54.035	54.035	RangeRequest	error sim: connection refused, ambiguous false
+1547	6	5	54.139	54.139	TxnRequest	error sim: connection refused, ambiguous false
+1548	7	2	54.183	54.183	RangeRequest	error sim: connection refused, ambiguous false
+1549	1	4	54.230	54.230	TxnRequest	error sim: connection refused, ambiguous false
+1550	5	4	54.275	54.275	TxnRequest	error sim: connection refused, ambiguous false
+1551	1	4	54.371	54.371	RangeRequest	error sim: connection refused, ambiguous false
+1552	5	5	54.409	54.409	TxnRequest	error sim: connection refused, ambiguous false
+1553	3	1	54.505	54.505	TxnRequest	error sim: connection refused, ambiguous false
+1554	2	1	54.632	54.633	RangeRequest	error sim: connection refused, ambiguous false
+1555	4	2	54.669	54.670	RangeRequest	error sim: connection refused, ambiguous false
+1556	2	5	54.679	54.679	RangeRequest	error sim: connection refused, ambiguous false
+1557	0	4	54.713	54.714	TxnRequest	error sim: connection refused, ambiguous false
+1558	1	5	54.759	54.759	TxnRequest	error sim: connection refused, ambiguous false
+1559	3	3	54.774	54.774	RangeRequest	error sim: connection refused, ambiguous false
+1560	6	5	54.933	54.934	RangeRequest	error sim: connection refused, ambiguous false
+1561	4	4	54.945	54.945	RangeRequest	error sim: connection refused, ambiguous false
+1562	5	4	54.977	54.977	RangeRequest	error sim: connection refused, ambiguous false
+1563	8	4	51.983	54.983	RangeRequest	error sim: client timed out, ambiguous true
+1564	6	1	55.022	55.022	TxnRequest	error sim: connection refused, ambiguous false
+1565	4	5	55.074	55.074	TxnRequest	error sim: connection refused, ambiguous false
+1566	3	3	55.077	55.077	RangeRequest	error sim: connection refused, ambiguous false
+1567	7	2	55.085	55.085	TxnRequest	error sim: connection refused, ambiguous false
+1568	1	1	55.358	55.358	TxnRequest	error sim: connection refused, ambiguous false
+1569	2	1	55.643	55.643	RangeRequest	error sim: connection refused, ambiguous false
+1570	4	4	55.678	55.678	RangeRequest	error sim: connection refused, ambiguous false
+1571	5	4	55.685	55.685	TxnRequest	error sim: connection refused, ambiguous false
+1572	6	2	55.615	55.713	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1573	0	2	55.506	55.713	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1574	4	4	55.863	55.863	TxnRequest	error sim: connection refused, ambiguous false
+1575	7	1	55.884	55.884	TxnRequest	error sim: connection refused, ambiguous false
+1576	3	4	56.009	56.009	RangeRequest	error sim: connection refused, ambiguous false
+1577	1	5	56.037	56.037	TxnRequest	error sim: connection refused, ambiguous false
+1578	5	4	56.084	56.084	TxnRequest	error sim: connection refused, ambiguous false
+1579	6	2	56.110	56.110	TxnRequest	error sim: connection refused, ambiguous false
+1580	0	2	56.348	56.348	TxnRequest	error sim: connection refused, ambiguous false
+1581	2	4	56.362	56.362	RangeRequest	error sim: connection refused, ambiguous false
+1582	4	4	56.391	56.391	TxnRequest	error sim: connection refused, ambiguous false
+1583	3	1	56.402	56.402	RangeRequest	error sim: connection refused, ambiguous false
+1584	2	5	56.515	56.515	TxnRequest	error sim: connection refused, ambiguous false
+1585	6	4	56.517	56.517	RangeRequest	error sim: connection refused, ambiguous false
+1586	1	1	56.606	56.607	TxnRequest	error sim: connection refused, ambiguous false
+1587	0	4	56.650	56.651	TxnRequest	error sim: connection refused, ambiguous false
+1588	5	5	56.688	56.688	TxnRequest	error sim: connection refused, ambiguous false
+1589	1	3	56.662	56.730	TxnRequest	error sim: connection lost, ambiguous true
+1590	7	3	56.575	56.730	TxnRequest	error sim: connection lost, ambiguous true
+1591	1	5	56.903	56.903	RangeRequest	error sim: connection refused, ambiguous false
+1592	2	4	56.925	56.925	TxnRequest	error sim: connection refused, ambiguous false
+1593	3	3	56.927	56.927	RangeRequest	error sim: connection refused, ambiguous false
+1594	0	4	56.974	56.974	TxnRequest	error sim: connection refused, ambiguous false
+1595	4	4	56.996	56.996	TxnRequest	error sim: connection refused, ambiguous false
+1596	0	5	57.054	57.054	TxnRequest	error sim: connection refused, ambiguous false
+1597	6	3	57.129	57.129	TxnRequest	error sim: connection refused, ambiguous false
+1598	2	3	57.147	57.147	TxnRequest	error sim: connection refused, ambiguous false
+1599	5	2	57.070	57.162	TxnRequest	error sim: connection lost, ambiguous true
+1600	0	5	57.216	57.216	TxnRequest	error sim: connection refused, ambiguous false
+1601	3	4	57.403	57.403	RangeRequest	error sim: connection refused, ambiguous false
+1602	3	5	57.469	57.469	TxnRequest	error sim: connection refused, ambiguous false
+1603	1	1	57.725	57.725	TxnRequest	error sim: connection refused, ambiguous false
+1604	7	2	57.764	57.764	RangeRequest	error sim: connection refused, ambiguous false
+1605	4	5	57.950	57.950	TxnRequest	error sim: connection refused, ambiguous false
+1606	2	5	57.996	57.996	TxnRequest	error sim: connection refused, ambiguous false
+1607	7	2	58.003	58.003	RangeRequest	error sim: connection refused, ambiguous false
+1608	0	5	58.023	58.023	RangeRequest	error sim: connection refused, ambiguous false
+1609	6	1	58.029	58.029	RangeRequest	error sim: connection refused, ambiguous false
+1610	5	2	58.058	58.059	TxnRequest	error sim: connection refused, ambiguous false
+1611	5	2	58.119	58.119	TxnRequest	error sim: connection refused, ambiguous false
+1612	3	5	58.158	58.159	RangeRequest	error sim: connection refused, ambiguous false
+1613	4	3	58.376	58.376	TxnRequest	error sim: connection refused, ambiguous false
+1614	3	3	58.435	58.435	TxnRequest	error sim: connection refused, ambiguous false
+1615	0	3	58.479	58.479	TxnRequest	error sim: connection refused, ambiguous false
+1616	1	2	58.624	58.624	RangeRequest	error sim: connection refused, ambiguous false
+1617	5	1	58.709	58.709	TxnRequest	error sim: connection refused, ambiguous false
+1618	6	3	58.766	58.766	RangeRequest	error sim: connection refused, ambiguous false
+1619	7	3	58.856	58.856	TxnRequest	error sim: connection refused, ambiguous false
+1620	8	4	55.919	58.919	TxnRequest	error sim: client timed out, ambiguous true
+1621	4	1	58.975	58.975	TxnRequest	error sim: connection refused, ambiguous false
+1622	3	4	59.063	59.063	TxnRequest	error sim: connection refused, ambiguous false
+1623	2	2	58.947	59.070	RangeRequest	error rpc error: code = Canceled desc = grpc: the client connection is closing, ambiguous true
+1624	0	2	59.208	59.208	TxnRequest	error sim: connection refused, ambiguous false
+1625	2	3	59.271	59.271	RangeRequest	error sim: connection refused, ambiguous false
+1626	5	4	59.366	59.366	TxnRequest	error sim: connection refused, ambiguous false
+1627	1	5	59.389	59.389	RangeRequest	error sim: connection refused, ambiguous false
+1628	7	5	59.445	59.445	TxnRequest	error sim: connection refused, ambiguous false
+1629	6	4	59.521	59.521	TxnRequest	error sim: connection refused, ambiguous false
+1630	4	2	59.705	59.705	RangeRequest	error sim: connection refused, ambiguous false
+1631	3	4	59.749	59.749	TxnRequest	error sim: connection refused, ambiguous false
+1632	5	2	60.013	60.013	RangeRequest	error sim: connection refused, ambiguous false
+1633	2	5	60.029	60.029	RangeRequest	error sim: connection refused, ambiguous false
+1634	0	4	60.189	60.477	CompactionRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1635	7	3	59.845	60.477	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1636	6	4	60.164	60.477	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: sim: connection reset", ambiguous true
+1637	7	5	60.682	60.682	TxnRequest	error sim: connection refused, ambiguous false
+1638	2	5	60.682	60.682	TxnRequest	error sim: connection refused, ambiguous false
+1639	5	4	61.004	61.004	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1640	6	3	61.333	61.333	RangeRequest	error sim: connection refused, ambiguous false
+1641	5	3	61.512	61.512	RangeRequest	error sim: connection refused, ambiguous false
+1642	7	5	61.528	61.528	TxnRequest	error sim: connection refused, ambiguous false
+1643	3	2	60.541	61.720	RangeRequest	error sim: connection lost, ambiguous true
+1644	2	2	61.517	61.720	TxnRequest	error sim: connection lost, ambiguous true
+1645	4	2	60.676	61.720	TxnRequest	error sim: connection lost, ambiguous true
+1646	0	2	60.957	61.720	CompactionRequest	error sim: connection lost, ambiguous true
+1647	1	2	60.301	61.720	TxnRequest	error sim: connection lost, ambiguous true
+1648	0	3	61.880	61.880	CompactionRequest	error sim: connection refused, ambiguous false
+1649	5	1	61.900	61.900	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1650	6	3	61.939	61.939	TxnRequest	error sim: connection refused, ambiguous false
+1651	7	4	62.031	62.032	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1652	2	1	62.163	62.163	TxnRequest	error sim: connection refused, ambiguous false
+1653	3	5	62.165	62.165	TxnRequest	error sim: connection refused, ambiguous false
+1654	7	4	62.457	62.457	LeaseGrantRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: Error while dialing: sim: connection refused", ambiguous false
+1655	0	3	62.501	62.501	CompactionRequest	error sim: connection refused, ambiguous false
+1656	3	5	62.569	62.569	TxnRequest	error sim: connection refused, ambiguous false
+1657	6	2	62.654	62.654	TxnRequest	error sim: connection refused, ambiguous false
+1658	1	1	62.680	62.681	TxnRequest	error sim: connection refused, ambiguous false
+1659	4	5	62.718	62.718	TxnRequest	error sim: connection refused, ambiguous false
+1660	5	1	62.726	62.726	RangeRequest	error sim: connection refused, ambiguous false
+1661	2	2	62.829	62.829	TxnRequest	error sim: connection refused, ambiguous false
+1662	7	4	62.845	62.845	TxnRequest	error sim: connection refused, ambiguous false
+1663	5	5	62.873	62.873	TxnRequest	error sim: connection refused, ambiguous false
+1664	8	4	59.877	62.877	TxnRequest	error sim: client timed out, ambiguous true
+1665	5	2	62.933	62.933	TxnRequest	error sim: connection refused, ambiguous false
+1666	7	2	63.126	63.126	RangeRequest	error sim: connection refused, ambiguous false
+1667	6	2	63.240	63.241	TxnRequest	error sim: connection refused, ambiguous false
+1668	3	5	63.324	63.324	RangeRequest	error sim: connection refused, ambiguous false
+1669	0	1	63.472	63.472	CompactionRequest	error sim: connection refused, ambiguous false
+1670	1	1	63.516	63.516	RangeRequest	error sim: connection refused, ambiguous false
+1671	2	4	63.566	63.566	RangeRequest	error sim: connection refused, ambiguous false
+1672	0	2	63.629	63.629	CompactionRequest	error sim: connection refused, ambiguous false
+1673	4	4	63.704	63.704	TxnRequest	error sim: connection refused, ambiguous false
+1674	6	3	63.427	63.714	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1675	0	4	63.722	63.723	CompactionRequest	error sim: connection refused, ambiguous false
+1676	3	5	63.852	63.853	RangeRequest	error sim: connection refused, ambiguous false
+1677	5	1	63.869	63.869	RangeRequest	error sim: connection refused, ambiguous false
+1678	5	2	64.065	64.066	TxnRequest	error sim: connection refused, ambiguous false
+1679	5	4	64.139	64.140	RangeRequest	error sim: connection refused, ambiguous false
+1680	7	5	64.141	64.141	TxnRequest	error sim: connection refused, ambiguous false
+1681	4	5	64.200	64.200	RangeRequest	error sim: connection refused, ambiguous false
+1682	1	1	64.241	64.242	RangeRequest	error sim: connection refused, ambiguous false
+1683	3	4	64.203	64.258	TxnRequest	error rpc error: code = Unavailable desc = connection error: desc = "transport: authentication handshake failed: EOF", ambiguous true
+1684	2	3	64.313	64.313	TxnRequest	error sim: connection refused, ambiguous false
+1685	7	1	64.329	64.329	RangeRequest	error sim: connection refused, ambiguous false
+1686	7	4	64.395	64.395	TxnRequest	error sim: connection refused, ambiguous false
+1687	0	1	64.436	64.436	CompactionRequest	error sim: connection refused, ambiguous false
+1688	6	1	64.436	64.437	TxnRequest	error sim: connection refused, ambiguous false
+1689	3	1	64.892	64.892	TxnRequest	error sim: connection refused, ambiguous false
+1690	5	4	64.902	64.902	RangeRequest	error sim: connection refused, ambiguous false
+1691	7	3	64.955	64.956	TxnRequest	error sim: connection refused, ambiguous false
+1692	4	3	65.036	65.036	TxnRequest	error sim: connection refused, ambiguous false
+1693	2	1	65.049	65.049	TxnRequest	error sim: connection refused, ambiguous false
+1694	3	4	65.053	65.053	TxnRequest	error sim: connection refused, ambiguous false
+1695	7	3	65.084	65.084	TxnRequest	error sim: connection refused, ambiguous false
+1696	4	1	65.157	65.157	TxnRequest	error sim: connection refused, ambiguous false
+1697	4	2	65.235	65.235	TxnRequest	error sim: connection refused, ambiguous false
+1698	1	3	65.239	65.240	RangeRequest	error sim: connection refused, ambiguous false
+1699	0	4	65.322	65.323	CompactionRequest	error sim: connection refused, ambiguous false
+1700	6	5	65.331	65.331	RangeRequest	error sim: connection refused, ambiguous false
+1701	2	5	65.372	65.372	TxnRequest	error sim: connection refused, ambiguous false
+1702	3	4	65.393	65.393	RangeRequest	error sim: connection refused, ambiguous false
+1703	5	2	65.538	65.538	TxnRequest	error sim: connection refused, ambiguous false
+1704	2	2	65.580	65.580	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1705	2	2	65.703	65.703	RangeRequest	error sim: connection refused, ambiguous false
+1706	3	4	65.884	65.885	RangeRequest	error sim: connection refused, ambiguous false
+1707	4	2	65.947	65.947	RangeRequest	error sim: connection refused, ambiguous false
+1708	8	4	62.989	65.989	TxnRequest	error sim: client timed out, ambiguous true
+1709	7	5	65.998	65.998	TxnRequest	error sim: connection refused, ambiguous false
+1710	6	5	66.092	66.093	TxnRequest	error sim: connection refused, ambiguous false
+1711	7	5	66.122	66.123	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1712	3	5	66.192	66.192	TxnRequest	error sim: connection refused, ambiguous false
+1713	7	5	66.195	66.195	RangeRequest	error sim: connection refused, ambiguous false
+1714	0	5	66.223	66.223	CompactionRequest	error sim: connection refused, ambiguous false
+1715	5	3	65.867	66.599	TxnRequest	error sim: connection lost, ambiguous true
+1716	6	3	66.462	66.599	TxnRequest	error sim: connection lost, ambiguous true
+1717	4	3	66.535	66.599	LeaseGrantRequest	error sim: connection lost, ambiguous true
+1718	1	3	65.986	66.599	RangeRequest	error sim: connection lost, ambiguous true
+1719	4	1	66.692	66.692	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1720	2	3	66.692	66.693	TxnRequest	error sim: connection refused, ambiguous false
+1721	7	1	66.701	66.701	TxnRequest	error sim: connection refused, ambiguous false
+1722	3	1	66.744	66.744	TxnRequest	error sim: connection refused, ambiguous false
+1723	1	2	66.807	66.808	RangeRequest	error sim: connection refused, ambiguous false
+1724	4	4	66.914	66.914	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1725	6	3	66.941	66.942	TxnRequest	error sim: connection refused, ambiguous false
+1726	1	3	66.984	66.984	RangeRequest	error sim: connection refused, ambiguous false
+1727	6	3	67.029	67.029	RangeRequest	error sim: connection refused, ambiguous false
+1728	3	3	67.032	67.032	TxnRequest	error sim: connection refused, ambiguous false
+1729	0	5	67.046	67.046	CompactionRequest	error sim: connection refused, ambiguous false
+1730	5	2	67.107	67.107	RangeRequest	error sim: connection refused, ambiguous false
+1731	7	1	67.248	67.248	RangeRequest	error sim: connection refused, ambiguous false
+1732	2	1	67.383	67.383	RangeRequest	error sim: connection refused, ambiguous false
+1733	4	5	67.459	67.459	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1734	0	2	67.667	67.668	CompactionRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1735	1	3	67.861	67.862	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1736	1	4	67.947	67.948	LeaseGrantRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1737	5	1	68.119	68.119	TxnRequest	error sim: connection refused, ambiguous false
+1738	2	1	68.179	68.179	TxnRequest	error sim: connection refused, ambiguous false
+1739	0	2	68.427	68.428	CompactionRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1740	1	2	68.429	68.430	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1741	0	5	68.660	68.660	CompactionRequest	error sim: connection refused, ambiguous false
+1742	5	5	68.737	68.737	TxnRequest	error sim: connection refused, ambiguous false
+1743	0	5	69.094	69.094	CompactionRequest	error sim: connection refused, ambiguous false
+1744	8	4	66.236	69.236	RangeRequest	error sim: client timed out, ambiguous true
+1745	3	2	67.643	70.643	RangeRequest	error sim: client timed out, ambiguous true
+1746	6	3	67.871	70.871	RangeRequest	error sim: client timed out, ambiguous true
+1747	7	2	68.041	71.041	RangeRequest	error sim: client timed out, ambiguous true
+1748	4	3	68.442	71.442	RangeRequest	error sim: client timed out, ambiguous true
+1749	1	3	68.570	71.570	RangeRequest	error sim: client timed out, ambiguous true
+1750	2	2	68.590	71.590	RangeRequest	error sim: client timed out, ambiguous true
+1751	8	4	69.382	72.382	TxnRequest	error sim: client timed out, ambiguous true
+1752	0	2	69.485	72.485	CompactionRequest	error sim: client timed out, ambiguous true
+1753	5	2	69.656	72.656	TxnRequest	error sim: client timed out, ambiguous true
+1754	3	3	71.314	74.314	RangeRequest	error sim: client timed out, ambiguous true
+1755	7	3	71.466	74.420	TxnRequest	success
+1756	5	3	72.864	74.458	RangeRequest	success
+1757	8	4	72.655	74.504	RangeRequest	success
+1758	1	2	72.154	74.563	LeaseGrantRequest	success
+1759	4	2	71.625	74.563	TxnRequest	success
+1760	7	2	74.460	74.563	TxnRequest	success
+1761	6	2	71.839	74.563	TxnRequest	success
+1762	0	4	73.000	74.570	CompactionRequest	error rpc error: code = OutOfRange desc = etcdserver: mvcc: required revision has been compacted, ambiguous false
+1763	2	4	72.497	74.570	TxnRequest	success
+1764	5	2	74.498	74.595	TxnRequest	success
+1765	8	4	74.544	74.615	TxnRequest	success
+1766	5	1	74.635	74.635	TxnRequest	error sim: connection refused, ambiguous false
+1767	7	3	74.603	74.637	RangeRequest	success
+1768	2	3	74.610	74.648	TxnRequest	success
+1769	4	2	74.603	74.670	TxnRequest	success
+1770	6	2	74.603	74.672	TxnRequest	success
+1771	1	4	74.603	74.680	TxnRequest	success
+1772	7	3	74.677	74.715	TxnRequest	success
+1773	8	4	74.655	74.725	RangeRequest	success
+1774	1	3	74.720	74.755	TxnRequest	success
+1775	2	2	74.688	74.757	TxnRequest	success
+1776	4	2	74.710	74.780	TxnRequest	success
+1777	3	5	74.785	74.786	TxnRequest	error sim: connection refused, ambiguous false
+1778	6	4	74.712	74.787	TxnRequest	success
+1779	1	5	74.795	74.796	TxnRequest	error sim: connection refused, ambiguous false
+1780	0	2	74.748	74.819	TxnRequest	success
+1781	7	2	74.755	74.825	TxnRequest	success
+1782	6	1	74.827	74.828	TxnRequest	error sim: connection refused, ambiguous false
+1783	8	4	74.765	74.837	TxnRequest	success
+1784	0	5	74.859	74.860	TxnRequest	error sim: connection refused, ambiguous false
+1785	2	2	74.797	74.868	TxnRequest	success
+1786	4	4	74.820	74.895	TxnRequest	success
+1787	7	3	74.865	74.904	RangeRequest	success
+1788	2	3	74.908	74.943	TxnRequest	success
+1789	7	1	74.944	74.944	RangeRequest	error sim: connection refused, ambiguous false
+1790	8	4	74.877	74.947	RangeRequest	success
+1791	4	4	74.935	75.006	TxnRequest	success
+1792	2	2	74.983	75.055	RangeRequest	success
+1793	8	4	74.987	75.056	TxnRequest	success
+1794	4	3	75.046	75.080	RangeRequest	success
+1795	2	5	75.095	75.095	LeaseGrantRequest	error sim: connection refused, ambiguous false
+1796	1	4	75.040	75.111	TxnRequest	success
+1797	4	3	75.120	75.155	TxnRequest	success
+1798	8	4	75.096	75.165	RangeRequest	success
+1799	6	4	75.130	75.199	TxnRequest	success
+1800	1	4	75.151	75.222	TxnRequest	success
+1801	6	1	75.239	75.240	TxnRequest	error rpc error: code = Unavailable desc = etcdserver: no leader, ambiguous false
+1802	4	2	75.195	75.260	TxnRequest	success
+1803	8	4	75.205	75.275	TxnRequest	success
+1804	5	2	75.252	75.319	TxnRequest	success
+1805	4	4	75.300	75.353	RangeRequest	success
+1806	8	4	75.315	75.389	TxnRequest	success
+1807	4	4	75.393	75.446	RangeRequest	success
+1808	8	4	75.429	75.480	RangeRequest	success
+1809	8	4	75.520	75.593	TxnRequest	success
+1810	3	2	75.561	75.628	TxnRequest	success
+1811	8	4	75.633	75.700	TxnRequest	success
+1812	3	3	75.668	75.705	TxnRequest	success
+1813	1	1	75.262	75.708	TxnRequest	success
+1814	4	1	75.486	75.708	TxnRequest	success
+1815	1	3	75.748	75.781	TxnRequest	success
+1816	4	3	75.748	75.784	TxnRequest	success
+1817	3	2	75.745	75.808	TxnRequest	success
+1818	8	4	75.740	75.809	TxnRequest	success
+1819	1	1	75.821	75.873	TxnRequest	success
+1820	4	1	75.824	75.875	LeaseGrantRequest	success
+1821	3	2	75.848	75.914	TxnRequest	success
+1822	0	3	75.881	75.916	TxnRequest	success
+1823	8	4	75.849	75.917	TxnRequest	success
+1824	2	1	75.916	75.968	TxnRequest	success
+1825	1	2	75.913	75.978	RangeRequest	success
+1826	4	2	75.915	75.981	TxnRequest	success
+1827	3	2	75.954	76.024	TxnRequest	success
+1828	0	2	75.956	76.024	TxnRequest	success
+1829	8	4	75.957	76.027	TxnRequest	success
+1830	1	3	76.018	76.052	TxnRequest	success
+1831	2	2	76.008	76.075	RangeRequest	success
+1832	4	2	76.021	76.088	TxnRequest	success
+1833	1	1	76.092	76.130	RangeRequest	success
+1834	3	2	76.064	76.131	TxnRequest	success
+1835	0	2	76.064	76.132	TxnRequest	success
+1836	8	4	76.067	76.135	TxnRequest	success
+1837	1	3	76.170	76.203	TxnRequest	success
+1838	3	1	76.171	76.207	RangeRequest	success
+1839	0	2	76.172	76.235	TxnRequest	success
+1840	8	4	76.175	76.240	TxnRequest	success
+1841	3	1	76.247	76.297	TxnRequest	success
+1842	6	2	76.261	76.324	TxnRequest	success
+1843	8	4	76.280	76.343	TxnRequest	success
+1844	3	2	76.337	76.403	TxnRequest	success
+1845	6	4	76.364	76.433	RangeRequest	success
+1846	8	4	76.383	76.450	TxnRequest	success
+1847	3	1	76.443	76.495	TxnRequest	success
+1848	6	1	76.473	76.524	TxnRequest	success
+1849	8	4	76.490	76.557	RangeRequest	success
+1850	3	1	76.535	76.588	TxnRequest	success
+1851	6	1	76.564	76.616	TxnRequest	success
+1852	3	3	76.628	76.665	TxnRequest	success
+1853	8	4	76.597	76.666	TxnRequest	success
+1854	6	1	76.656	76.705	TxnRequest	success
+1855	3	1	76.705	76.768	LeaseGrantRequest	success
+1856	8	4	76.706	76.770	TxnRequest	success
+1857	3	1	76.808	76.858	TxnRequest	success
+1858	8	4	76.810	76.876	TxnRequest	success
+1859	3	2	76.898	76.967	TxnRequest	success
+1860	8	4	76.916	76.981	TxnRequest	success
+1861	8	4	77.021	77.092	TxnRequest	success
+1862	8	4	77.132	77.198	RangeRequest	success
+1863	8	4	77.238	77.288	RangeRequest	success
+1864	8	4	77.328	77.394	TxnRequest	success
+1865	3	5	77.007	77.475	TxnRequest	success
+1866	6	5	76.745	77.475	LeaseGrantRequest	success
+1867	5	5	75.359	77.475	RangeRequest	success
+1868	4	5	76.128	77.475	TxnRequest	success
+1869	0	5	76.275	77.475	TxnRequest	success
+1870	7	5	75.172	77.475	RangeRequest	success
+1871	1	5	76.243	77.475	TxnRequest	success
+1872	2	5	76.115	77.475	RangeRequest	success

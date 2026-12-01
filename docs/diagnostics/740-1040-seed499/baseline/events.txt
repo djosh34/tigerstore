@@ -1,0 +1,42 @@
+trace.txt:424: 22327.906 ms node 4: fenced: wl: corrupt log: the record at log offset 106015 does not check, and a later sync says the log is durable past it
+trace.txt:662: 37170.585 ms node 4: replaced by member 1036587513 on an empty disk
+trace.txt:745: 42404.210 ms DIAG node 2 history moves 0 -> 1 at applied 768 rev 733
+trace.txt:746: 42424.873 ms DIAG node 3 history moves 0 -> 1 at applied 768 rev 733
+trace.txt:747: 42424.898 ms DIAG node 5 history moves 0 -> 1 at applied 768 rev 733
+trace.txt:910: 49395.263 ms node 5: fenced: wl: corrupt log: the record at log offset 398505 does not check, and a later sync says the log is durable past it
+trace.txt:942: 50510.332 ms node 1: fenced: wl: corrupt log: the record at log offset 30171 does not check, and a later sync says the log is durable past it
+trace.txt:984: 53066.281 ms DIAG node 2 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1044: 55703.584 ms DIAG node 2 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1050: 55720.545 ms DIAG node 3 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1126: 58968.845 ms DIAG node 2 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1205: 63712.584 ms DIAG node 3 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1293: 67368.039 ms healing
+trace.txt:1306: 67522.361 ms DIAG node 2 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1317: 67632.802 ms DIAG node 3 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1365: 70244.995 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 0
+trace.txt:1371: 70787.769 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1373: 71345.294 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1385: 71884.216 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1388: 72414.080 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1418: 72959.777 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1422: 73499.481 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1430: 74037.024 ms DIAG append 3 -> 1036587513 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1436: 74386.982 ms DIAG append 3 -> 1036587513 term 6 prev 408 entries 409-792 receiver applied 408
+trace.txt:1440: 74412.158 ms DIAG node 1036587513 caught replacement target 754 at entry 754
+trace.txt:1441: 74423.386 ms DIAG node 3 history moves 1 -> 2 at applied 795 rev 754
+trace.txt:1442: 74435.222 ms DIAG node 1036587513 history moves 0 -> 1 at applied 786 rev 751
+trace.txt:1443: 74443.801 ms DIAG node 2 history moves 1 -> 2 at applied 795 rev 754
+trace.txt:1444: 74451.967 ms DIAG node 1036587513 history moves 1 -> 2 at applied 792 rev 753
+trace.txt:1518: 75082.015 ms node 1: replaced by member 1859830464 on an empty disk
+trace.txt:1521: 75120.576 ms node 5: replaced by member 3424552235 on an empty disk
+trace.txt:1579: 75544.242 ms DIAG append 3 -> 1859830464 term 6 prev 0 entries 1-408 receiver applied 0
+trace.txt:1591: 75632.497 ms DIAG append 3 -> 1859830464 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1601: 75707.772 ms DIAG node 1859830464 caught replacement target 831 at entry 831
+trace.txt:1602: 75708.055 ms DIAG node 1859830464 history moves 0 -> 1 at applied 845 rev 791
+trace.txt:1616: 75778.814 ms DIAG append 3 -> 3424552235 term 6 prev 0 entries 1-408 receiver applied 0
+trace.txt:1658: 76010.743 ms DIAG append 3 -> 3424552235 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1692: 76254.776 ms DIAG append 3 -> 3424552235 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1726: 76486.970 ms DIAG append 3 -> 3424552235 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1754: 76718.688 ms DIAG append 3 -> 3424552235 term 6 prev 0 entries 1-408 receiver applied 408
+trace.txt:1775: 76918.158 ms DIAG node 3424552235 caught replacement target 832 at entry 832
+trace.txt:1776: 76927.436 ms DIAG node 3424552235 history moves 0 -> 1 at applied 860 rev 803

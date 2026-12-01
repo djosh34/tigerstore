@@ -311,6 +311,7 @@ func (h *wlHooks) Applied(e *raftpb.Entry, hash uint64, state func() uint64) {
 	if n.catchUp > 0 && e.GetIndex() >= n.catchUp {
 		// A replacing member caught up: the liveness rule holds it once
 		// it had the time to recover (replace).
+		s.tracef("DIAG node %d caught replacement target %d at entry %d", n.id, n.catchUp, e.GetIndex())
 		n.stalls[n.catchUpWin][1] = s.now() + max(s.cfg.Faults.MaxDown, Second) + s.cfg.LiveAfter
 		n.catchUp = 0
 	}
@@ -596,6 +597,9 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 			s.leaseLeaders = append(s.leaseLeaders, s.now())
 		}
 	}
+	if st.HistMoves != p.wl.turn.HistMoves {
+		s.tracef("DIAG node %d history moves %d -> %d at applied %d rev %d", n.id, p.wl.turn.HistMoves, st.HistMoves, st.Applied, st.Rev)
+	}
 	p.wl.turn = st
 	if k := len(n.installs) - 1; k >= 0 {
 		if w := &n.installs[k]; w.installed != 0 && w.caughtUp == 0 && st.Applied >= w.target {
@@ -742,6 +746,12 @@ func (h *wlHooks) Deliver(m *raftpb.Message) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := h.p.n
+	if s.healed && s.now() < 85*Second && m.GetType() == raftpb.MsgApp {
+		entries := m.GetEntries()
+		if len(entries) > 0 {
+			s.tracef("DIAG append %d -> %d term %d prev %d entries %d-%d receiver applied %d", m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), entries[0].GetIndex(), entries[len(entries)-1].GetIndex(), h.p.wl.turn.Applied)
+		}
+	}
 	return n.proc != h.p || !s.grayDrops(n, m) && (n.drop == nil || !n.drop(m))
 }
 

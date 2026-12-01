@@ -1,0 +1,9 @@
+os_linux_.go:537: DIAG heal=67368039276 liveFrom=71368039276 stop=77368039276 end=319368039276 lateStop=0 grayHealed=0 LiveAfter=4000000000 Heal=10000000000
+os_linux_.go:537: DIAG node=1859830464 fenced=false out=false stalls=[[48007800152 51332594719] [50510331890 81707772153]]
+os_linux_.go:537: DIAG node=2 fenced=false out=false stalls=[]
+os_linux_.go:537: DIAG node=3 fenced=false out=false stalls=[[49500458475 51662877837] [56021671023 58770746392] [59866152382 63566779816] [64075034159 66067717622]]
+os_linux_.go:537: DIAG node=1036587513 fenced=false out=false stalls=[[22327905885 80412157650] [48677621424 50219478235] [48886139401 50774779830] [55535424236 59285570930]]
+os_linux_.go:537: DIAG node=3424552235 fenced=false out=false stalls=[[49395262657 82918158266]]
+os_linux_.go:537: DIAG counted=47
+scenario_test.go:265: seed 499: liveness: only 47 calls completed after healing
+simrun: seed TestScenarios/499 FAIL
