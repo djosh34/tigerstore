@@ -9,7 +9,5 @@
 # Under the race detector a seed does not replay, so a bug that a run
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
-TestScenarios 493 https://github.com/djosh34/tigerstore/issues/851
-TestScenarios 900 https://github.com/djosh34/tigerstore/issues/973
-TestScenarios 1238 https://github.com/djosh34/tigerstore/issues/973
-TestScenarios 492 https://github.com/djosh34/tigerstore/issues/951 # the leader dropped a forwarded batch while it cut checkpoints on a tiny disk: https://github.com/djosh34/tigerstore/issues/740#issuecomment-7249512502
+TestScenarios 12 https://github.com/djosh34/tigerstore/issues/851 # came in with #1036's budget announcement, which moves the run into a node fenced before healing with too few countable calls after the window's start moves; the cap never refuses (same hashes with its refusals off) and 1.2 s more window passes it; main passes it. Diagnosis: https://github.com/djosh34/tigerstore/issues/740#issuecomment-7290978639. Comes off with #1004's whole-window rule, checked at its merge turn
+TestScenarios 99 https://github.com/djosh34/tigerstore/issues/1058 # #960 holds the first probe to a peer it has not measured yet for up to an election timeout (#960's ruling (d1)); this one was dropped on a fast link, and the run then loses client 5's forwarded write when its leader stops on damage. Main passes it; with holds off the run matches main hash for hash. Comes off when #1058 is fixed

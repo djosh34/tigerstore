@@ -114,10 +114,11 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// A checkpoint, which cuts the log behind it, every DiskBudget of
 		// log, as main's node cleans within it.
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
-		LogRing: s.ringSize(),
-		Logger:  log.New(&nodeLog{s: s, n: n}, "", 0),
-		Sys:     s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
-		Hooks:   &wlHooks{s: s, p: p},
+		TablesLine: s.cfg.tablesLine,
+		LogRing:    s.ringSize(),
+		Logger:     log.New(&nodeLog{s: s, n: n}, "", 0),
+		Sys:        s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
+		Hooks:      &wlHooks{s: s, p: p},
 	}
 	conn, err := grpc.NewClient(
 		"passthrough:///"+s.hostName(n.idx)+":2379",

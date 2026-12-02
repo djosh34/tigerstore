@@ -150,12 +150,23 @@ type TurnState struct {
 	// Silent says the node leads on a stalled disk and sends its peers
 	// nothing (silent.go).
 	Silent bool
+	// ArenaMoves counts the times the process's store moved its key arena
+	// down (arena.go).
+	ArenaMoves uint64
+	// HistMoves counts the times the process's store moved its history
+	// down (moveHist).
+	HistMoves uint64
 	// Members are the members as of the applied index, in ID order, and
 	// Removed the IDs of those the cluster removed, in order. Both are
 	// the node's own and change only when the members do: a hook keeps
 	// them as they are.
 	Members []TurnMember
 	Removed []uint64
+	// State is the store's state hash (store.stateHash), as of the turn's
+	// end: the store the node holds then, the one a snapshot installed
+	// included. It reads the store, so it is called only while the node
+	// holds still, as the simulator's frozen nodes do at a run's end.
+	State func() uint64
 }
 
 // LogValue is a value the store names in the log: its Len bytes at Off.

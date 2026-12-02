@@ -572,7 +572,9 @@ func replay(from *synthStore, log []proto.Message) (*mvcc.Store, []proto.Message
 		case alarm, errors.Is(err, rpctypes.ErrGRPCNoSpace):
 			// The checkers know no alarms: an alarm, and a write the
 			// NOSPACE alarm refused, which changed nothing, stay out of
-			// their log.
+			// their log. One wl raised ahead and disarmed by itself
+			// (#1039's ruling) is a deactivate in the log as an
+			// operator's.
 		case !expiry:
 			out, revs = append(out, op), append(revs, st.Store().Rev())
 		case resp != nil:
