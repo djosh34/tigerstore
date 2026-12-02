@@ -274,9 +274,10 @@ func TestAnUnmeasuredPeerHoldsForAnElectionTimeoutFromTheWrite(t *testing.T) {
 	}
 }
 
-// appendOfSize is appendTo with its entries' data size bytes in all.
-func appendOfSize(term, prev, last uint64, size int) *pb.Message {
-	m := appendTo(term, prev, last)
+// appendOfSize is appendTo at term 2 with its entries' data size bytes in
+// all.
+func appendOfSize(prev, last uint64, size int) *pb.Message {
+	m := appendTo(2, prev, last)
 	m.Entries[len(m.Entries)-1].Data = make([]byte, size)
 	return m
 }
@@ -287,17 +288,17 @@ func appendOfSize(term, prev, last uint64, size int) *pb.Message {
 // probe's copies went at once (#960's Opus review of (d1)).
 func TestACopysAnswerMeasuresTheFirstAppend(t *testing.T) {
 	n, p, sent := heldLane(t)
-	sent(appendOfSize(2, 1, 2, 256<<10))
+	sent(appendOfSize(1, 2, 256<<10))
 	written(n, p)
 	n.now = n.now.Add(electionTicks*tickEvery + time.Millisecond)
-	sent(appendOfSize(2, 1, 2, 256<<10)) // the copy, past the unmeasured window
+	sent(appendOfSize(1, 2, 256<<10)) // the copy, past the unmeasured window
 	written(n, p)
 	n.now = n.now.Add(time.Millisecond)
 	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
-	sent(appendOfSize(2, 2, 3, 256<<10))
+	sent(appendOfSize(2, 3, 256<<10))
 	written(n, p)
 	n.now = n.now.Add(20 * time.Millisecond)
-	if !p.holds(appendOfSize(2, 2, 3, 256<<10), false, n.now) {
+	if !p.holds(appendOfSize(2, 3, 256<<10), false, n.now) {
 		t.Fatal("after 256 KiB took a second to be answered, a resend 20 ms after the next 256 KiB left the buffer went")
 	}
 }
@@ -314,10 +315,10 @@ func TestASmallAnswerDoesNotHoldALargeResendLong(t *testing.T) {
 	written(n, p)
 	n.now = n.now.Add(2 * time.Millisecond)
 	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
-	sent(appendOfSize(2, 2, 3, 512<<10))
+	sent(appendOfSize(2, 3, 512<<10))
 	written(n, p)
 	n.now = n.now.Add(200 * time.Millisecond)
-	if p.holds(appendOfSize(2, 2, 3, 512<<10), false, n.now) {
+	if p.holds(appendOfSize(2, 3, 512<<10), false, n.now) {
 		t.Fatal("after a small append answered in 2 ms, a resend of 512 KiB 200 ms after it left the buffer was held")
 	}
 }
@@ -327,17 +328,17 @@ func TestASmallAnswerDoesNotHoldALargeResendLong(t *testing.T) {
 // (#960's Opus review of (d1)).
 func TestTheMeasuredRateSizesTheWindow(t *testing.T) {
 	n, p, sent := heldLane(t)
-	sent(appendOfSize(2, 1, 2, 64<<10))
+	sent(appendOfSize(1, 2, 64<<10))
 	written(n, p)
 	n.now = n.now.Add(50 * time.Millisecond)
 	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
-	sent(appendOfSize(2, 2, 3, 64<<10))
+	sent(appendOfSize(2, 3, 64<<10))
 	written(n, p)
 	wrote := n.now
-	if !p.holds(appendOfSize(2, 2, 3, 64<<10), false, wrote.Add(30*time.Millisecond)) {
+	if !p.holds(appendOfSize(2, 3, 64<<10), false, wrote.Add(30*time.Millisecond)) {
 		t.Fatal("a resend 30 ms after an append as large as one answered in 50 ms went")
 	}
-	if p.holds(appendOfSize(2, 2, 3, 64<<10), false, wrote.Add(70*time.Millisecond)) {
+	if p.holds(appendOfSize(2, 3, 64<<10), false, wrote.Add(70*time.Millisecond)) {
 		t.Fatal("a resend 70 ms after an append as large as one answered in 50 ms was held")
 	}
 }
