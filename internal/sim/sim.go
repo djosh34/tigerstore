@@ -1901,7 +1901,8 @@ func (s *Sim) stop() {
 
 // traceLines is how many lines of its trace a run keeps, and diskLines
 // how many disk calls each node keeps.
-const traceLines, diskLines = 3000, 4000
+// Diagnosis only: retain the early events too. hashes reconstructs the normal tail.
+const traceLines, diskLines = 300000, 4000
 
 // traceDisk keeps the disk calls of n, with the run's time, in
 // n.diskLog. Disk calls run with the lock held.

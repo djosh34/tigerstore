@@ -68,6 +68,13 @@ func runWith(t *testing.T, cfg Config, inspect func(*Sim) error) (*Result, error
 	var err error
 	// An hour more than the run's length, which a run of hours needs.
 	simrun.BubbleFor(t, time.Duration(cfg.length())+time.Hour, func(*testing.T) { res, err = runInspect(cfg, inspect) })
+	if res != nil {
+		for _, r := range res.History {
+			if r.Client == 5 && r.Call >= 47*Second && r.Call < 48*Second {
+				t.Logf("DIAG client=%d nodeIndex=%d call=%d return=%d request=%v error=%v", r.Client, r.Node, r.Call, r.Return, r.req, r.Err)
+			}
+		}
+	}
 	if simrun.InGosim && res != nil {
 		hashLines = append(hashLines, fmt.Sprintf("seed %d: %s", cfg.Seed, runHashes(res)))
 		simrun.Artifact("hashes", []byte(strings.Join(hashLines, "\n")+"\n"))
@@ -127,8 +134,14 @@ func hashes(res *Result) string {
 		return hex.EncodeToString(h.Sum(nil)[:8])
 	}
 	var out strings.Builder
+	// Diagnosis only: reconstruct the ordinary 3000-line buffer, which
+	// discards 750 lines whenever a new line arrives at capacity.
+	tail := res.Trace
+	for len(tail) > 3000 {
+		tail = tail[750:]
+	}
 	fmt.Fprintf(&out, "trace %s history %s",
-		sum(func(w io.Writer) { writeString(w, strings.Join(res.Trace, "\n")) }),
+		sum(func(w io.Writer) { writeString(w, strings.Join(tail, "\n")) }),
 		sum(func(w io.Writer) { writeHistory(w, res) }))
 	for _, n := range res.nodes {
 		fmt.Fprintf(&out, " node%d %s", n.id, sum(func(w io.Writer) {
