@@ -41,7 +41,7 @@ func TestAFloodOfNewKeysStopsAtTheKeyCap(t *testing.T) {
 				switch {
 				case err == nil:
 					taken.Add(1)
-				case errors.Is(err, rpctypes.ErrGRPCNoSpace), strings.Contains(err.Error(), "database space exceeded"):
+				case errors.Is(err, rpctypes.ErrNoSpace):
 					refused.Add(1)
 					return
 				default:
@@ -96,7 +96,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		var r putReq
 		if kind == kPut && parsePut(msg, &r) == nil && string(r.key) == "/keep" {
 			st := n.st
-			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys, histMoves: st.histMoves})
+			sampled.Store(&storeSample{rev: st.rev, histFree: st.nfree, trimming: st.trimming, moving: st.amove != nil, arenaMoves: st.arenaMoves, arenaTop: st.kmem.top, tables: st.tableBytes(), cap: n.keyCap(), nkeys: st.nkeys, keyFree: len(st.keyFree), nhist: st.nhist, live: st.liveKeys, histMoves: st.histMoves})
 		}
 	}
 	testAdmit.Store(&hook)
@@ -124,7 +124,7 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	}
 	pad.Wait()
 	noSpace := func(err error) bool {
-		return err != nil && (errors.Is(err, rpctypes.ErrGRPCNoSpace) || strings.Contains(err.Error(), "database space exceeded"))
+		return errors.Is(err, rpctypes.ErrNoSpace)
 	}
 	var taken atomic.Int64
 	var wg sync.WaitGroup
@@ -226,8 +226,8 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 	}
 	// A second compaction, past the deletes' revision, frees the keys'
 	// ids and slots, and the arena moves down. With no write but the new
-	// key's, which the cap refuses before it is proposed, the idle trim
-	// does it, and the key is taken.
+	// key's, which the cap refuses before it is proposed, the idle loop
+	// does it: the trim, then the arena's move, a step a turn (#1028).
 	if _, err := cli.Compact(ctx, after1.rev); err != nil {
 		t.Fatal(err)
 	}
@@ -246,15 +246,16 @@ func TestTheKeyCapClearsAfterDeleteAndCompaction(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// The key went in once the trim freed some ids; the rest of its room,
-	// the arena's move, comes at the trim's end. Probes are updates: they
-	// apply, and the trim goes on with them as with idle turns.
-	for wait := time.Now().Add(15 * time.Second); ; {
-		if p := probe("the second compaction's trim"); !p.trimming && p.arenaMoves > after1.arenaMoves {
+	// The key can go in as soon as the trim frees room for it, before
+	// the arena's move, which starts once the trim is done and goes on a
+	// step a turn (#1028). Only once the move has ended do the tables
+	// count the arena moved down, with room for many more.
+	for waited := 0; ; waited++ {
+		if p := probe(fmt.Sprint("after the second compaction ", waited)); !p.trimming && !p.moving && p.arenaMoves > after1.arenaMoves {
 			break
 		}
-		if time.Now().After(wait) {
-			t.Fatal("the second compaction's trim did not end, or the arena did not move, in 15 s")
+		if waited > 1500 {
+			t.Fatal("the second compaction's trim and the arena's move never ended")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -277,6 +278,7 @@ type storeSample struct {
 	rev        int64
 	histFree   uint32
 	trimming   bool
+	moving     bool
 	arenaMoves uint64
 	arenaTop   int
 	tables     int64

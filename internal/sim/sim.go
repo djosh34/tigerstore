@@ -2183,6 +2183,13 @@ func (s *Sim) restartLater(n *node, d int64) {
 func (s *Sim) exited(p *proc, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The process's last turn kept its store (wl.TurnState.State), which
+	// the end's comparison reads only of live processes: kept past the
+	// exit, every stopped node's store stayed on the heap, as its log
+	// values once did (TestWLStoppedNodesAreLetGo).
+	if p.wl != nil {
+		p.wl.turn.State = nil
+	}
 	n := p.n
 	if n.proc != p {
 		return

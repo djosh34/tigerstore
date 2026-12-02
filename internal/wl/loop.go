@@ -228,7 +228,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if n.wal, err = openWALRing(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.storage.restore); err != nil {
+	if n.wal, err = openWALRun(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.run, n.storage.restore); err != nil {
 		return err
 	}
 	if r := n.wal.ring; r != nil {
@@ -293,6 +293,9 @@ func run(ctx context.Context, cfg Config) error {
 	n.shell = l
 	if testLoops != nil {
 		testLoops(n.id, l)
+	}
+	if testNodes != nil {
+		testNodes.Store(cfg.DataDir, n)
 	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
 	if l.epfd, err = n.sys.epollCreate(); err != nil {
@@ -625,6 +628,11 @@ func (l *loop) handOver(h *handoff) {
 
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
+
+// testNodes, set only by tests, keeps each node a start makes by its data
+// directory, for the cluster tests' check of the members' states when
+// they stop (testCluster.stop).
+var testNodes *sync.Map
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
 // its context is done and, if it leads, it has no one to hand the
@@ -1122,12 +1130,15 @@ func (l *loop) run() error {
 		if d := time.Until(wake); d > 0 && !n.syncReady() && !n.bigReady() && !n.bigWatchReady() {
 			timeout = int((d + time.Millisecond - 1) / time.Millisecond)
 		}
-		// Idle, the loop goes on with a compaction's trim, and looks for
-		// events again without waiting while it has more (#998).
-		if idle && timeout > 0 && n.st.trimming {
+		// Idle, the loop goes on with a compaction's trim, an arena move or
+		// a due history move, and looks for events again without waiting
+		// while it has more (#998, #1036, #1040).
+		if idle && timeout > 0 {
+			trimming := n.st.trimming
 			if n.st.idleTrim() {
 				timeout = 0
-			} else {
+			}
+			if trimming && !n.st.trimming {
 				// The trim's skip of the tables' check ended here.
 				n.checkTables()
 			}
@@ -1231,8 +1242,11 @@ func (l *loop) run() error {
 		if n.wal.deferred {
 			n.wal.kick()
 		}
-		// The records this turn's reads built again go within the budget.
+		// The records this turn's reads built again go within the budget,
+		// a move of the key arena down goes on a step (stepArena), and a
+		// move of the history made due on an earlier turn runs (stepHist).
 		n.st.keepWithin()
+		n.stepMoves()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)

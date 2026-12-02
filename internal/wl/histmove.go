@@ -29,17 +29,52 @@ import (
 // free for compactHist to run: a quarter.
 const histFreeShare = 4
 
-// compactHist moves the history down (moveHist) once a quarter or more of
-// its used slots is free, and at least one, when no compaction's trim is
-// running: a trim frees slots in turns, and a move before its end would
-// be followed by another. With none free, a history of one to three
-// states passed the quarter's test and moved for nothing (#1040's
-// review).
+// compactHist makes a move of the history down due (stepHist) once a
+// quarter or more of its used slots is free, and at least one, when no
+// compaction's trim is running: a trim frees slots in turns, and a move
+// before its end would be followed by another. With none free, a history
+// of one to three states passed the quarter's test and moved for nothing
+// (#1040's review).
 func (st *store) compactHist() {
-	if used := int64(st.nhist) - 1; !st.trimming && st.nfree > 0 && used > 0 && int64(st.nfree) >= used/histFreeShare {
-		st.moveHist()
+	if st.histMoveWanted() && !st.histDue {
+		st.histDue, st.histDueTurn = true, st.turns
 	}
 }
+
+// histMoveWanted is whether the history has a quarter or more of its used
+// slots free, at least one, and no trim runs. The quarter is exact: one
+// free slot of seven passed a quarter rounded down (#1040's Astra review).
+func (st *store) histMoveWanted() bool {
+	used := int64(st.nhist) - 1
+	return !st.trimming && st.nfree > 0 && used > 0 && int64(st.nfree)*histFreeShare >= used
+}
+
+// stepHist runs once a turn of the loop, before its applies: a move made
+// due (compactHist) runs on a later turn than the apply, or idle trim,
+// that made it due, and only if it is still wanted. It reports whether it
+// moved. The trim's last step
+// and the move, together, took 245 ms of one turn at 2 GiB's cap; each
+// alone fits a turn (#1040's Astra review, TestAHistoryMoveFitsATurn).
+func (st *store) stepHist() (moved bool) {
+	st.turns++
+	if !st.histDue || st.turns < st.histDueTurn+2 {
+		return false
+	}
+	st.histDue = false
+	if st.histMoveWanted() {
+		st.moveHist()
+		return true
+	}
+	return false
+}
+
+// histDrop gives the pages of a moved history's tail back (dropPages); a
+// test refuses it.
+var histDrop = dropPages
+
+// histResident is how many history slots are resident: to the high-water
+// mark, or past it to the end of a tail the system kept (histHeld).
+func (st *store) histResident() int64 { return max(int64(st.nhist), int64(st.histHeld)) }
 
 // moveHist moves the history's live states down, in the order they lie,
 // rewrites every link to them, and gives the pages past the new
@@ -86,8 +121,12 @@ func (st *store) moveHist() {
 	}
 	const size = int(unsafe.Sizeof(histEnt{}))
 	mem := unsafe.Slice((*byte)(unsafe.Pointer(&st.hist[0])), len(st.hist)*size)
-	if from := (int(top)*size + pageSize - 1) &^ (pageSize - 1); from < n*size {
-		dropPages(mem[from : n*size])
+	if from := (int(top)*size + pageSize - 1) &^ (pageSize - 1); from < n*size && !histDrop(mem[from:n*size]) {
+		// Pages the system did not take back, locked ones where it cannot
+		// drop them, still count (histResident), and pushes take them
+		// again before the count grows (#1040's Astra review; the arena's
+		// slab.held).
+		st.histHeld = max(st.histHeld, uint32(n))
 	}
 	// What lies between the new top and its page's end is never read: a
 	// push past the top writes the whole entry.

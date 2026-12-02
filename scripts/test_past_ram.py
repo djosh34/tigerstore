@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import re
 import unittest
 from unittest import mock
 
@@ -80,11 +81,10 @@ class ClassificationTests(unittest.TestCase):
                 past_ram.classify(result, progress, samples)
                 self.assertEqual(result["outcome"], outcome)
 
-    def test_four_observed_limits(self):
+    def test_three_observed_limits(self):
         # Counts and final cgroup events from run 38951406613. The poll loop
         # missed the kill in two cases, but final memory.events recorded it.
         for kind, mode, count, live, driver_failed in [
-            ("tigerstore", "max", 2794304, 4076217555, True),
             ("etcd", "max", 463744, 678348675, False),
             ("etcd", "max", 457984, 670027745, False),
             ("etcd", "proof", 463680, 677194644, True),
@@ -221,11 +221,21 @@ class ClassificationTests(unittest.TestCase):
         for preload in (0, 16 << 20):
             with self.subTest(preload=preload):
                 args = argparse.Namespace(driver="pastram", mode="proof", memory=640 << 20,
-                                          preload_bytes=preload, seconds=180)
+                                          preload_bytes=preload, seconds=180, value_scale=4,
+                                          kind="tigerstore", go_memory="560MiB")
                 self.assertEqual(past_ram.driver_command(args, "http://127.0.0.1:20100", "past-ram"),
                                  [str(Path("pastram").resolve()), "-endpoints", "http://127.0.0.1:20100",
                                   "-mode", "proof", "-bytes", str(preload or 2080374784),
-                                  "-duration", "180s", "-out", "past-ram"])
+                                  "-duration", "180s", "-out", "past-ram",
+                                  "-value-scale", "4", "-budget", str(560 << 20)])
+
+    def test_server_budget(self):
+        """Tigerstore's budget is its flag, else GOMEMLIMIT; etcd has none."""
+        for kind, go_memory, want in (("tigerstore", "560MiB", 560 << 20), ("tigerstore", "off", 640 << 20),
+                                      ("tigerstore", "1GiB", 1 << 30), ("etcd", "560MiB", 0)):
+            with self.subTest(kind=kind, go_memory=go_memory):
+                args = argparse.Namespace(kind=kind, go_memory=go_memory, memory=640 << 20)
+                self.assertEqual(past_ram.server_budget(args), want)
 
     def report_step(self, workflow):
         steps = yaml.safe_load(workflow)["jobs"]["capacity"]["steps"]
@@ -271,7 +281,9 @@ class ClassificationTests(unittest.TestCase):
 
     def test_failures_stay_failures(self):
         cases = [
-            dict(mode="proof"),  # Tigerstore must pass the actual proof.
+            dict(kind="tigerstore", mode="proof"),  # Tigerstore must pass the actual proof.
+            dict(kind="tigerstore", mode="cache"),
+            dict(kind="tigerstore"),  # A tigerstore OOM in max mode fails (#1036's ruling).
             dict(mode="cache"),
             dict(kind="etcd", mode="proof", preload_bytes=16 << 20),
             dict(censored=True),
@@ -286,7 +298,7 @@ class ClassificationTests(unittest.TestCase):
         ]
         for change in cases:
             with self.subTest(change=change):
-                result = self.result()
+                result = self.result("etcd")
                 result.update(copy.deepcopy(change))
                 before = result["failure"]
                 past_ram.classify(result, [])
@@ -295,10 +307,67 @@ class ClassificationTests(unittest.TestCase):
 
     def test_unrelated_driver_errors_are_not_limits(self):
         for message in ["value mismatch", "rpc error: code = ResourceExhausted desc = quota"]:
-            result = self.result()
+            result = self.result("etcd")
             result["failure"] = "driver exited 1; see progress.jsonl and driver.log"
             past_ram.classify(result, [dict(phase="preload-failed", failure=message)])
             self.assertEqual(result["outcome"], "failed")
+
+    def key_cap_run(self):
+        # A tigerstore max run that ends at its key cap: no member OOM, the
+        # driver's refusal naming the key cap, values past 3.1 times memory.
+        result = self.result("tigerstore", "max")
+        result.update(failure="driver exited 1; see progress.jsonl and driver.log", driver_exit=1,
+                      final_cgroups=[dict(events=dict(oom_kill=0))] * 3)
+        result["last_acknowledged"].update(objects=790528, live_bytes=4611686018)
+        refusal = ("the preload hit NOSPACE at 790592 objects and 4612059000 value bytes, with no NOSPACE alarm raised: "
+                   "tigerstore's key cap, at its memory budget of 587202560 bytes, refuses new keys past its tables' line (#998); "
+                   "the preload must stay under it, in fewer larger values (-value-scale 4 now): etcdserver: mvcc: database space exceeded")
+        progress = [dict(phase="preload", live_bytes=2 << 30),
+                    dict(phase="preload-failed", live_bytes=4611686018, failure=refusal)]
+        return result, progress
+
+    def test_max_mode_ends_at_the_key_cap(self):
+        """#1036's ruling: tigerstore's max limit is its key cap, not an OOM."""
+        result, progress = self.key_cap_run()
+        termination = result["failure"]
+        past_ram.classify(result, progress)
+        self.assertIsNone(result["failure"])
+        self.assertEqual(result["outcome"], "capacity-limit")
+        self.assertEqual(result["limit"], "key-cap")
+        self.assertEqual(result["termination"], termination)
+
+    def test_the_key_cap_limit_needs_each_condition(self):
+        alarmed = ("the preload hit NOSPACE at 790592 objects and 4612059000 value bytes with a NOSPACE alarm raised: "
+                   "not the key cap: etcdserver: mvcc: database space exceeded")
+        cases = {
+            "a member OOM": lambda r, p: r.update(final_cgroups=[dict(events=dict(oom_kill=n)) for n in (0, 1, 0)]),
+            "values not past memory": lambda r, p: p[-1].update(live_bytes=(640 << 20) * 31 // 10),
+            "NOSPACE with its alarm raised": lambda r, p: p[-1].update(failure=alarmed),
+            "NOSPACE alone": lambda r, p: p[-1].update(failure="etcdserver: mvcc: database space exceeded"),
+            "the key cap's words without NOSPACE": lambda r, p: p[-1].update(failure=p[-1]["failure"].rsplit(": ", 1)[0]),
+            "etcd": lambda r, p: r.update(kind="etcd"),
+            "proof mode": lambda r, p: r.update(mode="proof"),
+            "a kill": lambda r, p: r.update(kills=1),
+            "past the preload": lambda r, p: p.append(dict(phase="mixed")),
+            "censored": lambda r, p: r.update(censored=True),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                result, progress = self.key_cap_run()
+                change(result, progress)
+                past_ram.classify(result, progress)
+                self.assertEqual(result["outcome"], "failed")
+                self.assertNotIn("limit", result)
+
+    def test_the_cache_control_finds_the_slab_limit(self):
+        """The page control replaces store.go's slab limit line, which must exist once."""
+        root = Path(__file__).resolve().parent.parent
+        steps = yaml.safe_load((root / ".github/workflows/past-ram.yml").read_text())["jobs"]["capacity"]["steps"]
+        control = [s for s in steps if s.get("name") == "Build the cache-disabled experimental control"]
+        self.assertEqual(len(control), 1)
+        match = re.search(r"old = '([^']+)'", control[0]["run"])
+        self.assertIsNotNone(match)
+        self.assertEqual((root / "internal/wl/store.go").read_text().count(match.group(1)), 1)
 
     def test_later_failure_is_not_preload_limit(self):
         result = self.result("etcd", "proof")

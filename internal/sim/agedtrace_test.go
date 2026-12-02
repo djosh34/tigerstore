@@ -32,15 +32,35 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
-// #998's key cap changed both in the fork alone (trace acb60125d77f6460,
-// history f6f2cbf7aa5e1458 before); the aging is unchanged. The fork's
+// #915 changed both (trace acb60125d77f6460, history f6f2cbf7aa5e1458
+// before): a start reads its log's segments with a seek and in chunks,
+// not whole. The fork's traces are the same up to 4087 ms, where node 3
+// refuses a misread log either way, but the misread's flipped byte, drawn
+// from the run's random stream as the segment is read, lands in another
+// record. The aging's trace is the same.
+// #915's follow-up changed both (trace da49d004eb38222e, history
+// a71a4c0a9b94f717 before): each sync's mark goes first in the next sync,
+// in a place the sync before left zeroed, and the marked file is 8 bytes
+// longer. With the mark last and #977's shorter file, the run gives the
+// pin before.
+// #1017's review changed both again (trace c66b30f9bc8a2d0b, history
+// 3bc885424ac0fb13 before): a run's first sync opens with a mark, and a
+// job with no records ends at the log's data, not past the next sync's
+// mark. With neither, the run gives the pin before.
+// #998's key cap changed both in the fork alone (trace 41268f62b7217d7c,
+// history 93fcbf48b3ad0503 before); the aging is unchanged. The fork's
 // nodes run with a drawn memory budget, which each now announces in its
-// member attributes and its checkpoints keep (fieldBudget). Controls on
-// that head: with the field never written and announces() not comparing
-// budgets, the fork gave acb60125d77f6460 again; with the cap's admission
-// check off and the field written, the new hashes. With the field never
-// written but the comparison kept, a node re-announced each second, and
-// the fork moved elsewhere (trace 1b346582c2acf42d).
+// member attributes and its checkpoints keep (fieldBudget), and an idle
+// node goes on with a move of the key arena every turn (idleTrim). Control
+// on the final head: with the field never written, announces() not
+// comparing budgets and idleTrim reporting only the trim, the fork gave
+// 41268f62b7217d7c again. With the field never written but the
+// comparison kept, a node re-announced each second, and the fork moved
+// elsewhere.
+// #1040's review changed both (trace c0822f9e34fc6975, history
+// 39ea8d58efaaa0ee before): a move of the history down runs a turn after
+// the apply that makes it due, not in it. With the move in the apply, as
+// before, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -54,7 +74,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 084efbb8d499b223 history 5cedcc417380171d"
+			const want = "seed 1000: trace 57af712b298cf4bb history eae85ac13562f2c9"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"unsafe"
 )
 
 // The history an update pushes is counted as the resident tables grow by
@@ -132,6 +133,8 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 			for range 2 {
 				st.compact(st.rev)
 				for st.idleTrim() {
+					st.stepArena()
+					st.stepHist()
 				}
 				putValue(t, st, l, "/hot/0000", "x")
 			}
@@ -164,5 +167,197 @@ func TestUpdatesAfterAnEmptiedCapStopAtTheLine(t *testing.T) {
 				t.Errorf("the line refused an update with %d freed history slots left", st.nfree)
 			}
 		})
+	}
+}
+
+// tablesNode is a node with a budget whose line the test pins, at room
+// past its store's tables, and the store's history: hot keys' states the
+// compaction keeps, and cold states before them it frees, more than the
+// quarter of the history that makes a move of it due (compactHist).
+func tablesNode(t *testing.T) (*node, *memLog) {
+	t.Helper()
+	n, _, l := capNode(t, 1<<30)
+	st := n.st
+	n.id, n.applied = 1, 5
+	for i := range 400 {
+		putValue(t, st, l, "/cold", strconv.Itoa(i))
+	}
+	at := st.rev
+	for i := range 1000 {
+		putValue(t, st, l, fmt.Sprintf("/hot/%02d", i%10), strconv.Itoa(i))
+	}
+	st.compact(at)
+	st.trimSteps(1 << 30)
+	st.compactHist()
+	if !st.histDue || st.nfree < 300 {
+		t.Fatalf("the setup left %d history slots free, a move due %v", st.nfree, st.histDue)
+	}
+	return n, l
+}
+
+// Updates admitted before a move of the history, which took freed slots
+// at no bytes, are priced against the tables after it: the move leaves
+// no slot free, so their pushes grow the tables. Held at their bytes
+// before, one member admitted past them and applied 1,792 bytes past its
+// own line, with no other writer (#1038's Astra review).
+func TestUpdatesHeldAcrossAHistoryMoveArePricedAfterIt(t *testing.T) {
+	n, l := tablesNode(t)
+	st := n.st
+	const size = int64(unsafe.Sizeof(histEnt{}))
+	n.linePinned = st.tableBytes() + 10*size
+	line := n.tablesLine()
+	admit := func(i int) bool {
+		t.Helper()
+		msg := putOf(fmt.Sprintf("/hot/%02d", i%10), "u"+strconv.Itoa(i))
+		h, refused := n.keyCapRefuses(kPut, msg)
+		if refused || n.tablesFull(&h) {
+			return false
+		}
+		n.holdCap(h)
+		return true
+	}
+	held := 0
+	for ; held < 32; held++ {
+		if !admit(held) {
+			t.Fatalf("update %d refused before the move", held)
+		}
+	}
+	st.stepHist()
+	st.stepHist()
+	if st.histMoves == 0 {
+		t.Fatal("the history did not move")
+	}
+	for ; held < 10_000 && admit(held); held++ {
+	}
+	for i := range held {
+		putValue(t, st, l, fmt.Sprintf("/hot/%02d", i%10), "u"+strconv.Itoa(i))
+	}
+	if got := st.tableBytes(); got > line {
+		t.Fatalf("%d updates admitted across the move took the tables to %d bytes, past the line %d by %d", held, got, line, got-line)
+	}
+}
+
+// A refusal at the line raises the NOSPACE alarm only if the next update
+// would pass it: freed history slots an update takes without growing the
+// tables leave room, and the node refuses the write alone, as the alarm
+// holds until a disarm (#1038's Astra review, narrowed by the ruling (a)
+// on its re-check).
+func TestARefusalRaisesTheAlarmOnlyIfTheNextUpdatePassesTheLine(t *testing.T) {
+	n, _ := tablesNode(t)
+	st := n.st
+	n.linePinned = st.tableBytes()
+	if st.nfree == 0 || st.tablesAfter(0, 1, 0) > st.tableBytes() {
+		t.Fatalf("the setup's next update grows the tables: %d slots free, %d bytes to %d", st.nfree, st.tableBytes(), st.tablesAfter(0, 1, 0))
+	}
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != 0 {
+		t.Fatal("a refusal whose next update fits a freed slot asked for the NOSPACE alarm")
+	}
+	st.nfree = 0
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("a refusal whose next update passes the line asked for no NOSPACE alarm")
+	}
+}
+
+// liveKeysNode is a node with more live keys than freed history slots, its
+// line pinned at its tables: the history entry each live key's delete is
+// counted ahead outweighs the freed slots, so the next update grows the
+// tables though slots are free.
+func liveKeysNode(t *testing.T) (*node, *memLog) {
+	t.Helper()
+	n, _, l := capNode(t, 1<<30)
+	st := n.st
+	n.id, n.applied = 1, 5
+	for i := range 2000 {
+		putValue(t, st, l, fmt.Sprintf("/k/%05d", i), "v")
+	}
+	for i := range 1001 {
+		putValue(t, st, l, "/tmp", strconv.Itoa(i))
+	}
+	st.compact(st.rev)
+	st.trimSteps(1 << 30)
+	if st.nfree < 1000 || st.tablesAfter(0, 1, 0) <= st.tableBytes() {
+		t.Fatalf("the setup left %d slots free, the next update %d bytes on %d", st.nfree, st.tablesAfter(0, 1, 0), st.tableBytes())
+	}
+	n.linePinned = st.tableBytes()
+	return n, l
+}
+
+// The NOSPACE alarm rises when the next update would pass the line, with
+// freed slots or without: with more live keys than freed slots, every
+// update grows the tables, and a member refused at its line with no alarm
+// let the other members' updates 56,000 bytes past it until the slots
+// ran out (#1038's re-check; the ruling (a)).
+func TestTheTablesAlarmRisesWhenTheNextUpdatePassesTheLineWithSlotsFree(t *testing.T) {
+	n, _ := liveKeysNode(t)
+	n.checkTables()
+	if n.noSpaceAsked != n.applied {
+		t.Fatalf("with %d slots free and the next update past the line, the check asked for no NOSPACE alarm", n.st.nfree)
+	}
+	n.applied++
+	n.raiseTablesNoSpace()
+	if n.noSpaceAsked != n.applied {
+		t.Fatalf("with %d slots free and the next update past the line, a refusal asked for no NOSPACE alarm", n.st.nfree)
+	}
+}
+
+// Compact, trim and disarm clear the alarm the next update's growth
+// raised: deletes, then a compaction past them and its trim, free their
+// history and the live keys' counted entries, the next update fits, and
+// once disarmed the check raises it no more.
+func TestTheTablesAlarmClearsAfterCompactTrimAndDisarm(t *testing.T) {
+	n, _ := liveKeysNode(t)
+	st := n.st
+	activate := func(action uint64) {
+		t.Helper()
+		var req []byte
+		req = appendVarintField(req, 1, action)
+		req = appendVarintField(req, 2, n.id)
+		req = appendVarintField(req, 3, alarmNoSpace)
+		if err := n.applyAlarm(req, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.checkTables()
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("the alarm was not asked for")
+	}
+	activate(alarmActivate)
+	if !n.noSpaceRaised() {
+		t.Fatal("the alarm did not rise")
+	}
+	for i := range 1000 {
+		del(t, st, fmt.Sprintf("/k/%05d", i))
+	}
+	st.rev++
+	st.compact(st.rev)
+	st.trimSteps(1 << 30)
+	if next := st.tablesAfter(0, 1, 0); next > n.tablesLine() {
+		t.Fatalf("after the compaction's trim the next update takes the tables to %d bytes, past the line %d", next, n.tablesLine())
+	}
+	activate(alarmDeactivate)
+	n.applied++
+	n.checkTables()
+	if n.noSpaceRaised() || n.noSpaceAsked == n.applied {
+		t.Fatal("after compact, trim and disarm, the check raised the NOSPACE alarm again")
+	}
+}
+
+// A move of the history on an idle turn checks the tables, with no apply
+// to follow it: here no check ran since the tables passed the line, and
+// only loop turns run until the move (#1038's Astra review).
+func TestAnIdleHistoryMoveChecksTheTables(t *testing.T) {
+	n, _ := tablesNode(t)
+	st := n.st
+	n.linePinned = st.tableBytes() - 1<<20
+	for turn := 0; turn < 4 && st.histMoves == 0; turn++ {
+		n.stepMoves()
+	}
+	if st.histMoves == 0 || st.tablesAfter(0, 1, 0) <= n.tablesLine() {
+		t.Fatalf("after the turns: %d moves, the next update %d bytes on the line %d", st.histMoves, st.tablesAfter(0, 1, 0), n.tablesLine())
+	}
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("the idle move's turn left the tables past the line and asked for no NOSPACE alarm")
 	}
 }

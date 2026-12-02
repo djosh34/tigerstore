@@ -78,21 +78,33 @@ func (n *node) admitLine() (int64, uint64) {
 	return line, of
 }
 
-// checkTables raises this member's NOSPACE alarm if the store's tables,
-// with the history the entries committed and not yet applied push
-// (backlogPushes), pass its line and no freed history entry is left to
-// take. It runs as the commit advances too, so a node that lags in
-// applying raises its alarm as the crossing is committed (inflight.go).
+// checkTables raises this member's NOSPACE alarm if the next update,
+// after the entries committed and not yet applied, would take the store's
+// tables past its line (nextUpdatePasses). It runs as the commit advances
+// too, so a node that lags in applying raises its alarm as the crossing
+// is committed (inflight.go).
 func (n *node) checkTables() {
-	st := n.st
 	line := n.tablesLine()
-	if line == 0 || n.applied < n.recoveredCommit || st.trimming {
+	if line == 0 || n.applied < n.recoveredCommit || n.st.trimming {
 		return
 	}
-	pushes := n.backlogPushes()
-	if st.tablesAfter(0, pushes, 0) > line && int64(st.nfree) <= pushes {
+	if n.nextUpdatePasses(line) {
 		n.raiseNoSpace()
 	}
+}
+
+// nextUpdatePasses reports whether one more update, a history push, after
+// the pushes of the entries committed and not yet applied (backlogPushes,
+// #1039), would take the store's tables past line, freed history slots or
+// not. Freed
+// slots an update takes without growing the tables leave room. But with
+// more live keys than freed slots, the entries counted ahead for their
+// deletes outweigh the slots and every update grows the tables: an alarm
+// held for no freed slot left let the other members' updates 56,000 bytes
+// past a member's line before the slots ran out (#1038's re-check; the
+// manager's ruling (a), which narrowed "no freed history entry left").
+func (n *node) nextUpdatePasses(line int64) bool {
+	return n.st.tablesAfter(0, n.backlogPushes()+1, 0) > line
 }
 
 // update counts an update of id, a live key, which pushes its state to
@@ -123,7 +135,7 @@ func (n *node) tablesFull(h *capHold) bool {
 		h.updates = 0
 	}
 	line, _ := n.admitLine()
-	return line != 0 && h.bytes != 0 && n.st.tableBytes()+n.capHeld+h.bytes > line
+	return line != 0 && h.bytes != 0 && n.tablesWith(*h) > line
 }
 
 // refuseTables refuses a write that would take the tables past the line
@@ -134,14 +146,38 @@ func (n *node) tablesFull(h *capHold) bool {
 // member's; its own check raises the same alarm as it applies them.
 func (n *node) refuseTables(c *client, s *stream) {
 	n.reject(c, s, requestErr(codeResourceExhausted, msgNoSpace))
-	if n.st.trimming {
+	n.raiseTablesNoSpace()
+}
+
+// raiseTablesNoSpace raises the NOSPACE alarm of the member whose line a
+// refused write is past, as checkTables does: only if the next update
+// would pass that line (nextUpdatePasses), no compaction's trim is going
+// on, and the start's replay is done. A write refused while an update
+// still fits a freed slot is refused alone, as the alarm holds until a
+// disarm (#1038's Astra review, narrowed by the ruling (a)).
+func (n *node) raiseTablesNoSpace() {
+	line, of := n.admitLine()
+	if line == 0 || n.st.trimming || n.applied < n.recoveredCommit || !n.nextUpdatePasses(line) {
 		return
 	}
-	if _, of := n.admitLine(); of != n.id {
+	if of != n.id {
 		n.raiseNoSpaceOf(of)
 		return
 	}
 	n.raiseNoSpace()
+}
+
+// stepMoves goes on with the store's moves a turn of the loop: a step of
+// the key arena's (stepArena), and the history's move if due (stepHist),
+// after which the tables are checked. The trim's end skips the check while
+// slots are free, and a move whose tail the system kept can leave the
+// tables past the line with none, which no apply follows to check on an
+// idle node (#1038's Astra review).
+func (n *node) stepMoves() {
+	n.st.stepArena()
+	if n.st.stepHist() {
+		n.checkTables()
+	}
 }
 
 // raiseNoSpaceOf raises member's NOSPACE alarm, another member's, as
