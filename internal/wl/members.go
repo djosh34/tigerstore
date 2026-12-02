@@ -422,7 +422,9 @@ type ckptMembers struct {
 // takeMembers takes the member list a checkpoint holds.
 func (n *node) takeMembers(cm *ckptMembers) error {
 	n.members, n.removed = cm.members, cm.removed
-	n.alarms = cm.alarms
+	// A checkpoint keeps no alarm's mark as raised ahead: each it holds
+	// stays up until a disarm, as a certain one.
+	n.alarms, n.ahead = cm.alarms, nil
 	n.downgrade = cm.downgrade
 	n.format, n.formatEpoch = cm.format, cm.formatEpoch
 	n.auth = cm.auth

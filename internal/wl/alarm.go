@@ -48,7 +48,7 @@ func (a alarm) String() string {
 	return fmt.Sprintf("memberID:%d alarm:%s", a.member, name)
 }
 
-type alarmReq struct{ action, member, typ uint64 }
+type alarmReq struct{ action, member, typ, ahead uint64 }
 
 func parseAlarm(m []byte) (alarmReq, error) {
 	var r alarmReq
@@ -64,6 +64,8 @@ func parseAlarm(m []byte) (alarmReq, error) {
 			r.member = v
 		case 3:
 			r.typ = v
+		case 4:
+			r.ahead = v
 		}
 		m = rest
 	}
@@ -74,9 +76,16 @@ func parseAlarm(m []byte) (alarmReq, error) {
 // through Raft: a list is the one the log holds where it applies, as a
 // linearizable read's, never a follower's that lags (#826).
 func (n *node) alarmRequest(c *client, s *stream, msg []byte) error {
-	if _, err := parseAlarm(msg); err != nil {
+	r, err := parseAlarm(msg)
+	if err != nil {
 		n.reject(c, s, badRequest(err))
 		return nil
+	}
+	if r.ahead != 0 {
+		// Field 4 marks an alarm a node raised ahead, which that node
+		// may disarm by itself (tablesalarm.go): etcd's AlarmRequest has
+		// no such field, and a client's alarm is never one.
+		msg = appendVarintField(appendVarintField(appendVarintField(nil, 1, r.action), 2, r.member), 3, r.typ)
 	}
 	n.addOp(mkHandle(c, s.id), kAlarm, msg)
 	return nil
@@ -84,8 +93,10 @@ func (n *node) alarmRequest(c *client, s *stream, msg []byte) error {
 
 // applyAlarm lists the alarms of a type, or every one, or raises or
 // clears an alarm and answers with it if that changed it or found it
-// raised, as etcd's apply does.
-func (n *node) applyAlarm(req []byte, c *client, s *stream) error {
+// raised, as etcd's apply does. The entry at index raising a NOSPACE
+// alarm that this node raised ahead (field 4), and that was not up, is
+// kept in n.ahead; one raising it certain, or clearing it, ends that.
+func (n *node) applyAlarm(req []byte, index uint64, c *client, s *stream) error {
 	r, err := parseAlarm(req)
 	if err != nil {
 		return badRequest(err)
@@ -107,11 +118,17 @@ func (n *node) applyAlarm(req []byte, c *client, s *stream) error {
 	case r.action == alarmActivate && r.typ != alarmNone:
 		if !found {
 			n.alarms = slices.Insert(n.alarms, i, a)
+			if r.ahead == n.id && r.typ == alarmNoSpace {
+				n.ahead = append(n.ahead, aheadAlarm{member: r.member, index: index})
+			}
+		} else if r.ahead == 0 {
+			n.dropAhead(a)
 		}
 		n.alarmGauge(a, 1)
 		out = []alarm{a}
 	case r.action == alarmDeactivate && found:
 		n.alarms = slices.Delete(n.alarms, i, i+1)
+		n.dropAhead(a)
 		n.alarmGauge(a, -1)
 		out = []alarm{a}
 	}
@@ -268,17 +285,7 @@ func (n *node) refuseNoSpace(c *client, s *stream) {
 
 // raiseNoSpace raises the node's own NOSPACE alarm unless it is raised or
 // asked for since the last apply.
-func (n *node) raiseNoSpace() {
-	if n.noSpaceRaised() || n.noSpaceAsked == n.applied {
-		return
-	}
-	n.noSpaceAsked = n.applied
-	var req []byte
-	req = appendVarintField(req, 1, alarmActivate)
-	req = appendVarintField(req, 2, n.id)
-	req = appendVarintField(req, 3, alarmNoSpace)
-	n.addOp(noHandle, kAlarm, req)
-}
+func (n *node) raiseNoSpace() { n.raiseNoSpaceOf(n.id, false) }
 
 // noSpaceRaised reports whether this node's NOSPACE alarm is up.
 func (n *node) noSpaceRaised() bool {

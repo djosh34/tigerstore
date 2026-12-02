@@ -272,6 +272,9 @@ type node struct {
 	// corrupt say whether one of those types is raised.
 	alarms           []alarm
 	noSpace, corrupt bool
+	// ahead are the NOSPACE alarms this node raised ahead, whose entries
+	// it applied (tablesalarm.go).
+	ahead []aheadAlarm
 	// quota is --quota-backend-bytes, -1 for none; noSpaceAsked is the
 	// applied index when the node last proposed its NOSPACE alarm.
 	quota        int64

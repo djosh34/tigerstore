@@ -205,11 +205,9 @@ func (n *node) backlogPushes() int64 {
 
 // backlogSurePushes is how many history entries the entries committed and
 // not yet applied push for sure: each put one, of a Txn its branch with
-// fewer. The alarm counts these ahead (nextUpdatePasses), which holds
-// until a disarm; the most only holds writes back for a while
-// (applyLags). Counted at its branch with more, a Txn whose compare fails
-// raised the alarm for room the next update still fit (#1039's Astra
-// review).
+// fewer. An alarm the sure count raises is certain, and holds until a
+// disarm; one only the most raises is raised ahead (nextUpdateSurelyPasses,
+// #1039's ruling).
 func (n *node) backlogSurePushes() int64 {
 	_, sure := n.backlogCounts()
 	return sure
@@ -337,7 +335,7 @@ func (n *node) lagRefuses(kind uint8, msg []byte) bool {
 }
 
 // seedBacklog counts the backlog of the entries a start's log holds past
-// its applied index, a chunk at a time: they were durable before the
+// its applied index, 1 MiB of entries at a time: they were durable before the
 // restart, and the leader may commit them without sending them again.
 // Counted only as entries were appended, a restart left them out until
 // they applied (#1039's Astra review).
@@ -347,7 +345,7 @@ func (n *node) seedBacklog() error {
 	}
 	lo, hi := max(n.applied, n.storage.snapIndex)+1, n.storage.lastIndex()+1
 	for lo < hi {
-		ents, err := n.storage.Entries(lo, hi, 64<<20)
+		ents, err := n.storage.Entries(lo, hi, 1<<20)
 		if err != nil {
 			return err
 		}

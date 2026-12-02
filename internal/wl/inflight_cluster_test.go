@@ -53,8 +53,10 @@ const floodOps = 128
 // of the short keys, with empty values, in flight until each is refused
 // NOSPACE. A refusal as too many requests, a write timed out and an
 // answer of no leader are waited out, but a client that goes starveAfter
-// with nothing taken and no NOSPACE is starved, and stops.
-func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients int) *flood {
+// with nothing taken and no NOSPACE is starved, and stops. With cas, each
+// Txn holds a compare too, one that always holds, as the compare-and-swap
+// writes Kubernetes sends.
+func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients int, cas bool) *flood {
 	t.Helper()
 	f := &flood{}
 	var wg sync.WaitGroup
@@ -72,7 +74,11 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				for k := range floodOps {
 					puts = append(puts, clientv3.OpPut(shortKey(from+k), ""))
 				}
-				_, err := cli.Txn(ctx).Then(puts...).Commit()
+				txn := cli.Txn(ctx)
+				if cas {
+					txn = txn.If(clientv3.Compare(clientv3.CreateRevision("/never-made"), "=", 0))
+				}
+				_, err := txn.Then(puts...).Commit()
 				switch {
 				case err == nil:
 					f.taken.Add(floodOps)
@@ -281,6 +287,28 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a slow quorum, a lagging member and 4,096 clients")
 	}
+	laggingFlood(t, false)
+}
+
+// A lagging member's alarm holds the log ahead within the margin with a
+// compare in every Txn, as the compare-and-swap writes Kubernetes sends:
+// the alarm counts each Txn's branch with more ahead and is raised ahead
+// (#1039's ruling). Counted at the branch with fewer, the failure's, none,
+// the third member's tables ended 69,036,894 bytes past its line (#1039's
+// Opus re-check).
+func TestALaggingMembersAlarmHoldsCompareAndSwapsWithinTheMargin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a slow quorum, a lagging member and 4,096 clients")
+	}
+	laggingFlood(t, true)
+}
+
+// laggingFlood is a slow flood, with a compare in each Txn with cas, while
+// the third member's applies are held, on the alarm-only path: its
+// tables, once it applied what was committed, must stay within
+// tablesMargin of its line, with its alarm up.
+func laggingFlood(t *testing.T, cas bool) {
+	t.Helper()
 	var holding atomic.Bool
 	hold := func(n *node) bool { return n.id == 3 && holding.Load() }
 	testHoldApply.Store(&hold)
@@ -291,7 +319,7 @@ func TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin(t *testing.T) {
 	tc, clis, nodes, own, theirs := slowQuorum(t, ctx, true)
 	holding.Store(true)
 	clients := floodClients()
-	f := slowFlood(ctx, t, clis, clients)
+	f := slowFlood(ctx, t, clis, clients, cas)
 	holding.Store(false)
 	// A linearizable read through the third waits until it applied what
 	// was committed.
@@ -335,7 +363,7 @@ func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	defer cancel()
 	tc, clis, nodes, own, theirs := slowQuorum(t, ctx, true)
 	clients := floodClients()
-	f := slowFlood(ctx, t, clis, clients)
+	f := slowFlood(ctx, t, clis, clients, false)
 	n := nodes[2].Load()
 	tables, together := settle(ctx, t, tc, nodes), held.check(t)
 	share := n.tablesShare()
@@ -366,7 +394,7 @@ func TestMembersAdmittingAtOnceWithASlowQuorum(t *testing.T) {
 	defer cancel()
 	tc, clis, nodes, line, _ := slowQuorum(t, ctx, false)
 	clients := floodClients()
-	f := slowFlood(ctx, t, clis, clients)
+	f := slowFlood(ctx, t, clis, clients, false)
 	most, together := settle(ctx, t, tc, nodes), held.check(t)
 	t.Logf("line %d bytes: %s; the tables at most %d bytes, %+d past the line, against tablesMargin %d; the members held at most %d bytes in flight together",
 		line, f, most, most-line, int64(tablesMargin), together)
@@ -398,7 +426,7 @@ func TestALaggingMemberWithEveryBudgetAnnouncedStaysWithinTheMargin(t *testing.T
 	tc, clis, nodes, line, _ := slowQuorum(t, ctx, false)
 	holding.Store(true)
 	clients := floodClients()
-	f := slowFlood(ctx, t, clis, clients)
+	f := slowFlood(ctx, t, clis, clients, false)
 	holding.Store(false)
 	third := tc.rawClient(t, tc.endpoints[2])
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {

@@ -80,31 +80,123 @@ func (n *node) admitLine() (int64, uint64) {
 
 // checkTables raises this member's NOSPACE alarm if the next update,
 // after the entries committed and not yet applied, would take the store's
-// tables past its line (nextUpdatePasses). It runs as the commit advances
-// too, so a node that lags in applying raises its alarm as the crossing
-// is committed (inflight.go).
+// tables past its line (nextUpdatePasses): certain if it would on the
+// history they push for sure, else raised ahead. It runs as the commit
+// advances too, so a node that lags in applying raises its alarm as the
+// crossing is committed (inflight.go). First, it disarms or makes certain
+// the alarms it raised ahead (checkAhead).
 func (n *node) checkTables() {
-	line := n.tablesLine()
-	if line == 0 || n.applied < n.recoveredCommit || n.st.trimming {
+	if n.applied < n.recoveredCommit || n.st.trimming {
 		return
 	}
-	if n.nextUpdatePasses(line) {
-		n.raiseNoSpace()
+	n.checkAhead()
+	if line := n.tablesLine(); line != 0 && n.nextUpdatePasses(line) {
+		n.raiseNoSpaceOf(n.id, !n.nextUpdateSurelyPasses(line))
 	}
 }
 
 // nextUpdatePasses reports whether one more update, a history push, after
-// the pushes of the entries committed and not yet applied (backlogPushes,
-// #1039), would take the store's tables past line, freed history slots or
-// not. Freed
-// slots an update takes without growing the tables leave room. But with
-// more live keys than freed slots, the entries counted ahead for their
-// deletes outweigh the slots and every update grows the tables: an alarm
-// held for no freed slot left let the other members' updates 56,000 bytes
-// past a member's line before the slots ran out (#1038's re-check; the
-// manager's ruling (a), which narrowed "no freed history entry left").
+// the most the entries committed and not yet applied may push
+// (backlogPushes, #1039), would take the store's tables past line, freed
+// history slots or not. Freed slots an update takes without growing the
+// tables leave room. But with more live keys than freed slots, the
+// entries counted ahead for their deletes outweigh the slots and every
+// update grows the tables: an alarm held for no freed slot left let the
+// other members' updates 56,000 bytes past a member's line before the
+// slots ran out (#1038's re-check; the manager's ruling (a), which
+// narrowed "no freed history entry left").
+//
+// The most, not the sure (#1039's ruling): a Txn with a compare pushes
+// for sure only its branch with fewer, none for a compare-and-swap, which
+// Kubernetes sends for every create and update, and counted so, a
+// lagging member's alarm let them 69,036,894 bytes past its line, against
+// the 4 MiB margin (#1039's Opus re-check).
 func (n *node) nextUpdatePasses(line int64) bool {
+	return n.st.tablesAfter(0, n.backlogPushes()+1, 0) > line
+}
+
+// nextUpdateSurelyPasses is nextUpdatePasses on the history the backlog
+// pushes for sure (backlogSurePushes): an alarm it raises is certain.
+func (n *node) nextUpdateSurelyPasses(line int64) bool {
 	return n.st.tablesAfter(0, n.backlogSurePushes()+1, 0) > line
+}
+
+// Alarms raised ahead (#1039's ruling). The alarm counts ahead the most
+// history the backlog may push, so that a lagging member stops the writes
+// as the crossing is committed, compare-and-swaps too. But a Txn whose
+// compare fails pushes less, and an alarm held until a disarm for growth
+// that never came would refuse writes until an operator stepped in
+// (#1039's Astra review). So an alarm only the most count raises is
+// raised ahead, marked so in its entry (alarmReq.ahead, the raiser's ID),
+// and the raiser disarms it by itself once it applied that entry and the
+// raise's own condition is false: the tables applied, with the most the
+// backlog past them may push, no longer take the next update past the
+// line. On the sure count instead, a disarm could be raised again
+// straight away on the same backlog, and the alarm flap. Once the sure
+// count passes the line, the raiser makes the alarm certain, and it holds
+// until a disarm, as etcd's do. etcd has no alarm that clears itself; the
+// list shows one raised ahead as any other. The disarm and the alarm
+// made certain go through the log as any alarm, so every member applies
+// the same. A checkpoint keeps no mark: an alarm it holds stays up until
+// a disarm, as do those of another node's raising or an older version's.
+
+// aheadAlarm is a NOSPACE alarm of member that this node raised ahead, its
+// entry's index, and whether the node asked to make it certain.
+type aheadAlarm struct {
+	member, index uint64
+	certain       bool
+}
+
+// dropAhead forgets a, an alarm disarmed or raised certain.
+func (n *node) dropAhead(a alarm) {
+	if a.typ != alarmNoSpace {
+		return
+	}
+	n.ahead = slices.DeleteFunc(n.ahead, func(x aheadAlarm) bool { return x.member == a.member })
+}
+
+// checkAhead disarms each alarm this node raised ahead whose entry it
+// applied, once the next update would no longer pass its line on the most
+// the backlog may push, or makes it certain once it would on the sure;
+// as raiseNoSpace, once since the last apply. An alarm asked to be made
+// certain is disarmed no more, though that ask may be lost: it then
+// holds until a disarm.
+func (n *node) checkAhead() {
+	for i := range n.ahead {
+		a := &n.ahead[i]
+		if a.certain || n.applied < a.index || n.noSpaceAsked == n.applied {
+			continue
+		}
+		line := n.lineOf(a.member)
+		action := alarmDeactivate
+		switch {
+		case line == 0 || !n.nextUpdatePasses(line):
+		case n.nextUpdateSurelyPasses(line):
+			action, a.certain = alarmActivate, true
+		default:
+			continue
+		}
+		n.noSpaceAsked = n.applied
+		var req []byte
+		req = appendVarintField(req, 1, action)
+		req = appendVarintField(req, 2, a.member)
+		req = appendVarintField(req, 3, alarmNoSpace)
+		n.addOp(noHandle, kAlarm, req)
+	}
+}
+
+// lineOf is member's alarm's line, as this node knows it: its own
+// (tablesLine), or the one of the budget member announced, 0 for none.
+func (n *node) lineOf(member uint64) int64 {
+	if member == n.id {
+		return n.tablesLine()
+	}
+	for i := range n.members {
+		if n.members[i].id == member {
+			return alarmLineOf(n.members[i].budget, n.lineFollowers())
+		}
+	}
+	return 0
 }
 
 // update counts an update of id, a live key, which pushes its state to
@@ -160,11 +252,7 @@ func (n *node) raiseTablesNoSpace() {
 	if line == 0 || n.st.trimming || n.applied < n.recoveredCommit || !n.nextUpdatePasses(line) {
 		return
 	}
-	if of != n.id {
-		n.raiseNoSpaceOf(of)
-		return
-	}
-	n.raiseNoSpace()
+	n.raiseNoSpaceOf(of, !n.nextUpdateSurelyPasses(line))
 }
 
 // stepMoves goes on with the store's moves a turn of the loop: a step of
@@ -197,10 +285,10 @@ func (n *node) stepMoves() {
 	}
 }
 
-// raiseNoSpaceOf raises member's NOSPACE alarm, another member's, as
-// raiseNoSpace raises this node's own: unless it is raised, or this node
+// raiseNoSpaceOf raises member's NOSPACE alarm, this node's own or
+// another member's, ahead with ahead: unless it is raised, or this node
 // asked for an alarm since the last apply.
-func (n *node) raiseNoSpaceOf(member uint64) {
+func (n *node) raiseNoSpaceOf(member uint64, ahead bool) {
 	if _, raised := slices.BinarySearchFunc(n.alarms, alarm{member: member, typ: alarmNoSpace}, compareAlarms); raised || n.noSpaceAsked == n.applied {
 		return
 	}
@@ -209,5 +297,8 @@ func (n *node) raiseNoSpaceOf(member uint64) {
 	req = appendVarintField(req, 1, alarmActivate)
 	req = appendVarintField(req, 2, member)
 	req = appendVarintField(req, 3, alarmNoSpace)
+	if ahead {
+		req = appendVarintField(req, 4, n.id)
+	}
 	n.addOp(noHandle, kAlarm, req)
 }

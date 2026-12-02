@@ -11,6 +11,7 @@ import (
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
@@ -147,4 +148,35 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 // refusedNoSpace reports whether err is etcd's NOSPACE refusal.
 func refusedNoSpace(err error) bool {
 	return errors.Is(err, rpctypes.ErrGRPCNoSpace)
+}
+
+// The checker takes a NOSPACE alarm raised ahead that clears with no
+// disarm (#1039's ruling): wl marks such an alarm's entry with a field
+// etcd's AlarmRequest has not (4, the raiser's ID), and the raiser's own
+// disarm is a deactivate in the log as an operator's. Replayed, the write
+// the alarm refused stays out of the checkers' log, and the one after the
+// disarm applies.
+func TestTheCheckerTakesAnAlarmRaisedAheadThatClearsItself(t *testing.T) {
+	ahead, err := proto.Marshal(&pb.AlarmRequest{Action: pb.AlarmRequest_ACTIVATE, MemberID: 3, Alarm: pb.AlarmType_NOSPACE})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead = protowire.AppendVarint(protowire.AppendTag(ahead, 4, protowire.VarintType), 3)
+	raised := &pb.AlarmRequest{}
+	if err := proto.Unmarshal(ahead, raised); err != nil {
+		t.Fatal(err)
+	}
+	log := []proto.Message{
+		raised,
+		&pb.PutRequest{Key: []byte("/k"), Value: []byte("refused")},
+		&pb.AlarmRequest{Action: pb.AlarmRequest_DEACTIVATE, MemberID: 3, Alarm: pb.AlarmType_NOSPACE},
+		&pb.PutRequest{Key: []byte("/k"), Value: []byte("after")},
+	}
+	st, out, _, err := replay(nil, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || st.Rev() != 2 {
+		t.Fatalf("the replay kept %d writes, at revision %d, want the put after the disarm alone at 2", len(out), st.Rev())
+	}
 }

@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 	"time"
 
@@ -310,36 +311,179 @@ func TestPushesInFlightCountAgainstTheShareWithSlotsFree(t *testing.T) {
 	}
 }
 
-// The alarm counts ahead only the history the backlog pushes for sure: of a
-// Txn with a compare, its branch with fewer puts, not its branch with
-// more, which only holds writes back (applyLags); of a Txn with none, its
-// success branch, which runs for sure. A Txn whose compare fails pushes
-// nothing, and counted at its success branch it raised the alarm, which
-// holds until a disarm, for room the next update still fits (#1039's
-// Astra review).
-func TestTheAlarmCountsOnlyTheBacklogsSurePushes(t *testing.T) {
+// aheadNode is a node whose next update, with no backlog, takes its
+// tables to their line and no further: one more push passes it.
+func aheadNode(t *testing.T) *node {
+	t.Helper()
 	n, _, l := capNode(t, 0)
 	st := n.st
-	n.id, n.applied, n.commit = 1, 1, 2
+	n.id, n.applied, n.commit = 1, 1, 1
 	putValue(t, st, l, "/k", "v")
 	n.linePinned = st.tablesAfter(0, 1, 0)
 	if st.tablesAfter(0, 2, 0) <= n.linePinned {
 		t.Fatalf("the setup's updates grow nothing: %d and %d bytes", st.tablesAfter(0, 1, 0), st.tablesAfter(0, 2, 0))
 	}
-	put := testOp{2, putOf("/k", "w")}
-	compared := append(appendBytesField(nil, 1, appendBytesField(nil, 3, []byte("/k"))), txnOf([]testOp{put}, nil)...)
-	n.noteBacklog([]*pb.Entry{{Index: new(uint64(2)), Type: pb.EntryNormal.Enum(), Data: testBatch(testOp{kTxn, compared})}})
-	n.checkTables()
-	if n.noSpaceAsked != 0 {
-		t.Fatal("a committed Txn with a compare that may fail, pushing nothing, and the next update, which fits, raised the alarm")
+	return n
+}
+
+// The ops of aheadNode's backlog: a Txn whose compare may fail, with an
+// update on success and nothing on failure, and an update for sure.
+var (
+	maybePut = testOp{kTxn, append(appendBytesField(nil, 1, appendBytesField(nil, 3, []byte("/k"))), txnOf([]testOp{{2, putOf("/k", "w")}}, nil)...)}
+	surePut  = testOp{kPut, putOf("/k", "w")}
+)
+
+// noteAt notes entries from index on, one batch of an op each, as the
+// node's log appended them.
+func noteAt(n *node, index uint64, ops ...testOp) {
+	var ents []*pb.Entry
+	for i, o := range ops {
+		ents = append(ents, &pb.Entry{Index: new(index + uint64(i)), Type: pb.EntryNormal.Enum(), Data: testBatch(o)})
 	}
-	for _, sure := range []testOp{{kTxn, txnOf([]testOp{put}, nil)}, {kPut, putOf("/k", "w")}} {
-		n.noSpaceAsked = 0
-		n.noteBacklog([]*pb.Entry{{Index: new(uint64(2)), Type: pb.EntryNormal.Enum(), Data: testBatch(sure)}})
-		n.checkTables()
-		if n.noSpaceAsked != n.applied {
-			t.Fatalf("a committed write of kind %d that pushes for sure, a Txn with no compare or a put, and the next update past the line raised no alarm", sure.kind)
+	n.noteBacklog(ents)
+}
+
+// askedAlarm returns the last alarm request n put in its open batch, and
+// empties the batch: what it asked the log for.
+func askedAlarm(n *node) ([]byte, alarmReq, bool) {
+	var last []byte
+	for p := batchHdr; n.batch != nil && p+opHdr <= len(n.batch); {
+		l := int(binary.LittleEndian.Uint32(n.batch[p+1:]))
+		if n.batch[p] == kAlarm {
+			last = n.batch[p+opHdr : p+opHdr+l]
 		}
+		p += opHdr + l
+	}
+	n.batch, n.batchOps, n.batchOwn, n.batchFlags = nil, 0, n.batchOwn[:0], n.batchFlags[:0]
+	if last == nil {
+		return nil, alarmReq{}, false
+	}
+	r, _ := parseAlarm(last)
+	return slices.Clone(last), r, true
+}
+
+// applyAt applies the alarm request req as the entry at index, and the
+// node's applied index moves there.
+func applyAt(t *testing.T, n *node, req []byte, index uint64) {
+	t.Helper()
+	n.applied = index - 1
+	n.commit = max(n.commit, index)
+	if err := n.applyAlarm(req, index, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	n.applied = index
+}
+
+// A committed Txn whose compare may fail raises the alarm ahead: the
+// alarm counts the backlog's branch with more, and its entry is marked as
+// raised ahead. Once its compare failed and the alarm's entry applied,
+// the next update fits, and the node that raised it disarms it by itself
+// (#1039's ruling). Counted at its branch with more and held until a
+// disarm, such an alarm refused writes for room the next update still
+// fits (#1039's Astra review); counted at its branch with fewer, a
+// lagging member let compare-and-swaps 69 MB past its line (#1039's Opus
+// re-check).
+func TestAFalseComparesAlarmRaisedAheadClearsItself(t *testing.T) {
+	n := aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, maybePut)
+	n.checkTables()
+	req, r, ok := askedAlarm(n)
+	if !ok || r.action != alarmActivate || r.member != n.id || r.ahead != n.id {
+		t.Fatalf("a committed Txn whose compare may fail, with the next update past the line at its branch with more, asked for %+v (asked %v), want its NOSPACE raised ahead", r, ok)
+	}
+	// Entry 2 applies, its compare fails and pushes nothing; the alarm's
+	// entry is 3.
+	applyAt(t, n, req, 3)
+	if !n.noSpaceRaised() {
+		t.Fatal("the alarm raised ahead did not rise")
+	}
+	n.checkTables()
+	req, r, ok = askedAlarm(n)
+	if !ok || r.action != alarmDeactivate || r.member != n.id || r.typ != alarmNoSpace {
+		t.Fatalf("once the false compare and the alarm's entry applied, with the next update fitting, the node asked for %+v (asked %v), want its own disarm", r, ok)
+	}
+	applyAt(t, n, req, 4)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); n.noSpaceRaised() || ok {
+		t.Fatalf("after its disarm, the alarm is up %v, and the node asked for %+v", n.noSpaceRaised(), r)
+	}
+}
+
+// A certain alarm, raised on the history the backlog pushes for sure,
+// does not clear itself: it holds until a disarm, as etcd's, though the
+// next update fits once its entry applied, as after a compaction's trim
+// (#1039's ruling). Nor does one raised ahead that the sure count then
+// passed, and the node made certain.
+func TestACertainAlarmDoesNotClearItself(t *testing.T) {
+	n := aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, surePut)
+	n.checkTables()
+	req, r, ok := askedAlarm(n)
+	if !ok || r.action != alarmActivate || r.ahead != 0 {
+		t.Fatalf("a committed put with the next update past the line asked for %+v (asked %v), want a certain NOSPACE", r, ok)
+	}
+	// The test's store is left as it is: the put's entry 2 applies to no
+	// tables, which the next update fits, as after a compaction's trim.
+	applyAt(t, n, req, 3)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok || !n.noSpaceRaised() {
+		t.Fatalf("a certain alarm, the next update fitting after its entry, is up %v, and the node asked for %+v", n.noSpaceRaised(), r)
+	}
+
+	n = aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, maybePut)
+	n.checkTables()
+	req, r, ok = askedAlarm(n)
+	if !ok || r.ahead != n.id {
+		t.Fatalf("a Txn whose compare may fail asked for %+v (asked %v), want its NOSPACE raised ahead", r, ok)
+	}
+	// A put for sure is committed past the alarm's entry: the sure count
+	// passes the line once that entry applied.
+	noteAt(n, 3, testOp{kAlarm, req}, surePut)
+	n.commit = 4
+	applyAt(t, n, req, 3)
+	n.checkTables()
+	req, r, ok = askedAlarm(n)
+	if !ok || r.action != alarmActivate || r.ahead != 0 {
+		t.Fatalf("an alarm raised ahead with the sure count past the line asked for %+v (asked %v), want it made certain", r, ok)
+	}
+	applyAt(t, n, req, 5)
+	n.commit = 5
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok || !n.noSpaceRaised() {
+		t.Fatalf("an alarm made certain, the next update fitting, is up %v, and the node asked for %+v", n.noSpaceRaised(), r)
+	}
+}
+
+// An alarm raised ahead does not flap: once its entry applied, it stays
+// raised while the backlog past it still takes the next update past the
+// line at its branch with more, though not for sure. Disarmed on the
+// sure count, its disarm would be raised again straight away on the same
+// backlog (#1039's ruling). It clears once that backlog applied with
+// nothing pushed.
+func TestAnAlarmRaisedAheadDoesNotFlap(t *testing.T) {
+	n := aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, maybePut)
+	n.checkTables()
+	req, r, ok := askedAlarm(n)
+	if !ok || r.ahead != n.id {
+		t.Fatalf("a Txn whose compare may fail asked for %+v (asked %v), want its NOSPACE raised ahead", r, ok)
+	}
+	noteAt(n, 3, testOp{kAlarm, req}, maybePut)
+	n.commit = 4
+	applyAt(t, n, req, 3)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok || !n.noSpaceRaised() {
+		t.Fatalf("with a Txn whose compare may fail committed past its entry, the alarm raised ahead is up %v, and the node asked for %+v", n.noSpaceRaised(), r)
+	}
+	n.applied = 4
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); !ok || r.action != alarmDeactivate {
+		t.Fatalf("once the backlog past its entry applied with nothing pushed, the node asked for %+v (asked %v), want its own disarm", r, ok)
 	}
 }
 

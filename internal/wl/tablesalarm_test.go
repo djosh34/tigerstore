@@ -315,7 +315,7 @@ func TestTheTablesAlarmClearsAfterCompactTrimAndDisarm(t *testing.T) {
 		req = appendVarintField(req, 1, action)
 		req = appendVarintField(req, 2, n.id)
 		req = appendVarintField(req, 3, alarmNoSpace)
-		if err := n.applyAlarm(req, nil, nil); err != nil {
+		if err := n.applyAlarm(req, n.applied+1, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
