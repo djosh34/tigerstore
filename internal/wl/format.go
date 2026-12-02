@@ -119,7 +119,7 @@ func (n *node) announces(m *member) bool {
 		// A later start of this node announced: this run is stale.
 		return false
 	}
-	if m.name != n.self.name || !slices.Equal(m.clientURLs, n.self.clientURLs) || m.format != maxFormat || m.run != n.run || m.budget != n.st.budget {
+	if m.name != n.self.name || !slices.Equal(m.clientURLs, n.self.clientURLs) || m.format != maxFormat || m.run != n.run || m.budget != n.announcedBudget() {
 		return true
 	}
 	return m.confirmed != n.formatEpoch && n.supportedFormat() > n.format

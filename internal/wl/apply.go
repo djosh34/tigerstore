@@ -119,7 +119,7 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 		case kind == kMemberAttrs:
 			err = n.applyMemberAttrs(req, index)
 		case kind == kAlarm:
-			err = n.applyAlarm(req, c, s)
+			err = n.applyAlarm(req, index, c, s)
 		case kind == kDowngrade:
 			err = n.applyDowngrade(req, c, s)
 		case kind == kAuthOp:

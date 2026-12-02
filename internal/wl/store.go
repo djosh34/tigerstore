@@ -122,6 +122,9 @@ type store struct {
 	// freed yet. A turn stops at trimStates inside a key's chain and goes
 	// on from these (#1053's Astra review).
 	trimAt, trimCut uint32
+	// trimmedSince is whether a turn's trim ran since the loop's last
+	// step (stepMoves), at an apply's end or an idle turn.
+	trimmedSince bool
 	// While a checkpoint is written, trimming and the change index keep
 	// everything from the revision it was compacted to, holdRev.
 	holding bool
@@ -1192,7 +1195,10 @@ func (st *store) trimSteps(k int) { st.trimSome(k, math.MaxInt) }
 // keys, and no more than trimStates states past the key it ends on. By
 // keys alone, a step over 4,096 hot keys walked their whole chains, 486 ms
 // in one turn at 2 GiB's cap (#1051).
-func (st *store) trimTurn() { st.trimSome(trimStep, trimStates) }
+func (st *store) trimTurn() {
+	st.trimmedSince = true
+	st.trimSome(trimStep, trimStates)
+}
 
 // trimSome trims the history of up to keys keys, from trimKey on, and
 // stops once it has visited states history states, inside a key's chain

@@ -383,6 +383,11 @@ func restore(sys sysEnv, f io.ReaderAt, size int64, dataDir string, members []Me
 			return 0, 0, 0, err
 		}
 		mem.clientURLs = nil
+		// Each node of the new cluster starts as a first member, its
+		// budget checked for these members (Config.check), as after
+		// raft.Bootstrap: they are of its bootstrap conf state
+		// (inflight.go's floor, #1039's Opus check).
+		mem.seed = true
 		cm.members = append(cm.members, mem)
 		cs.Voters = append(cs.Voters, m.ID)
 	}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -39,6 +40,12 @@ type member struct {
 	// budget is the memory budget the member announced, 0 for none: the
 	// key cap holds every member's (node.keyCap).
 	budget int64
+	// seed marks a member of the bootstrap conf state, applied from its
+	// ConfChange of no origin (raft.Bootstrap's): its start was checked
+	// for the bootstrap's members (Config.check). One added by a client's
+	// ConfChange is not. A checkpoint keeps the mark; one written before
+	// it has none, as for an added member.
+	seed bool
 }
 
 // peerAddr is where the node dials m: the host and port of its first
@@ -85,6 +92,9 @@ const (
 	// fieldBudget is the member's memory budget (member.budget), only if
 	// it has one: a node with none announces what it did before.
 	fieldBudget = 54
+	// fieldSeed is member.seed, in a checkpoint only and only if set; an
+	// announcement's is never applied (applyAnnouncement).
+	fieldSeed = 55
 )
 
 // appendMemberState appends m as a checkpoint keeps it.
@@ -93,6 +103,9 @@ func appendMemberState(b []byte, m *member) []byte {
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
 	b = appendVarintField(b, fieldConfirmed, m.confirmed)
+	if m.seed {
+		b = appendVarintField(b, fieldSeed, 1)
+	}
 	return appendBudget(b, m)
 }
 
@@ -151,6 +164,8 @@ func parseAnnouncement(b []byte) (member, uint64, error) {
 			epoch = v
 		case fieldBudget:
 			m.budget = int64(min(v, 1<<62))
+		case fieldSeed:
+			m.seed = v != 0
 		}
 		b = rest
 	}
@@ -281,6 +296,7 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 			} else {
 				added = true
 				m.id, m.learner = cc.GetNodeId(), cc.GetType() == pb.ConfChangeAddLearnerNode
+				m.seed = origin == 0
 				n.members = append(n.members, m)
 				slices.SortFunc(n.members, func(a, b member) int { return compareIDs(a.id, b.id) })
 			}
@@ -348,13 +364,27 @@ const publishEvery = time.Second
 
 // publish proposes the node's announcement: its name, client URLs, newest
 // format and run, and the epoch it confirms, while it has one to make.
+// testUnannounced, if set, is a node that announces no budget: a test's
+// member whose budget the others do not know, as an older release's
+// during an upgrade (#1039's alarm-only path).
+var testUnannounced atomic.Uint64
+
+// announcedBudget is the budget this node announces: its own, or none for
+// testUnannounced.
+func (n *node) announcedBudget() int64 {
+	if testUnannounced.Load() == n.id {
+		return 0
+	}
+	return n.st.budget
+}
+
 func (n *node) publish() {
 	i := n.memberAt(n.id)
 	if i < 0 || n.now.Before(n.publishAt) || !n.announces(&n.members[i]) {
 		return
 	}
 	n.publishAt = n.now.Add(publishEvery)
-	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.st.budget}
+	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.announcedBudget()}
 	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(&self, n.formatEpoch))
 }
 
@@ -407,7 +437,9 @@ type ckptMembers struct {
 // takeMembers takes the member list a checkpoint holds.
 func (n *node) takeMembers(cm *ckptMembers) error {
 	n.members, n.removed = cm.members, cm.removed
-	n.alarms = cm.alarms
+	// A checkpoint keeps no alarm's mark as raised ahead: each it holds
+	// stays up until a disarm, as a certain one.
+	n.alarms, n.ahead = cm.alarms, nil
 	n.downgrade = cm.downgrade
 	n.format, n.formatEpoch = cm.format, cm.formatEpoch
 	n.auth = cm.auth
