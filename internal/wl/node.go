@@ -275,6 +275,10 @@ type node struct {
 	// ahead are the NOSPACE alarms raised ahead whose entries this node
 	// applied (tablesalarm.go).
 	ahead []aheadAlarm
+	// leastLineAt is leastLine's line for the followers leastLineOf less
+	// one, 0 for none found yet.
+	leastLineAt int64
+	leastLineOf int
 	// quota is --quota-backend-bytes, -1 for none; noSpaceAsked is the
 	// applied index when the node last proposed its NOSPACE alarm.
 	quota        int64

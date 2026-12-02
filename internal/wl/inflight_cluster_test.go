@@ -352,8 +352,13 @@ func laggingFlood(t *testing.T, cas bool) {
 // margin): the third member's budget the least and announced to no one,
 // so that only its alarm stops the writes, and 4,096 clients (512 under
 // -race) through the first two as above. With a budget unannounced the
-// members hold their writes in flight to their share alone. Before the
-// shares (inflight.go), 12.55 MiB at 137 MiB.
+// members hold their writes in flight to the room below the line of the
+// least budget a node takes, which is the third's here: each its share of
+// that room far from it, a share of the margin near it, as with every
+// budget announced (#1039's bench ruling; held to the share alone before
+// it). No member holds past its allowance (heldSampler), and the tables
+// end within the margin. Before the shares (inflight.go), 12.55 MiB at
+// 137 MiB.
 func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a slow quorum and 4,096 clients")
@@ -370,9 +375,6 @@ func TestTheLogAheadOfTheTablesAlarmWithASlowQuorum(t *testing.T) {
 	t.Logf("the third member's line %d bytes, the others' %d: %s; its tables at %d bytes, %+d past its line, against tablesMargin %d; the members held at most %d bytes in flight together, against v·share %d",
 		own, theirs, f, tables, tables-own, int64(tablesMargin), together, 3*share)
 	checkFlood(t, f, clients, loaded(nodes))
-	if together > 3*share+256<<10 {
-		t.Errorf("with a budget unannounced, the members held %d bytes in flight together, past three shares, %d, and a write each", together, 3*share)
-	}
 	if over := tables - own; over > tablesMargin {
 		t.Fatalf("the log ahead of the alarm took the tables %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
 	}
@@ -443,4 +445,98 @@ func TestALaggingMemberWithEveryBudgetAnnouncedStaysWithinTheMargin(t *testing.T
 	if over := tables - line; over > tablesMargin {
 		t.Fatalf("the lagging member's tables went %d bytes past the line, past tablesMargin %d", over, int64(tablesMargin))
 	}
+}
+
+// A bulk load as soon as the cluster has a leader is not refused as too
+// many requests: far from the line, the shares hold nothing back (#1038's
+// ruling on the margin). The bench's preload, 10,000 puts of 1 KiB values
+// to keys shaped as Kubernetes' pods over 100 namespaces, with 1,536 in
+// flight over 6 connections to the leader, at 10 ms of RTT, was refused
+// 786 times in the first seconds after the election, every one by the
+// share in flight, none by the lag (#1039's bench, run 46857860272): each
+// new key holds some 1 KiB of the tables with its directories, and until
+// every member's budget is announced a member held the share alone, 1 MiB.
+// Each log's write is slowed, to 10 ms and to 100 ms, so that the leader
+// holds the writes in flight as the bench's did.
+func TestABulkLoadAtTheStartIsNotRefused(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a three-member cluster under a bulk load")
+	}
+	for _, delay := range []time.Duration{10 * time.Millisecond, 100 * time.Millisecond} {
+		t.Run(delay.String(), func(t *testing.T) { bulkLoadAtTheStart(t, delay) })
+	}
+}
+
+// bulkLoadAtTheStart is TestABulkLoadAtTheStartIsNotRefused's load, each
+// log's write slowed by delay.
+func bulkLoadAtTheStart(t *testing.T, delay time.Duration) {
+	testLogWriteDelay.Store(int64(delay))
+	t.Cleanup(func() { testLogWriteDelay.Store(0) })
+	nodes := []*atomic.Pointer[node]{{}, {}, {}}
+	testLoops = func(id uint64, l *loop) { nodes[id-1].Store(l.n) }
+	t.Cleanup(func() { testLoops = nil })
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) { tc.budget = 4 << 30 })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	// The leader, as soon as there is one.
+	probe := tc.rawClient(t, tc.endpoints...)
+	var leader string
+	for leader == "" {
+		for _, ep := range tc.endpoints {
+			sctx, scancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			s, err := probe.Status(sctx, ep)
+			scancel()
+			if err == nil && s.Leader != 0 && s.Leader == s.Header.MemberId {
+				leader = ep
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatal("no leader")
+		}
+	}
+	const keys, inFlight, conns = 10000, 1536, 6
+	var clis []*clientv3.Client
+	for range conns {
+		clis = append(clis, tc.rawClient(t, leader))
+	}
+	value := string(make([]byte, 1024))
+	var next, taken, busy atomic.Int64
+	var other atomic.Value
+	var wg sync.WaitGroup
+	for g := range inFlight {
+		cli := clis[g%conns]
+		wg.Go(func() {
+			for {
+				i := next.Add(1) - 1
+				if i >= keys || ctx.Err() != nil {
+					return
+				}
+				_, err := cli.Put(ctx, fmt.Sprintf("/registry/pods/bench-%03d/web-%010d-%05d", i%100, i, i), value)
+				switch {
+				case err == nil:
+					taken.Add(1)
+				case errors.Is(err, rpctypes.ErrTooManyRequests):
+					busy.Add(1)
+				default:
+					other.CompareAndSwap(nil, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var share, lag int
+	for _, p := range nodes {
+		if n := p.Load(); n != nil {
+			share += n.stats.shareRefusals
+			lag += n.stats.lagRefusals
+		}
+	}
+	tc.stop(t)
+	if err, _ := other.Load().(error); err != nil {
+		t.Fatalf("a put of the load: %v", err)
+	}
+	if busy.Load() != 0 {
+		t.Fatalf("a bulk load at the start, far from the line: %d of %d puts refused as too many requests (the nodes counted %d by the share in flight, %d by the lag), %d taken", busy.Load(), keys, share, lag, taken.Load())
+	}
+	t.Logf("%d puts taken, none refused", taken.Load())
 }

@@ -69,25 +69,44 @@ func (n *node) tooManyInFlight(h capHold) bool {
 // margin. The share alone, 1 MiB with three voters, refused the k8s
 // bench's bulk load as too many requests (#1039's quick bench).
 //
-// Only with every voter's budget announced: a member's line no one knows
-// is not the line the room is left below, and with the room the others
-// held in flight past it, 7.6 MiB at 137 MiB (#1039's slow quorum). The
-// share alone holds them then.
+// A member whose budget is not announced, at a start until the
+// announcements commit or a v0.1.0 member, counts at the line of the least
+// budget a node takes (leastBudget, #760): a member's line no one knows is
+// not the line the room is left below, and with the room the others held
+// in flight past it, 7.6 MiB at 137 MiB (#1039's slow quorum). A node of
+// this release refuses a budget below it, so its line is no lower; v0.1.0
+// has no tables' line at all. Held to the share alone instead, 1 MiB with
+// three voters, a bulk load at the start was refused as too many requests
+// until every budget was announced: each new key of Kubernetes' shape
+// holds some 1 KiB with its directories (#1039's bench, run 46857860272).
 func (n *node) inFlightAllowance() int64 {
 	share := n.tablesShare()
-	if !n.everyBudgetKnown() {
-		return share
-	}
 	line, _ := n.admitLine()
+	if !n.everyBudgetKnown() {
+		if least := n.leastLine(); line == 0 || least < line {
+			line = least
+		}
+	}
 	room := line - n.st.tablesAfter(0, n.backlogPushes(), 0)
 	return max(share, room/int64(max(n.voters(), 1)))
+}
+
+// leastLine is the alarm's line at the least budget a node takes with this
+// node's followers (leastBudget), kept for the followers it was found for:
+// leastBudget tries each MiB up, too slow for every admission.
+func (n *node) leastLine() int64 {
+	f := n.lineFollowers()
+	if n.leastLineOf != f+1 {
+		n.leastLineOf, n.leastLineAt = f+1, alarmLineOf(leastBudget(f), f)
+	}
+	return n.leastLineAt
 }
 
 // everyBudgetKnown reports whether every member announced its budget,
 // learners too: a learner applies every write the voters admit, so one
 // added with a smaller budget not yet announced must hold them to the
-// share, as a voter would (#1039's review). Learners admit no writes, so
-// the voters alone are v.
+// least line, as a voter would (#1039's review). Learners admit no writes,
+// so the voters alone are v.
 func (n *node) everyBudgetKnown() bool {
 	for i := range n.members {
 		if n.members[i].budget <= 0 {

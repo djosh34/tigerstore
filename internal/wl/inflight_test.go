@@ -110,10 +110,15 @@ func TestTheBacklogCountsTheCommittedPutsNotYetApplied(t *testing.T) {
 func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
 	share := n.tablesShare()
-	// A voter with no budget announced: the share alone.
+	// A voter with no budget announced: the room below the line of the
+	// least budget a node takes (#1039's bench).
 	n.members = []member{{id: n.id}}
-	if got := n.inFlightAllowance(); got != share {
-		t.Fatalf("with a voter's budget unannounced, %d may be in flight, want the share %d", got, share)
+	least := n.leastLine()
+	if least >= n.tablesLine() || least <= n.st.tableBytes()+share {
+		t.Fatalf("the setup's least line %d is not between the tables %d and the line %d", least, n.st.tableBytes(), n.tablesLine())
+	}
+	if got, want := n.inFlightAllowance(), least-n.st.tableBytes(); got != want {
+		t.Fatalf("with a voter's budget unannounced, %d may be in flight, want the room below the least line %d", got, want)
 	}
 	n.members[0].budget = n.st.budget
 	room := n.tablesLine() - n.st.tableBytes()
@@ -225,20 +230,22 @@ func TestTheMembersInFlightStayWithinTheRoomOrTheMargin(t *testing.T) {
 }
 
 // A learner added with a smaller budget it has not announced yet holds
-// the voters to their share (#1039's review): it applies every write they
-// admit, and with the room taken from their own line they ran past its
-// unknown one, 7.6 MiB at 137 MiB. With its budget announced, they scale
-// again, against its line.
-func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheShare(t *testing.T) {
+// the voters to the room below the least line (#1039's review, the bench's
+// ruling): it applies every write they admit, and with the room taken from
+// their own line they ran past its unknown one, 7.6 MiB at 137 MiB. Its
+// line is no lower than the least budget's. With its budget announced,
+// they scale against its line.
+func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheLeastLine(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
 	n.members = []member{{id: n.id, budget: n.st.budget}, {id: 2, budget: n.st.budget}, {id: 3, learner: true}}
 	share := n.tablesShare() // of the two voters
-	if got := n.inFlightAllowance(); got != share {
-		t.Fatalf("with a learner's budget unannounced, %d may be in flight, want the share %d", got, share)
+	least := n.leastLine()
+	if got, want := n.inFlightAllowance(), max(share, (least-n.st.tableBytes())/2); got != want {
+		t.Fatalf("with a learner's budget unannounced, %d may be in flight, want the voters' share of the room below the least line, %d", got, want)
 	}
 	n.members[2].budget = n.st.budget
-	if got := n.inFlightAllowance(); got <= share {
-		t.Fatalf("with every budget announced, %d may be in flight, want the room's share, past the share %d", got, share)
+	if got, want := n.inFlightAllowance(), (n.tablesLine()-n.st.tableBytes())/2; got != want || want <= share {
+		t.Fatalf("with every budget announced, %d may be in flight, want the room's share %d, past the share %d", got, want, share)
 	}
 }
 
@@ -303,7 +310,7 @@ func TestTheAlarmAnswersBeforeTheShareAndTheLag(t *testing.T) {
 // the 4 MiB margin (#1039's Astra review).
 func TestPushesInFlightCountAgainstTheShareWithSlotsFree(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
-	n.members = []member{{id: n.id}} // the share alone
+	n.linePinned = n.st.tableBytes() // at the line: the share alone
 	share := n.tablesShare()
 	n.holdCap(capHold{pushes: share / histEntSize})
 	if !n.tooManyInFlight(capHold{pushes: 1}) {
