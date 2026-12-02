@@ -61,6 +61,11 @@ import (
 // 39ea8d58efaaa0ee before): a move of the history down runs a turn after
 // the apply that makes it due, not in it. With the move in the apply, as
 // before, the run gives the pin before.
+// #1039's review changed the trace (57af712b298cf4bb before; the
+// history is unchanged): a start counts the backlog of the entries its log
+// holds past its applied index (seedBacklog), which the fork's restarts
+// hold. With the start counting none, as before, the run gives the pin
+// before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -74,7 +79,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 57af712b298cf4bb history eae85ac13562f2c9"
+			const want = "seed 1000: trace af0b15e38eadb643 history eae85ac13562f2c9"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

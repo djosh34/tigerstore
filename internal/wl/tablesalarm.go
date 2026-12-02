@@ -104,7 +104,7 @@ func (n *node) checkTables() {
 // past a member's line before the slots ran out (#1038's re-check; the
 // manager's ruling (a), which narrowed "no freed history entry left").
 func (n *node) nextUpdatePasses(line int64) bool {
-	return n.st.tablesAfter(0, n.backlogPushes()+1, 0) > line
+	return n.st.tablesAfter(0, n.backlogSurePushes()+1, 0) > line
 }
 
 // update counts an update of id, a live key, which pushes its state to
@@ -174,8 +174,25 @@ func (n *node) raiseTablesNoSpace() {
 // tables past the line with none, which no apply follows to check on an
 // idle node (#1038's Astra review).
 func (n *node) stepMoves() {
-	n.st.stepArena()
-	if n.st.stepHist() {
+	st := n.st
+	// A trim goes on on a turn with no apply's end and no idle trim since
+	// the last: a member whose applies lag behind a busy loop got
+	// neither, its trim never ended, and its check, skipped while the trim
+	// runs, never saw the tables cross the line (#1039's Astra review).
+	if st.trimming && !st.trimmedSince {
+		st.trimTurn()
+		// What follows a trim's end, as at an apply's end and on an idle
+		// turn: the moves of the arena and the history down. Left out, a
+		// trim that ended here never started the arena's move.
+		st.compactArena()
+		st.compactHist()
+		if !st.trimming {
+			n.checkTables()
+		}
+	}
+	st.trimmedSince = false
+	st.stepArena()
+	if st.stepHist() {
 		n.checkTables()
 	}
 }

@@ -2,13 +2,14 @@ package wl
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
@@ -79,14 +80,14 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				case refusedNoSpace(err):
 					f.refused.Add(1)
 					return
-				case strings.Contains(err.Error(), "too many requests"):
+				case errors.Is(err, rpctypes.ErrTooManyRequests):
 					f.busy.Add(1)
 					time.Sleep(10 * time.Millisecond)
-				case strings.Contains(err.Error(), msgTimeout):
+				case errors.Is(err, rpctypes.ErrTimeout):
 					// Admitted and not applied in time: it may still
 					// apply, which the tables measured count.
 					f.timeouts.Add(1)
-				case strings.Contains(err.Error(), "no leader"), strings.Contains(err.Error(), "leader changed"):
+				case errors.Is(err, rpctypes.ErrNoLeader), errors.Is(err, rpctypes.ErrLeaderChanged):
 					f.leaderless.Add(1)
 					time.Sleep(50 * time.Millisecond)
 				default:

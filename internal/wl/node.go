@@ -338,6 +338,7 @@ type node struct {
 	// hold puts, in order, and backlogPuts their puts (inflight.go).
 	backlog     []backlogEnt
 	backlogPuts int64
+	backlogSure int64
 	// recoveredCommit is the commit index the start recovered: the
 	// applies up to it replay the log (checkTables).
 	recoveredCommit uint64
@@ -544,7 +545,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
-		if n.applyLags() {
+		if n.lagRefuses(kTxn, msg) {
 			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals)
 			return nil
 		}
@@ -561,7 +562,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseTables(c, s)
 			return nil
 		}
-		if n.tooManyInFlight(h.bytes) {
+		if n.tooManyInFlight(h) {
 			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals)
 			return nil
 		}
@@ -583,7 +584,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
-		if n.applyLags() {
+		if n.lagRefuses(s.kind, msg) {
 			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals)
 			return nil
 		}
@@ -600,7 +601,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseTables(c, s)
 			return nil
 		}
-		if n.tooManyInFlight(h.bytes) {
+		if n.tooManyInFlight(h) {
 			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals)
 			return nil
 		}

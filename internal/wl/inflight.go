@@ -52,7 +52,8 @@ func (n *node) tablesShare() int64 {
 // in flight (heldInFlight), with grow, would pass what it may hold
 // (inFlightAllowance). With nothing in flight, a write is taken whatever
 // its growth.
-func (n *node) tooManyInFlight(grow int64) bool {
+func (n *node) tooManyInFlight(h capHold) bool {
+	grow := inFlightBytes(h)
 	if n.tablesLine() == 0 || grow <= 0 {
 		return false
 	}
@@ -106,18 +107,26 @@ func (n *node) everyBudgetKnown() bool {
 // refused for good (#1039's ci). So a refusal here clears within
 // requestTimeout of the batches it waits on, whether they apply or not.
 func (n *node) heldInFlight() int64 {
-	held := n.capBatch.bytes
+	held := inFlightBytes(n.capBatch)
 	i := 0
 	for _, h := range n.capHolds {
 		for i < len(n.proposed) && n.proposed[i].seq < h.seq {
 			i++
 		}
 		if i < len(n.proposed) && n.proposed[i].seq == h.seq {
-			held += h.bytes
+			held += inFlightBytes(h)
 		}
 	}
 	return held
 }
+
+// inFlightBytes is the growth h holds against the share: its bytes, or
+// its pushes' history if more. Its own node's freed history slots take the
+// pushes at no bytes, but the other voters' writes in flight take the same
+// slots: three voters at the line with 3 MiB of freed history could each
+// admit 3 MiB of updates at no bytes, 6 MiB past the tables together,
+// past the 4 MiB margin (#1039's Astra review).
+func inFlightBytes(h capHold) int64 { return max(h.bytes, h.pushes*histEntSize) }
 
 // applyLags reports whether this node's applies lag so far behind its
 // commit that it refuses writes as too many requests: by maxApplyGap
@@ -154,7 +163,9 @@ const histEntSize = 56
 // batch holds.
 type backlogEnt struct {
 	index uint64
-	puts  int64
+	// puts is the most history its batch may push, sure the least: a
+	// Txn's branch with more and its branch with fewer.
+	puts, sure int64
 }
 
 // noteBacklog counts the puts of the entries just appended, each entry
@@ -169,15 +180,17 @@ func (n *node) noteBacklog(ents []*pb.Entry) {
 	for k > 0 && n.backlog[k-1].index >= first {
 		k--
 		n.backlogPuts -= n.backlog[k].puts
+		n.backlogSure -= n.backlog[k].sure
 	}
 	n.backlog = n.backlog[:k]
 	for _, e := range ents {
 		if e.GetType() != pb.EntryNormal {
 			continue
 		}
-		if c := batchPutCount(e.GetData()); c > 0 {
-			n.backlog = append(n.backlog, backlogEnt{index: e.GetIndex(), puts: c})
-			n.backlogPuts += c
+		if most, least := batchPutCounts(e.GetData()); most > 0 {
+			n.backlog = append(n.backlog, backlogEnt{index: e.GetIndex(), puts: most, sure: least})
+			n.backlogPuts += most
+			n.backlogSure += least
 		}
 	}
 }
@@ -186,27 +199,54 @@ func (n *node) noteBacklog(ents []*pb.Entry) {
 // not yet applied may push at most: each put one, of a Txn its branch with
 // more.
 func (n *node) backlogPushes() int64 {
-	k := 0
-	for k < len(n.backlog) && n.backlog[k].index <= n.applied {
-		n.backlogPuts -= n.backlog[k].puts
-		k++
-	}
-	n.backlog = n.backlog[k:]
-	puts := n.backlogPuts
-	for i := len(n.backlog) - 1; i >= 0 && n.backlog[i].index > n.commit; i-- {
-		puts -= n.backlog[i].puts
-	}
+	puts, _ := n.backlogCounts()
 	return puts
 }
 
-// batchPutCount counts the puts in batch data: a put one, a Txn the puts of
-// its branch with more, a nested Txn's too.
-func batchPutCount(data []byte) int64 {
+// backlogSurePushes is how many history entries the entries committed and
+// not yet applied push for sure: each put one, of a Txn its branch with
+// fewer. The alarm counts these ahead (nextUpdatePasses), which holds
+// until a disarm; the most only holds writes back for a while
+// (applyLags). Counted at its branch with more, a Txn whose compare fails
+// raised the alarm for room the next update still fit (#1039's Astra
+// review).
+func (n *node) backlogSurePushes() int64 {
+	_, sure := n.backlogCounts()
+	return sure
+}
+
+// backlogCounts lets the applied entries go from the backlog and returns
+// the most and the least history the committed rest pushes.
+func (n *node) backlogCounts() (puts, sure int64) {
+	k := 0
+	for k < len(n.backlog) && n.backlog[k].index <= n.applied {
+		n.backlogPuts -= n.backlog[k].puts
+		n.backlogSure -= n.backlog[k].sure
+		k++
+	}
+	n.backlog = n.backlog[k:]
+	puts, sure = n.backlogPuts, n.backlogSure
+	for i := len(n.backlog) - 1; i >= 0 && n.backlog[i].index > n.commit; i-- {
+		puts -= n.backlog[i].puts
+		sure -= n.backlog[i].sure
+	}
+	return puts, sure
+}
+
+// clearBacklog forgets the backlog: a snapshot's install discards the log
+// it was counted from (#1039's Astra review).
+func (n *node) clearBacklog() {
+	n.backlog, n.backlogPuts, n.backlogSure = nil, 0, 0
+}
+
+// batchPutCounts counts the puts in batch data at most and at least: a put
+// one, a Txn the puts of its branch with more and of its branch with
+// fewer, a nested Txn's alike.
+func batchPutCounts(data []byte) (most, least int64) {
 	if !isBatch(data) {
-		return 0
+		return 0, 0
 	}
 	nops := int(binary.LittleEndian.Uint32(data[12:]))
-	var puts int64
 	for p := batchHdr; nops > 0 && p+opHdr <= len(data); nops-- {
 		kind := data[p]
 		l := int(binary.LittleEndian.Uint32(data[p+1:]))
@@ -215,24 +255,55 @@ func batchPutCount(data []byte) int64 {
 		}
 		switch kind {
 		case kPut:
-			puts++
+			most++
+			least++
 		case kTxn:
-			req := data[p+opHdr : p+opHdr+l]
-			puts += max(txnPuts(req, 2), txnPuts(req, 3))
+			m, l := txnPutCounts(data[p+opHdr : p+opHdr+l])
+			most += m
+			least += l
 		}
 		p += opHdr + l
 	}
-	return puts
+	return most, least
 }
 
-// txnPuts counts the puts in branch (2, success; 3, failure) of txn, of a
-// nested Txn its branch with more.
-func txnPuts(txn []byte, branch int) int64 {
-	var puts int64
+// txnPutCounts counts the puts of txn at most and at least. With no
+// compare, its success branch runs for sure: a Txn of updates and no
+// compare pushes them all, and counted at its empty failure branch, a
+// lagging member's alarm saw none of 4,096 clients' Txns of 128 updates
+// (TestALaggingMembersAlarmHoldsTheLogAheadWithinTheMargin). With a
+// compare, either branch may run: the more and the fewer.
+func txnPutCounts(txn []byte) (most, least int64) {
+	m2, l2 := txnPuts(txn, 2)
+	if !txnCompares(txn) {
+		return m2, l2
+	}
+	m3, l3 := txnPuts(txn, 3)
+	return max(m2, m3), min(l2, l3)
+}
+
+// txnCompares reports whether txn holds a compare (TxnRequest field 1).
+func txnCompares(txn []byte) bool {
+	for m := txn; len(m) > 0; {
+		num, _, _, _, rest, err := field(m)
+		if err != nil {
+			return false
+		}
+		if num == 1 {
+			return true
+		}
+		m = rest
+	}
+	return false
+}
+
+// txnPuts counts the puts in branch (2, success; 3, failure) of txn at
+// most and at least: of a nested Txn its branch with more and with fewer.
+func txnPuts(txn []byte, branch int) (most, least int64) {
 	for m := txn; len(m) > 0; {
 		num, _, _, p, rest, err := field(m)
 		if err != nil {
-			return puts
+			return most, least
 		}
 		m = rest
 		if num != branch {
@@ -244,10 +315,47 @@ func txnPuts(txn []byte, branch int) int64 {
 		}
 		switch onum {
 		case 2:
-			puts++
+			most++
+			least++
 		case 4:
-			puts += max(txnPuts(op, 2), txnPuts(op, 3))
+			m, l := txnPutCounts(op)
+			most += m
+			least += l
 		}
 	}
-	return puts
+	return most, least
+}
+
+// lagRefuses reports whether a request of kind is refused for the apply
+// lag (applyLags): a write. A Txn of reads alone etcd serves on its
+// read-only path whatever the lag (#1039's Astra review).
+func (n *node) lagRefuses(kind uint8, msg []byte) bool {
+	if kind == kTxn && !txnWrites(msg, false) {
+		return false
+	}
+	return n.applyLags()
+}
+
+// seedBacklog counts the backlog of the entries a start's log holds past
+// its applied index, a chunk at a time: they were durable before the
+// restart, and the leader may commit them without sending them again.
+// Counted only as entries were appended, a restart left them out until
+// they applied (#1039's Astra review).
+func (n *node) seedBacklog() error {
+	if n.tablesLine() == 0 {
+		return nil
+	}
+	lo, hi := max(n.applied, n.storage.snapIndex)+1, n.storage.lastIndex()+1
+	for lo < hi {
+		ents, err := n.storage.Entries(lo, hi, 64<<20)
+		if err != nil {
+			return err
+		}
+		if len(ents) == 0 {
+			return nil
+		}
+		n.noteBacklog(ents)
+		lo += uint64(len(ents))
+	}
+	return nil
 }

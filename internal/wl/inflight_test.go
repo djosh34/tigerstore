@@ -43,26 +43,31 @@ func txnOf(success, fail []testOp) []byte {
 	return b
 }
 
-// A batch's puts are counted as the history its apply may push at most
-// (#1038's margin ruling): a put one, a Txn its branch with more, a
-// nested Txn's too; a delete none.
+// A batch's puts are counted as the history its apply may push at most and
+// at least (#1038's margin ruling): a put one; a Txn with a compare its
+// branch with more and its branch with fewer, a nested Txn's too; a Txn
+// with no compare its success branch, which runs for sure; a delete none.
 func TestABatchsPutsAreCounted(t *testing.T) {
 	put := testOp{2, putOf("/k", "v")}
-	nested := txnOf([]testOp{put, put}, []testOp{put, put, put, put, put})
+	compared := func(success, fail []testOp) []byte {
+		return append(appendBytesField(nil, 1, appendBytesField(nil, 3, []byte("/k"))), txnOf(success, fail)...)
+	}
+	nested := compared([]testOp{put, put}, []testOp{put, put, put, put, put})
 	for _, c := range []struct {
-		name string
-		data []byte
-		want int64
+		name        string
+		data        []byte
+		most, least int64
 	}{
-		{"a put", testBatch(testOp{kPut, putOf("/k", "v")}), 1},
-		{"a delete", testBatch(testOp{kDel, []byte{0x0a, 1, 'k'}}), 0},
-		{"a Txn, its branch with more", testBatch(testOp{kTxn, txnOf([]testOp{put, put, put}, []testOp{put})}), 3},
-		{"a nested Txn, its branch with more", testBatch(testOp{kTxn, txnOf([]testOp{put, {4, nested}}, nil)}), 6},
-		{"puts and a Txn", testBatch(testOp{kPut, putOf("/a", "v")}, testOp{kPut, putOf("/b", "v")}, testOp{kTxn, txnOf(nil, []testOp{put, put})}), 4},
-		{"not a batch", []byte("not a batch at all, longer than a header"), 0},
+		{"a put", testBatch(testOp{kPut, putOf("/k", "v")}), 1, 1},
+		{"a delete", testBatch(testOp{kDel, []byte{0x0a, 1, 'k'}}), 0, 0},
+		{"a Txn with a compare", testBatch(testOp{kTxn, compared([]testOp{put, put, put}, []testOp{put})}), 3, 1},
+		{"a Txn with no compare, its success branch", testBatch(testOp{kTxn, txnOf([]testOp{put, put, put}, []testOp{put, put, put, put})}), 3, 3},
+		{"a nested Txn with compares", testBatch(testOp{kTxn, compared([]testOp{put, {4, nested}}, nil)}), 6, 0},
+		{"puts and a Txn with a compare", testBatch(testOp{kPut, putOf("/a", "v")}, testOp{kPut, putOf("/b", "v")}, testOp{kTxn, compared(nil, []testOp{put, put})}), 4, 2},
+		{"not a batch", []byte("not a batch at all, longer than a header"), 0, 0},
 	} {
-		if got := batchPutCount(c.data); got != c.want {
-			t.Errorf("%s: %d puts counted, want %d", c.name, got, c.want)
+		if most, least := batchPutCounts(c.data); most != c.most || least != c.least {
+			t.Errorf("%s: %d puts counted at most and %d at least, want %d and %d", c.name, most, least, c.most, c.least)
 		}
 	}
 }
@@ -80,10 +85,12 @@ func TestTheBacklogCountsTheCommittedPutsNotYetApplied(t *testing.T) {
 		return &pb.Entry{Index: new(index), Type: pb.EntryNormal.Enum(), Data: testBatch(ops...)}
 	}
 	n.noteBacklog([]*pb.Entry{entry(1, 10), entry(2, 10), entry(3, 10), entry(4, 10), entry(5, 10)})
-	n.applied, n.commit = 1, 3
-	if got := n.backlogPushes(); got != 20 {
-		t.Fatalf("entries 2 and 3 committed, not applied: %d pushes counted, want 20", got)
+	n.applied, n.commit = 1, 2
+	if got := n.backlogPushes(); got != 10 {
+		t.Fatalf("entry 2 committed, not applied: %d pushes counted, want 10", got)
 	}
+	// A new leader replaces entries not yet committed (#1039's Astra
+	// review: the test replaced a committed one, which no leader does).
 	n.noteBacklog([]*pb.Entry{entry(3, 1), entry(4, 1)})
 	n.commit = 4
 	if got := n.backlogPushes(); got != 12 {
@@ -112,14 +119,14 @@ func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
 	if got := n.inFlightAllowance(); got != room || room <= share {
 		t.Fatalf("far from the line (%d bytes of room, a share of %d), %d may be in flight, want the room", room, share, got)
 	}
-	if n.tooManyInFlight(10 * room) {
+	if n.tooManyInFlight(capHold{bytes: 10 * room}) {
 		t.Fatal("a write alone, with nothing held, was refused")
 	}
 	n.holdCap(capHold{bytes: room - 10}) // the open batch's
-	if !n.tooManyInFlight(20) {
+	if !n.tooManyInFlight(capHold{bytes: 20}) {
 		t.Fatalf("a write past the room with %d bytes in flight was taken", n.heldInFlight())
 	}
-	if n.tooManyInFlight(10) || n.tooManyInFlight(0) {
+	if n.tooManyInFlight(capHold{bytes: 10}) || n.tooManyInFlight(capHold{bytes: 0}) {
 		t.Fatal("a write within the room, or growing nothing, was refused")
 	}
 	// Near the line, the share.
@@ -127,7 +134,7 @@ func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
 	if got := n.inFlightAllowance(); got != share {
 		t.Fatalf("near the line, %d may be in flight, want the share %d", got, share)
 	}
-	if !n.tooManyInFlight(share) {
+	if !n.tooManyInFlight(capHold{bytes: share}) {
 		t.Fatal("near the line, a write past the share was taken")
 	}
 }
@@ -170,7 +177,7 @@ func TestARefusalInFlightClearsOnceItsBatchesTimeOut(t *testing.T) {
 	n.holdCap(capHold{bytes: share})
 	n.proposeCap(7)
 	n.proposed = append(n.proposed, proposal{seq: 7, at: n.now})
-	if !n.tooManyInFlight(histEntSize) {
+	if !n.tooManyInFlight(capHold{bytes: histEntSize}) {
 		t.Fatal("a write past the share held by a batch in flight was taken")
 	}
 	n.now = n.now.Add(requestTimeout)
@@ -178,7 +185,7 @@ func TestARefusalInFlightClearsOnceItsBatchesTimeOut(t *testing.T) {
 	if n.capHeld != share {
 		t.Fatalf("the timed-out batch's hold is %d bytes, want %d kept for the key cap", n.capHeld, share)
 	}
-	if n.tooManyInFlight(histEntSize) {
+	if n.tooManyInFlight(capHold{bytes: histEntSize}) {
 		t.Fatal("a write was refused for a batch that timed out")
 	}
 }
@@ -285,5 +292,93 @@ func TestTheAlarmAnswersBeforeTheShareAndTheLag(t *testing.T) {
 				t.Errorf("%s, with no alarm: not answered too many requests", c.name)
 			}
 		}
+	}
+}
+
+// A voter's pushes in flight count against its share even where its own
+// freed history slots take them at no bytes: other voters' writes take the
+// same slots, and three voters at the line with 3 MiB of freed history
+// could each admit 3 MiB of updates, 6 MiB past the tables together, past
+// the 4 MiB margin (#1039's Astra review).
+func TestPushesInFlightCountAgainstTheShareWithSlotsFree(t *testing.T) {
+	n, _, _ := capNode(t, 64<<20)
+	n.members = []member{{id: n.id}} // the share alone
+	share := n.tablesShare()
+	n.holdCap(capHold{pushes: share / histEntSize})
+	if !n.tooManyInFlight(capHold{pushes: 1}) {
+		t.Fatalf("with %d pushes in flight, %d bytes of history at no bytes each, an update past the share %d was taken", share/histEntSize, share, share)
+	}
+}
+
+// The alarm counts ahead only the history the backlog pushes for sure: of a
+// Txn with a compare, its branch with fewer puts, not its branch with
+// more, which only holds writes back (applyLags); of a Txn with none, its
+// success branch, which runs for sure. A Txn whose compare fails pushes
+// nothing, and counted at its success branch it raised the alarm, which
+// holds until a disarm, for room the next update still fits (#1039's
+// Astra review).
+func TestTheAlarmCountsOnlyTheBacklogsSurePushes(t *testing.T) {
+	n, _, l := capNode(t, 0)
+	st := n.st
+	n.id, n.applied, n.commit = 1, 1, 2
+	putValue(t, st, l, "/k", "v")
+	n.linePinned = st.tablesAfter(0, 1, 0)
+	if st.tablesAfter(0, 2, 0) <= n.linePinned {
+		t.Fatalf("the setup's updates grow nothing: %d and %d bytes", st.tablesAfter(0, 1, 0), st.tablesAfter(0, 2, 0))
+	}
+	put := testOp{2, putOf("/k", "w")}
+	compared := append(appendBytesField(nil, 1, appendBytesField(nil, 3, []byte("/k"))), txnOf([]testOp{put}, nil)...)
+	n.noteBacklog([]*pb.Entry{{Index: new(uint64(2)), Type: pb.EntryNormal.Enum(), Data: testBatch(testOp{kTxn, compared})}})
+	n.checkTables()
+	if n.noSpaceAsked != 0 {
+		t.Fatal("a committed Txn with a compare that may fail, pushing nothing, and the next update, which fits, raised the alarm")
+	}
+	for _, sure := range []testOp{{kTxn, txnOf([]testOp{put}, nil)}, {kPut, putOf("/k", "w")}} {
+		n.noSpaceAsked = 0
+		n.noteBacklog([]*pb.Entry{{Index: new(uint64(2)), Type: pb.EntryNormal.Enum(), Data: testBatch(sure)}})
+		n.checkTables()
+		if n.noSpaceAsked != n.applied {
+			t.Fatalf("a committed write of kind %d that pushes for sure, a Txn with no compare or a put, and the next update past the line raised no alarm", sure.kind)
+		}
+	}
+}
+
+// A start counts the backlog of the entries its log holds past its applied
+// index: entries durable before the restart, which the leader may commit
+// without sending again. Counted only as they were appended, a restart
+// left them out until they applied (#1039's Astra review).
+func TestAStartCountsTheBacklogItsLogHolds(t *testing.T) {
+	n, _, _ := capNode(t, 0)
+	n.storage = newLogStorage(nil)
+	var ents []*pb.Entry
+	var offs []int64
+	for i := uint64(1); i <= 4; i++ {
+		ents = append(ents, &pb.Entry{Index: new(i), Term: new(uint64(1)), Type: pb.EntryNormal.Enum(), Data: testBatch(testOp{kPut, putOf("/k", "v")}, testOp{kPut, putOf("/k", "w")})})
+		offs = append(offs, int64(i)*100)
+	}
+	if err := n.storage.append(ents, offs); err != nil {
+		t.Fatal(err)
+	}
+	n.applied, n.commit = 1, 3
+	if err := n.seedBacklog(); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.backlogPushes(); got != 4 {
+		t.Fatalf("after a start, entries 2 and 3 committed and not applied count %d pushes, want 4", got)
+	}
+}
+
+// The apply lag holds back writes, not a Txn of reads alone, which etcd
+// serves on its read-only path whatever the lag (#1039's Astra review).
+func TestAnApplyLagRefusesNoTxnOfReads(t *testing.T) {
+	n, _, _ := capNode(t, 0)
+	n.applied, n.commit = 100, 101+maxApplyGap
+	reads := txnOf([]testOp{{1, appendBytesField(nil, 1, []byte("/k"))}}, nil)
+	writes := txnOf([]testOp{{2, putOf("/k", "v")}}, nil)
+	if n.lagRefuses(kTxn, reads) {
+		t.Fatal("a Txn of reads alone was refused for the apply lag")
+	}
+	if !n.lagRefuses(kTxn, writes) || !n.lagRefuses(kPut, putOf("/k", "v")) {
+		t.Fatal("a write was taken past the apply lag")
 	}
 }

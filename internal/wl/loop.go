@@ -273,6 +273,9 @@ func run(ctx context.Context, cfg Config) error {
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()
 	n.recoveredCommit = n.commit
+	if err := n.seedBacklog(); err != nil {
+		return err
+	}
 	if planted.On("B23") && n.commit > n.applied {
 		n.plantedSkip = n.commit
 	}

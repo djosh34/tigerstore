@@ -322,7 +322,9 @@ func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, val
 const busyFor = 5 * time.Second
 
 // putBusy puts key, and sends it again after etcd's too-many-requests
-// refusal, as etcd's clients do, counting each time in retries: #1039
+// refusal, as an application of etcd's must, since clientv3 hands that
+// refusal to its caller and sends nothing again; it counts each time in
+// retries: #1039
 // answers so a write past its member's share in flight, or behind an apply
 // lag, and the node test's 32 clients filling a node of one met it
 // (#1039's merge with main). A refusal that does not clear within busyFor

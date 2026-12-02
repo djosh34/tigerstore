@@ -193,6 +193,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 	n.simInstalled(meta.GetIndex())
 	n.ckptGen, n.ckptName = gen, name
 	n.storage.applySnapshot(meta, name)
+	n.clearBacklog()
 	n.applied = meta.GetIndex()
 	n.confState = meta.GetConfState()
 	if err := n.takeMembers(&m.members); err != nil {

@@ -361,3 +361,24 @@ func TestAnIdleHistoryMoveChecksTheTables(t *testing.T) {
 		t.Fatal("the idle move's turn left the tables past the line and asked for no NOSPACE alarm")
 	}
 }
+
+// A trim goes on on turns of the loop with no apply and no idle wait: a
+// member whose applies lag behind a busy loop got neither an apply's end
+// nor an idle trim, its trim never ended, and its check, skipped while the
+// trim runs, never saw the tables cross the line (#1039's Astra review).
+func TestABusyTurnWithNoApplyGoesOnWithTheTrim(t *testing.T) {
+	n, l := tablesNode(t)
+	st := n.st
+	putValue(t, st, l, "/extra", "v")
+	st.compact(st.rev)
+	n.linePinned = st.tableBytes() - 1<<20
+	for turn := 0; turn < 4 && st.trimming; turn++ {
+		n.stepMoves()
+	}
+	if st.trimming {
+		t.Fatal("four turns with no apply left the trim running")
+	}
+	if n.noSpaceAsked != n.applied {
+		t.Fatal("the trim ended on a busy turn past the line, and the check asked for no NOSPACE alarm")
+	}
+}
