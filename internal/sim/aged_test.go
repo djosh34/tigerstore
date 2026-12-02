@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -368,8 +369,9 @@ func TestAgedBulkConfig(t *testing.T) {
 // (#775): 160 MB of values under a budget of 161 MiB, the least three wl
 // voters that bootstrap their cluster keep (#760), then one fork of it,
 // every checker on
-// each. It logs the gosim run's peak RSS and the runner's free memory, on
-// the driver's side. It skips unless $SIM_SEEDS is set: it runs on
+// each. It logs the gosim process's peak RSS and the runner's free
+// memory, on the driver's side, after each seed and at its end, a failing
+// seed's too. It skips unless $SIM_SEEDS is set: it runs on
 // Actions (sim-campaign.yml), not on a small host.
 func TestAgedBulk(t *testing.T) {
 	if os.Getenv("SIM_SEEDS") == "" {
@@ -379,6 +381,11 @@ func TestAgedBulk(t *testing.T) {
 	if !simrun.InGosim {
 		before = memAvailable(t)
 	}
+	defer func() {
+		if !simrun.InGosim {
+			t.Logf("peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
+		}
+	}()
 	simrun.ImageSeeds(t, 1, 0, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agedBulkConfig(seed)
 		return agedForks(t, seed, aging, 1, func(aging Config, seed uint64) Config {
@@ -387,13 +394,57 @@ func TestAgedBulk(t *testing.T) {
 			return cfg
 		})
 	}, func(seed uint64, _ Stats) bool {
-		var ru syscall.Rusage
-		if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
-			t.Error(err)
-		}
-		t.Logf("seed %d: peak RSS of a gosim run %d MiB; free memory %d MiB before, %d MiB after", seed, ru.Maxrss>>10, before>>20, memAvailable(t)>>20)
+		t.Logf("seed %d: peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", seed, gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
 		return false
 	})
+}
+
+// gosimPeakRSS is the gosim process's peak RSS: the larger of its peak
+// while it runs (childPeakRSS) and RUSAGE_CHILDREN's, which counts it once
+// it was reaped, as one an OOM kill or the wall limit ended is, and which
+// then leaves /proc.
+func gosimPeakRSS(t *testing.T) int64 {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
+		t.Error(err)
+	}
+	return max(childPeakRSS(t), ru.Maxrss<<10)
+}
+
+// childPeakRSS is the largest peak RSS (VmHWM) of this process's
+// children: the gosim process that runs the seeds, so far. The driver
+// starts it and waits for it only at its end, so getrusage's
+// RUSAGE_CHILDREN, which counts children waited for, read 23 MiB while it
+// held GBs (#927).
+func childPeakRSS(t *testing.T) int64 {
+	t.Helper()
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Error(err)
+		return 0
+	}
+	parent := fmt.Sprintf("PPid:\t%d\n", os.Getpid())
+	var peak int64
+	for _, d := range dirs {
+		if _, err := strconv.Atoi(d.Name()); err != nil {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join("/proc", d.Name(), "status"))
+		if err != nil || !strings.Contains(string(b), parent) {
+			continue // gone since, or not a child
+		}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if v, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+				kb, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
+				if err != nil {
+					t.Error(err)
+				}
+				peak = max(peak, kb<<10)
+			}
+		}
+	}
+	return peak
 }
 
 // TestBulkLoad loads eight values of 256 KiB, a Txn of four at a time,
