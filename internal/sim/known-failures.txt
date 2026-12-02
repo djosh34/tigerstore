@@ -9,7 +9,6 @@
 # Under the race detector a seed does not replay, so a bug that a run
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
-TestScenarios 493 https://github.com/djosh34/tigerstore/issues/851
 TestScenarios 900 https://github.com/djosh34/tigerstore/issues/973
 TestScenarios 1238 https://github.com/djosh34/tigerstore/issues/973
 TestScenarios 5 https://github.com/djosh34/tigerstore/issues/973 # came in with #1017's review fixes (a run's first mark, a no-record job's end), which move the run into a follower behind its leader after healing; 18e2579b, #977's e091d94b and main pass it, and with #960 merged in it passes
