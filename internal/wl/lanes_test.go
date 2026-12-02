@@ -177,10 +177,10 @@ func TestAnswersInTurnKeepTheHeartbeatsWithTheAppends(t *testing.T) {
 // Astra review). Held, it waited an election timeout.
 func TestAnAnswerInsideAnAppendLetsItsRestGo(t *testing.T) {
 	n, p, sent := heldLane(t)
-	sent(appendTo(2, 1, 3)) // A and B in one append
+	sent(appendTo(3, 1, 3)) // A and B in one append
 	p.written = uint64(len(p.out))
-	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
-	if p.holds(appendTo(2, 2, 3), false, n.now) {
+	n.noteLanes(&peerIn{from: 2}, appAnswer(3, 2, false))
+	if p.holds(appendTo(3, 2, 3), false, n.now) {
 		t.Fatal("the follower kept A of an append of A and B, and the resend of B was held")
 	}
 }
