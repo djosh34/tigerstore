@@ -116,6 +116,12 @@ type store struct {
 	// trimVisited is the history states the last trim call visited
 	// (trimSome): a test's look at a turn's work.
 	trimVisited int
+	// trimAt is how far the trim walked trimKey's chain, past the states
+	// newer than the trim's revision: the last of them, 0 for none yet.
+	// trimCut is the chain of states the trim cut from a key and has not
+	// freed yet. A turn stops at trimStates inside a key's chain and goes
+	// on from these (#1053's Astra review).
+	trimAt, trimCut uint32
 	// While a checkpoint is written, trimming and the change index keep
 	// everything from the revision it was compacted to, holdRev.
 	holding bool
@@ -1147,7 +1153,9 @@ func (st *store) retrim() {
 	if st.changesDead > len(st.changes)/changesDeadShare {
 		st.changes, st.changesDead = append([]change(nil), st.changes...), 0
 	}
-	st.trimKey, st.trimming = 0, true
+	// A cut chain is no key's any more: it is freed still, from where the
+	// trim stopped. The walk starts again from the first key.
+	st.trimKey, st.trimAt, st.trimming = 0, 0, true
 }
 
 // addChange appends a change to the index. An append to a full slice
@@ -1186,16 +1194,42 @@ func (st *store) trimSteps(k int) { st.trimSome(k, math.MaxInt) }
 func (st *store) trimTurn() { st.trimSome(trimStep, trimStates) }
 
 // trimSome trims the history of up to keys keys, from trimKey on, and
-// stops after the key that takes the states it visited to states.
+// stops once it has visited states history states, inside a key's chain
+// or between keys: a chain cut from a key is freed first, and a key's walk
+// goes on from where the last call stopped. The trim ends when every key
+// is trimmed and every cut chain freed.
 func (st *store) trimSome(keys, states int) {
 	st.trimVisited = 0
-	for ; keys > 0 && st.trimming && st.trimVisited < states; keys-- {
+	for st.trimming && st.trimVisited < states {
+		if st.trimCut != 0 {
+			st.freeCut(states)
+			continue
+		}
+		if keys == 0 {
+			return
+		}
 		if st.trimKey >= st.nkeys {
 			st.trimming = false
 			return
 		}
-		st.trimVisited += st.trimHistory(st.trimKey)
-		st.trimKey++
+		if st.trimHistory(st.trimKey, states) {
+			st.trimKey++
+			keys--
+		}
+	}
+}
+
+// freeCut frees the states of the cut chain until it is gone or the trim
+// has visited states states.
+func (st *store) freeCut(states int) {
+	for st.trimCut != 0 && st.trimVisited < states {
+		cut := st.trimCut
+		st.trimVisited++
+		st.trimCut = st.hist[cut].prev
+		st.histBytes -= int64(st.hist[cut].vlen)
+		st.hist[cut] = histEnt{prev: st.histFree}
+		st.histFree = cut
+		st.nfree++
 	}
 }
 
@@ -1205,23 +1239,35 @@ func (st *store) trimSome(keys, states int) {
 // written keeps a deletion at the revision it holds. A key deleted at or
 // before the compacted revision leaves the tree, and one deleted before it
 // is freed: no read, watch or change names it.
-func (st *store) trimHistory(id uint32) (visited int) {
+func (st *store) trimHistory(id uint32, states int) (done bool) {
 	k := &st.keys[id]
 	if k.klen == 0 {
-		return 0
+		st.trimAt = 0
+		return true
 	}
 	c := st.trimRev()
 	var cut uint32
 	if k.mod <= c {
 		cut, k.hist = k.hist, 0
 	} else {
-		link := &k.hist
-		for h := k.hist; h != 0; h = st.hist[h].prev {
+		// From the head, or past the newer states the last turn walked.
+		h := k.hist
+		if st.trimAt != 0 {
+			h = st.hist[st.trimAt].prev
+		}
+		for ; h != 0; h = st.hist[h].prev {
+			if st.trimVisited >= states {
+				return false
+			}
+			st.trimVisited++
 			e := &st.hist[h]
-			visited++
 			if e.mod > c {
-				link = &e.prev
+				st.trimAt = h
 				continue
+			}
+			link := &k.hist
+			if st.trimAt != 0 {
+				link = &st.hist[st.trimAt].prev
 			}
 			if e.deleted && (!st.holding || e.mod < c) {
 				cut, *link = h, 0
@@ -1235,15 +1281,10 @@ func (st *store) trimHistory(id uint32) (visited int) {
 			break
 		}
 	}
-	for cut != 0 {
-		visited++
-		next := st.hist[cut].prev
-		st.histBytes -= int64(st.hist[cut].vlen)
-		st.hist[cut] = histEnt{prev: st.histFree}
-		st.histFree = cut
-		st.nfree++
-		cut = next
-	}
+	st.trimAt = 0
+	// The cut chain is freed from the next turn's start, or this one's
+	// rest (freeCut).
+	st.trimCut = cut
 	if k.create == 0 && k.hist == 0 && k.mod <= c {
 		if k.inTree {
 			st.tree.remove(id)
@@ -1255,7 +1296,7 @@ func (st *store) trimHistory(id uint32) (visited int) {
 			st.freeKey(id)
 		}
 	}
-	return visited
+	return true
 }
 
 // at returns key id's record as it was at revision rev, built from the
