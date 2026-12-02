@@ -30,6 +30,7 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 		}
 	}
 	origin := uint64(binary.LittleEndian.Uint32(data))
+	n.logf("DIAG apply index=%d origin=%d seq=%d target5=%v", index, origin, binary.LittleEndian.Uint64(data[4:]), bytes.Contains(data, []byte("/registry/services/sim-c05/obj-00024")))
 	nops := int(binary.LittleEndian.Uint32(data[12:]))
 	p := batchHdr
 	mine := origin == n.id

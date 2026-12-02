@@ -743,7 +743,14 @@ func (h *wlHooks) Deliver(m *raftpb.Message) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := h.p.n
-	return n.proc != h.p || !s.grayDrops(n, m) && (n.drop == nil || !n.drop(m))
+	if n.proc != h.p {
+		return true
+	}
+	if !s.grayDrops(n, m) {
+		return n.drop == nil || !n.drop(m)
+	}
+	s.diag = append(s.diag, fmt.Sprintf("%9.3f ms node %d: DIAG gray-drop %v from=%d term=%d prev=%d", float64(s.now())/float64(Millisecond), n.id, m.GetType(), m.GetFrom(), m.GetTerm(), m.GetIndex()))
+	return false
 }
 
 // holdTurn holds p's loop, at the end of a turn, while the run failed,

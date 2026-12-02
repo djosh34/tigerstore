@@ -690,6 +690,10 @@ func (n *node) sendPeer(m *pb.Message) {
 		n.logf("DIAG HOLD %d->%d term=%d prev=%d last=%d", m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), last)
 		return
 	}
+	for _, e := range m.GetEntries() {
+		o, seq, _ := batchOrigin(e.GetData())
+		n.logf("DIAG send-entry %d->%d type=%v term=%d index=%d origin=%d seq=%d target5=%v", m.GetFrom(), m.GetTo(), m.GetType(), m.GetTerm(), e.GetIndex(), o, seq, bytes.Contains(e.GetData(), []byte("/registry/services/sim-c05/obj-00024")))
+	}
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
 		// The peer takes less than it is sent, as one that catches up:
 		// Raft probes it again instead of piling up appends here.
@@ -903,6 +907,10 @@ func waitsBehindHeld(f []byte) bool {
 // the appends sent to its peer, or the connection a heartbeat came on.
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	n.logf("DIAG recv %v %d->%d term=%d prev=%d count=%d commit=%d reject=%v beat=%v", m.GetType(), m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), len(m.GetEntries()), m.GetCommit(), m.GetReject(), p.beat)
+	for _, e := range m.GetEntries() {
+		o, seq, _ := batchOrigin(e.GetData())
+		n.logf("DIAG recv-entry %d->%d type=%v term=%d index=%d origin=%d seq=%d target5=%v", m.GetFrom(), m.GetTo(), m.GetType(), m.GetTerm(), e.GetIndex(), o, seq, bytes.Contains(e.GetData(), []byte("/registry/services/sim-c05/obj-00024")))
+	}
 	t := m.GetType()
 	if t == pb.MsgAppResp {
 		// An answer starts the appends' tick again, from now, while

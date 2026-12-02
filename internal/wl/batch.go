@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"bytes"
 	"encoding/binary"
 	"slices"
 	"time"
@@ -132,6 +133,7 @@ func (n *node) proposeBatch(now time.Time) {
 	binary.LittleEndian.PutUint32(data[12:], uint32(n.batchOps))
 	// A follower's batch comes back from the leader by name.
 	seq := binary.LittleEndian.Uint64(data[4:])
+	n.logf("DIAG propose origin=%d seq=%d ops=%d target5=%v", n.id, seq, n.batchOps, bytes.Contains(data, []byte("/registry/services/sim-c05/obj-00024")))
 	f := &n.fwd[seq&(fwdSlots-1)]
 	if n.putTimings != nil {
 		n.forgetPutTimings(f.seq)
