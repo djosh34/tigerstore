@@ -800,17 +800,23 @@ func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	return now.Sub(q.wrote) < p.onTheWay()
 }
 
-// onTheWay is how long the queued appends' bytes not yet answered take on
-// their way at the measured rate, at most an election timeout. With no
-// append answered whole on p yet, nothing tells a slow link from a fast
-// one: they count as on their way for the election timeout, the first
-// probes of a member that joined or came back being #770's case. Taken as
-// a fast link, a follower that came back on a slow one got copy after
-// copy again (TestAFollowerOnASlowLinkCatchesUpInTime: 22 of 39 applied in
-// 12.049 s, as before this hold).
+// onTheWay is how long the queued appends' bytes not yet answered may
+// still be on their way: as long as the largest append the peer answered
+// whole took, scaled down for fewer bytes, at most an election timeout.
+// More bytes than that append's wait no longer than it took: a small
+// append's answer is mostly the round trip, and scaled up, a 512 KiB
+// resend on a fast link was held a second (#960's Opus review of (d1)).
+// A slow link that answered only small appends so far waits as long as
+// those took for its first large one, until that one's answer is
+// measured. With no append answered whole on p yet, nothing tells a slow
+// link from a fast one: the bytes count as on their way for the election
+// timeout, the first probes of a member that joined or came back being
+// #770's case. Taken as a fast link, a follower that came back on a slow
+// one got copy after copy again (TestAFollowerOnASlowLinkCatchesUpInTime:
+// 22 of 39 applied in 12.049 s, as before this hold).
 func (p *peerOut) onTheWay() time.Duration {
 	most := electionTicks * tickEvery
-	if p.rate <= 0 {
+	if p.tookBytes == 0 {
 		return most
 	}
 	q := &p.queued
@@ -818,7 +824,11 @@ func (p *peerOut) onTheWay() time.Duration {
 	if len(q.apps) > 0 {
 		bytes -= q.apps[0].start
 	}
-	return min(time.Duration(float64(bytes)/p.rate*float64(time.Second)), most)
+	wait := p.took
+	if bytes < p.tookBytes {
+		wait = time.Duration(float64(p.took) * float64(bytes) / float64(p.tookBytes))
+	}
+	return min(wait, most)
 }
 
 // queue notes append m, just put in p's buffer (queued). One that goes on
@@ -849,7 +859,11 @@ func (p *peerOut) queue(m *pb.Message, carry bool, start uint64) {
 func (p *peerOut) flushed(now time.Time) {
 	q := &p.queued
 	for i := range q.apps {
-		if a := &q.apps[i]; a.wrote.IsZero() && p.written >= a.end {
+		a := &q.apps[i]
+		if p.written < a.end {
+			break // the apps after it end later still
+		}
+		if a.wrote.IsZero() {
 			a.wrote = now
 		}
 	}
@@ -868,9 +882,12 @@ func (p *peerOut) flushed(now time.Time) {
 // append's end of a trimmed one looks the same, and its resend waits the
 // window (holds).
 //
-// An answer that ends an append whole measures the peer's rate: the
-// append's bytes over the time from when they left the buffer to the
-// answer.
+// An answer that ends an append whole measures how long it took from
+// when its bytes left the buffer to the answer, kept if it is the largest
+// answered yet (took). The append measured is the first sent of those
+// the answer ends, not a copy sent later: timed from the copy's write, a
+// link that took a second for 256 KiB read as taking a millisecond, and
+// the next probe's copies went at once (#960's Opus review of (d1)).
 func (p *peerOut) answered(m *pb.Message, now time.Time) {
 	q := &p.queued
 	if q.last == 0 {
@@ -881,9 +898,13 @@ func (p *peerOut) answered(m *pb.Message, now time.Time) {
 		for k := range q.apps {
 			a := &q.apps[k]
 			whole := a.last == i || i >= q.last && a.last == q.last
-			if whole && !a.wrote.IsZero() && now.After(a.wrote) && a.end > a.start {
-				p.rate = float64(a.end-a.start) / now.Sub(a.wrote).Seconds()
+			if !whole || a.wrote.IsZero() {
+				continue
 			}
+			if b := a.end - a.start; b >= p.tookBytes && now.After(a.wrote) {
+				p.took, p.tookBytes = now.Sub(a.wrote), b
+			}
+			break
 		}
 	}
 	if m.GetReject() || i >= q.last || i > q.prev && !slices.ContainsFunc(q.apps, func(a sentApp) bool { return a.last == i }) {

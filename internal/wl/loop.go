@@ -37,11 +37,12 @@ type peerOut struct {
 	// queued are the appends sent one after another and not answered
 	// yet (sendPeer).
 	queued queued
-	// rate is the bytes a second the peer's last append answered whole
-	// took from leaving the buffer to its answer, 0 until one was
-	// (peerOut.answered): how long held appends' bytes may still be on
-	// their way (holds).
-	rate float64
+	// took is how long the largest append the peer answered whole so far,
+	// of tookBytes bytes, took from leaving the buffer to its answer; 0
+	// until one was (peerOut.answered): how long held appends' bytes may
+	// still be on their way (onTheWay).
+	took      time.Duration
+	tookBytes uint64
 }
 
 // queued are appends sent to a peer, one after another at one term, and
