@@ -782,8 +782,8 @@ func (n *node) sendPeer(m *pb.Message) {
 // a few milliseconds. Held for an election timeout from the first resend
 // whatever the link, the resend of a probe dropped on a fast link waited
 // 100 ms, and two runs went on to fail on other bugs (TestScenarios seeds
-// 99 and 843, #960's rulings). With no answer measured yet, m waits only
-// while the bytes are in the buffer, as before this hold.
+// 99 and 843, #960's rulings). With no append answered whole yet, the
+// bytes count as on their way for the election timeout (onTheWay).
 func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	ents := m.GetEntries()
 	q := &p.queued
