@@ -77,45 +77,6 @@ func TestAStuckRunsFailureReachesTheCaller(t *testing.T) {
 	})
 }
 
-// A Run that never returns fails the run naming its node at the run's
-// shutdown too, when no start waited the full runEndLimit for it, as one
-// begun less than that before the run's end, or no start at all: the
-// shutdown waits for the processes at most runEndLimit, then fails
-// naming each node whose last process has not returned. It waited for
-// good, and the failure never came (#978's Opus review).
-func TestAStuckRunWithNoStartWaitingFailsAtTheShutdown(t *testing.T) {
-	simrun.Bubble(t, func(t *testing.T) {
-		s, err := newSim(DefaultConfig(1))
-		if err != nil {
-			t.Fatal(err)
-		}
-		n := s.nodes[0]
-		stuck := make(chan struct{})
-		ran := make(chan struct{})
-		n.ran = ran
-		s.procs.Go(func() {
-			<-stuck
-			close(ran)
-		})
-		done := make(chan struct{})
-		go func() {
-			_ = s.shutdown() // the test checks the failure itself
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(time.Duration(2 * runEndLimit)):
-			close(stuck)
-			<-done
-			t.Fatal("the run's shutdown waited for a stuck process with no start waiting, past twice runEndLimit")
-		}
-		close(stuck)
-		if err := s.failure(); err == nil || !strings.Contains(err.Error(), "node 1: its last process did not return from Run") {
-			t.Fatalf("the run's failure after its shutdown: %v; want it to name node 1's process", err)
-		}
-	})
-}
-
 // stuckProcs gives each of nodes a last process that never returns from
 // Run until release is called.
 func stuckProcs(s *Sim, nodes ...*node) (release func()) {
@@ -131,8 +92,12 @@ func stuckProcs(s *Sim, nodes ...*node) (release func()) {
 	return func() { close(stuck) }
 }
 
-// The shutdown names every node whose last process did not return, not
-// only the first: s.fail keeps one failure (#978's re-check).
+// A start found node 1's last process stuck (ran), so the run's
+// shutdown waits for the processes at most runEndLimit, and names every
+// node whose last process did not return, in its error and its trace,
+// though the run had failed already, at the start: s.fail keeps one
+// failure (#978's re-check; the shutdown bounded only past a stuck start,
+// #978's ruling (a)).
 func TestTheShutdownNamesEveryStuckNode(t *testing.T) {
 	simrun.Bubble(t, func(t *testing.T) {
 		s, err := newSim(DefaultConfig(1))
@@ -140,34 +105,18 @@ func TestTheShutdownNamesEveryStuckNode(t *testing.T) {
 			t.Fatal(err)
 		}
 		release := stuckProcs(s, s.nodes[0], s.nodes[2])
-		_ = s.shutdown() // the test checks the failure itself
+		if s.ran(s.nodes[0], s.nodes[0].ran) {
+			t.Fatal("a start went on with a process that never ended")
+		}
+		err = s.shutdown()
 		release()
-		err = s.failure()
 		for _, id := range []string{"node 1:", "node 3:"} {
 			if err == nil || !strings.Contains(err.Error(), id+" its last process did not return from Run") {
-				t.Fatalf("the run's failure after its shutdown: %v; want it to name %s process", err, strings.TrimSuffix(id, ":")+"'s")
+				t.Fatalf("the shutdown's error: %v; want it to name %s process", err, strings.TrimSuffix(id, ":")+"'s")
 			}
 		}
-	})
-}
-
-// A run that failed already still shows, in its trace, the node whose
-// last process did not return at its shutdown: the first failure is
-// kept, and the stuck process was left unsaid (#978's re-check).
-func TestAFailedRunsShutdownStillShowsAStuckNode(t *testing.T) {
-	simrun.Bubble(t, func(t *testing.T) {
-		s, err := newSim(DefaultConfig(1))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.mu.Lock()
-		s.fail("an earlier failure")
-		s.mu.Unlock()
-		release := stuckProcs(s, s.nodes[1])
-		_ = s.shutdown() // the test checks the failure itself
-		release()
-		if trace := strings.Join(s.trace, "\n"); !strings.Contains(trace, "node 2: its last process did not return from Run") {
-			t.Fatalf("after a failed run's shutdown with node 2 stuck, the trace does not name it:\n%s", trace)
+		if trace := strings.Join(s.trace, "\n"); !strings.Contains(trace, "node 3: its last process did not return from Run") {
+			t.Fatalf("after the shutdown with node 3 stuck too, the trace does not name it:\n%s", trace)
 		}
 	})
 }

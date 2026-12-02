@@ -681,6 +681,10 @@ type Sim struct {
 	end       chan struct{}
 	ended     bool
 	wg, procs sync.WaitGroup
+	// stuckRun is set once a start found a node's last process had not
+	// returned from Run within runEndLimit (ran): the shutdown then waits
+	// for the processes no longer than that.
+	stuckRun bool
 
 	healAt, stopAt, endAt int64
 	// wallStacks is every goroutine's stack when the run passed its limit
@@ -2181,6 +2185,7 @@ func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 	case <-t.C:
 		s.mu.Lock()
 		s.fail("node %d: its last process did not return from Run within %s, so the node cannot start again", n.id, seconds(runEndLimit))
+		s.stuckRun = true
 		s.mu.Unlock()
 		return false
 	case <-s.end:
@@ -2877,14 +2882,26 @@ func (s *Sim) shutdown() error {
 	for _, n := range s.nodes {
 		s.down(n)
 	}
+	bounded := s.stuckRun
 	s.mu.Unlock()
-	// Every goroutine and process is waited for, but no longer than a
-	// start would wait for one (runEndLimit): one that never returned
-	// from Run fails the run, naming its node, as at a start (ran), and
-	// the error naming every such node is returned, for the callers that
-	// read no failure of the run. Waited for with no bound, it held the
-	// shutdown, and the failure, for good, whenever no start had waited
-	// the full limit for it (#978's reviews).
+	if !bounded {
+		// No start found a stuck process: the shutdown waits as before,
+		// with no goroutine or timer of its own. Bounded on every run, its
+		// goroutine and timer moved the run's scheduling, and seed 483 of
+		// TestScenarios failed (#978's ruling (a)). A process stuck with
+		// no start having waited the full limit for it holds the shutdown,
+		// as before: the test's own timeout ends it, naming no node.
+		s.wg.Wait()
+		s.procs.Wait()
+		return nil
+	}
+	// A start found a process stuck (ran): every goroutine and process is
+	// waited for no longer than a start would wait for one (runEndLimit),
+	// each node whose last process did not return from Run is named in the
+	// trace and in the run's failure, and the error naming them is
+	// returned, for the callers that read no failure of the run. Waited
+	// for with no bound, the stuck process held the shutdown, and the
+	// failure, for good (#978's reviews).
 	done := make(chan struct{})
 	go func() {
 		s.wg.Wait()
