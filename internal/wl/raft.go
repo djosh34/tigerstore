@@ -898,15 +898,20 @@ func waitsBehindHeld(f []byte) bool {
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	t := m.GetType()
 	if t == pb.MsgAppResp {
-		// The appends' lane is answered once none of the appends sent is
-		// left unanswered: Raft's resend of the rest after a partial
-		// answer is held (holds), and with no other append sent, no
-		// append marked the lane again. The next heartbeat went behind
-		// the rest's bytes (#960's Astra review).
+		// An answer starts the appends' tick again, from now, while
+		// appends sent are left unanswered: Raft's resend of the rest
+		// after a partial answer is held (holds), and with no other
+		// append sent, cleared, no append marked the lane again; the
+		// next heartbeat went behind the rest's bytes (#960's Astra
+		// review). Kept marked until every append was answered, under
+		// steady replication, where some append is always on its way,
+		// every heartbeat went on its own connection a tick in, the
+		// ReadIndex rounds' cost (#689; #960's Opus review).
 		if o := n.peersOut[p.from]; o != nil && !o.olderAnswer(m) {
 			o.answered(m)
-			if o.queued.last == 0 {
-				o.appSince = time.Time{}
+			o.appSince = time.Time{}
+			if o.queued.last != 0 {
+				o.appSince = n.now
 			}
 		}
 	}

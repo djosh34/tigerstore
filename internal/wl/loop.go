@@ -30,7 +30,9 @@ type peerOut struct {
 	peer uint64
 	beat bool // the connection of heartbeats and votes (beatMark)
 	// appSince is when the first append sent since the peer last
-	// answered one went out, zero while none waits (onBeats).
+	// answered one went out, or the last answer if appends sent before
+	// it are still unanswered (noteLanes); zero while none waits
+	// (onBeats).
 	appSince time.Time
 	// queued are the appends sent one after another and not answered
 	// yet (sendPeer).

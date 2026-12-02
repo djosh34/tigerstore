@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"crypto/tls"
 	"testing"
 	"time"
 
@@ -99,26 +100,32 @@ func appAnswer(term, index uint64, reject bool) *pb.Message {
 	return &pb.Message{Type: pb.MsgAppResp.Enum(), From: new(uint64(2)), Term: new(term), Index: new(index), Reject: new(reject)}
 }
 
-// heldLane is a node and its peer 2 for the held appends' tests: sent(m)
-// puts append m in the peer's buffer, as sendPeer does when it goes.
+// heldLane is a node and its peer 2 for the held appends' tests, on a
+// socket that writes nothing yet: sent(m) sends append m through
+// sendPeer, and fails if it was held.
 func heldLane(t *testing.T) (*node, *peerOut, func(m *pb.Message)) {
 	t.Helper()
+	wr, err := newDir(tls.TLS_AES_128_GCM_SHA256, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	n, _ := testNode(t)
 	n.now = time.Now()
-	p := &peerOut{peer: 2}
+	p := &peerOut{sock: *newSock(&handoff{fd: -1, wr: wr}, &counters{}), peer: 2}
 	n.peersOut = map[uint64]*peerOut{2: p}
 	sent := func(m *pb.Message) {
-		if p.holds(m, false, n.now) {
+		t.Helper()
+		before := len(p.out)
+		n.sendPeer(m)
+		if len(p.out) == before {
 			t.Fatalf("an append after %d to %d was held", m.GetIndex(), m.GetEntries()[len(m.GetEntries())-1].GetIndex())
 		}
-		p.out = append(p.out, make([]byte, 100)...)
-		if p.appSince.IsZero() {
-			p.appSince = n.now.Add(-tickEvery)
-		}
-		p.queue(m, false)
 	}
 	return n, p, sent
 }
+
+// heartbeat is a heartbeat to peer 2.
+var heartbeat = &pb.Message{Type: pb.MsgHeartbeat.Enum(), To: new(uint64(2))}
 
 // An answer to the first of two appends still on their way keeps the
 // heartbeats off the appends' connection: Raft resends the rest, which is
@@ -133,8 +140,34 @@ func TestAPartialAnswerKeepsTheHeartbeatsOffTheAppends(t *testing.T) {
 	if !p.holds(appendTo(2, 2, 3), false, n.now) {
 		t.Fatal("with A and B still in the buffer, a resend of B was not held")
 	}
-	if !n.onBeats(&pb.Message{Type: pb.MsgHeartbeat.Enum(), To: new(uint64(2))}, p) {
-		t.Fatal("with B unanswered and its resend held, a heartbeat goes behind it on the appends' connection")
+	// No other answer comes for a tick.
+	n.now = n.now.Add(tickEvery)
+	if !n.onBeats(heartbeat, p) {
+		t.Fatal("with B unanswered a tick after the last answer and its resend held, a heartbeat goes behind it on the appends' connection")
+	}
+}
+
+// Under steady replication some append is always on its way, and the
+// follower answers them in turn: the heartbeats stay with the appends,
+// as the ReadIndex rounds' cost asks (#689), and go on their own
+// connection only once an append went unanswered a tick since the last
+// answer. Kept on their own until every append was answered, every
+// heartbeat of a loaded leader went there a tick after it started (#960's
+// Opus review).
+func TestAnswersInTurnKeepTheHeartbeatsWithTheAppends(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 2))
+	for i := uint64(2); i < 6; i++ {
+		n.now = n.now.Add(tickEvery / 2)
+		sent(appendTo(2, i, i+1))
+		n.noteLanes(&peerIn{from: 2}, appAnswer(2, i, false))
+		if n.onBeats(heartbeat, p) {
+			t.Fatalf("with the appends answered in turn, %s in, a heartbeat goes on its own connection", time.Duration(i-1)*tickEvery/2)
+		}
+	}
+	n.now = n.now.Add(tickEvery)
+	if !n.onBeats(heartbeat, p) {
+		t.Fatal("with an append unanswered a tick after the last answer, a heartbeat goes with the appends")
 	}
 }
 
@@ -162,7 +195,8 @@ func TestAnOlderTermsAnswerEndsNoHeldAppend(t *testing.T) {
 	if !p.holds(appendTo(3, 1, 3), false, n.now) {
 		t.Fatal("a rejection from term 2 ended the appends of term 3 still in the buffer")
 	}
-	if !n.onBeats(&pb.Message{Type: pb.MsgHeartbeat.Enum(), To: new(uint64(2))}, p) {
+	n.now = n.now.Add(tickEvery)
+	if !n.onBeats(heartbeat, p) {
 		t.Fatal("a rejection from term 2 put the heartbeats back behind term 3's appends")
 	}
 }
