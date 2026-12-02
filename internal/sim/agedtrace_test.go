@@ -71,6 +71,12 @@ import (
 // member of the bootstrap conf state (member.seed, fieldSeed). With the
 // mark left out of the checkpoint, as before, the run gives the pin
 // before.
+// #960's healing fix changed both (trace b86df211388bc440, history
+// eae85ac13562f2c9 before): a leader no longer sends an append again
+// while the copy before it is unanswered (peerOut.holds), and its
+// heartbeats keep their own connection until those are answered
+// (noteLanes). With holds off and the lane cleared at any answer, as
+// before, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -84,7 +90,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace b86df211388bc440 history eae85ac13562f2c9"
+			const want = "seed 1000: trace 03c1b3f70a59076d history d05b88ea2be64af2"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

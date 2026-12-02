@@ -30,8 +30,41 @@ type peerOut struct {
 	peer uint64
 	beat bool // the connection of heartbeats and votes (beatMark)
 	// appSince is when the first append sent since the peer last
-	// answered one went out, zero while none waits (onBeats).
+	// answered one went out, or the last answer if appends sent before
+	// it are still unanswered (noteLanes); zero while none waits
+	// (onBeats).
 	appSince time.Time
+	// queued are the appends sent one after another and not answered
+	// yet (sendPeer).
+	queued queued
+	// took is how long the largest append the peer answered whole so far,
+	// of tookBytes bytes, took from leaving the buffer to its answer; 0
+	// until one was (peerOut.answered): how long held appends' bytes may
+	// still be on their way (onTheWay).
+	took      time.Duration
+	tookBytes uint64
+}
+
+// queued are appends sent to a peer, one after another at one term, and
+// not answered yet: the index before their first entry, their last
+// entry, where the last one's bytes end, counted as sock.written counts,
+// and whether each carried the batches it would name. apps are each
+// append's last entry and bytes, where an answer ends an append whole;
+// wrote is when their bytes all left the buffer, zero while some are in
+// it (peerOut.written).
+type queued struct {
+	term, prev, last, end uint64
+	wrote                 time.Time
+	carry                 bool
+	apps                  []sentApp
+}
+
+// sentApp is an append queued on a peer: its last entry, where its bytes
+// begin and end, counted as sock.written counts, and when they left the
+// buffer, zero while they are in it.
+type sentApp struct {
+	last, start, end uint64
+	wrote            time.Time
 }
 
 type peerIn struct {
@@ -1357,6 +1390,9 @@ func (l *loop) flush() {
 		if err != nil {
 			l.closeSock(s.idx)
 			continue
+		}
+		if p, isPeer := n.socks[s.idx].(*peerOut); isPeer {
+			p.flushed(n.now)
 		}
 		noIn := false
 		if c, isClient := n.socks[s.idx].(*client); isClient {
