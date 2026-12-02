@@ -37,3 +37,42 @@ func TestAStartWaitsForItsLastProcessAndSaysSo(t *testing.T) {
 		}
 	})
 }
+
+// A Run that never returns fails the run naming its node, and the
+// failure reaches the caller: the run's shutdown waits for every process,
+// and one that never ends held it, and with it the failure, for good
+// (#978's Astra review).
+func TestAStuckRunsFailureReachesTheCaller(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		s, err := newSim(DefaultConfig(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := s.nodes[0]
+		stuck := make(chan struct{})
+		ran := make(chan struct{})
+		s.procs.Go(func() {
+			<-stuck
+			close(ran)
+		})
+		if s.ran(n, ran) {
+			t.Fatal("a start went on with a process that never ended")
+		}
+		done := make(chan struct{})
+		go func() {
+			s.shutdown()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Duration(2 * runEndLimit)):
+			close(stuck)
+			<-done
+			t.Fatal("the run's shutdown waited for the stuck process past twice runEndLimit")
+		}
+		close(stuck)
+		if err := s.failure(); err == nil || !strings.Contains(err.Error(), "node 1: its last process did not return from Run within 30") {
+			t.Fatalf("the run's failure after its shutdown: %v; want it to name node 1's process", err)
+		}
+	})
+}

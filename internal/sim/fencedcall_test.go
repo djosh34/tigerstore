@@ -3,9 +3,12 @@ package sim
 import (
 	"math"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
 // TestLivenessExcusesACallCutOffByAFencedNodesExit checks that the
@@ -101,4 +104,110 @@ func TestLivenessExcusesACallRefusedByANodeDownForAFault(t *testing.T) {
 			t.Errorf("%s: the rule gave %v, want excused %v", c.name, err, c.excused)
 		}
 	}
+}
+
+// liveHistory is 100 calls answered on node 0, enough for the rule's
+// count, and then r.
+func liveHistory(r *Record) *Result {
+	res := &Result{}
+	for i := range 100 {
+		call := int64(10+i) * Second
+		res.History = append(res.History, &Record{Client: 0, Node: 0, Call: call, Return: call + Millisecond})
+	}
+	res.History = append(res.History, r)
+	return res
+}
+
+// A call wl itself answered Unavailable, as its own "request timed out",
+// is counted though its node stopped on damage before the answer came
+// back: the server answered it, and no fault cut it off. Matched by its
+// code alone, it was taken for the transport's reset (#978's Astra
+// review). The transport's reset of the same call is excused.
+func TestLivenessCountsAServersOwnUnavailableAnswer(t *testing.T) {
+	s, err := newSim(DefaultConfig(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.LiveFrom = 1
+	at := int64(200) * Second
+	s.nodes[1].damageStops = []int64{at + 50*Millisecond}
+	answer := status.Error(codes.Unavailable, "etcdserver: request timed out")
+	r := &Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: answer, Ambiguous: true}
+	if err := s.checkLive(liveHistory(r)); err == nil {
+		t.Fatal("a call wl answered Unavailable: etcdserver: request timed out was excused as cut off by the damage stop")
+	}
+	reset := status.Error(codes.Unavailable, "error reading from server: sim: connection reset")
+	r = &Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: reset, Ambiguous: true}
+	if err := s.checkLive(liveHistory(r)); err != nil {
+		t.Fatalf("a call the transport's reset cut off at the damage stop was counted: %v", err)
+	}
+}
+
+// A clientv3 call that began while its node was down for a fault is
+// excused only if its dial was refused (unsentDialError): clientv3 waits
+// for a connection, and one that reached the restarted process and got
+// its answer was not refused, whatever the answer (#978's Astra review).
+func TestLivenessExcusesAClientv3CallOnlyIfItsDialWasRefused(t *testing.T) {
+	s, err := newSim(DefaultConfig(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.LiveFrom = 1
+	at := int64(200) * Second
+	s.nodes[1].faultDowns = [][2]int64{{at - Second, at + Second}}
+	answered := status.Error(codes.Unavailable, "etcdserver: request timed out")
+	r := &Record{Client: 1, Node: 1, Call: at, Return: at + 2*Second, Err: answered, Ambiguous: true, v3: true}
+	if err := s.checkLive(liveHistory(r)); err == nil {
+		t.Fatal("a clientv3 call answered by the restarted process was excused as refused while its node was down")
+	}
+	refused := &unsentDialError{status.Error(codes.Unavailable, refusedDialMessage)}
+	r = &Record{Client: 1, Node: 1, Call: at, Return: at + Millisecond, Err: refused, v3: true}
+	if err := s.checkLive(liveHistory(r)); err != nil {
+		t.Fatalf("a clientv3 call whose dial was refused while its node was down was counted: %v", err)
+	}
+}
+
+// A fence and the operator's replacement record what the liveness rule
+// reads: the fence's time, kept across the replacement, and the node's
+// span of being down for that fault, from the fence until the new member
+// started. Filled by hand, the rule's tests stayed green with the
+// replacement dropping them or a start not closing the span (#978's
+// Astra review).
+func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
+	if simrun.Drive(t, 978) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(978)
+		cfg.Faults = Faults{}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.shutdown()
+		for _, n := range s.nodes {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(3 * time.Second)
+		s.mu.Lock()
+		n := s.nodes[2]
+		s.kill(n)
+		s.fence(n, "fenced by the test", "fenced by the test")
+		fencedAt := s.now()
+		s.mu.Unlock()
+		s.replace(n)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if n.proc == nil || !n.joins {
+			t.Fatalf("the replacement did not start: %s", n.why)
+		}
+		if len(n.fences) != 1 || n.fences[0] != fencedAt {
+			t.Fatalf("after the replacement, the fences are %v, want [%d]", n.fences, fencedAt)
+		}
+		if len(n.faultDowns) != 1 || n.faultDowns[0] != [2]int64{fencedAt, n.since} {
+			t.Fatalf("after the replacement started at %d, the down spans are %v, want [[%d %d]]", n.since, n.faultDowns, fencedAt, n.since)
+		}
+	})
 }
