@@ -70,25 +70,25 @@ func (n *node) tooManyInFlight(h capHold) bool {
 // bench's bulk load as too many requests (#1039's quick bench).
 //
 // A member whose budget is not announced, at a start until the
-// announcements commit or a v0.1.0 member, is counted by how it entered
-// the membership (#1039's rulings on the bench and on Opus's check):
-//   - A member of the bootstrap conf state (member.seed) at the line of
-//     the least budget its own start was checked for,
-//     leastBudget(startFollowers(seeds, false)) (Config.check): its line
-//     is no lower. Held to the share alone, 1 MiB with three voters, a
-//     bulk load at a cold start was refused as too many requests until
-//     every budget was announced: each new key of Kubernetes' shape holds
-//     some 1 KiB with its directories (#1039's bench, run 46857860272).
+// announcements commit, is counted by how it entered the membership
+// (#1039's rulings on the bench and on Opus's check):
+//   - A member of the bootstrap conf state (member.seed), a restored
+//     cluster's too, at the line of the least budget its own start was
+//     checked for, leastBudget(startFollowers(seeds, false))
+//     (Config.check): its line is no lower. Held to the share alone, 1 MiB
+//     with three voters, a bulk load at a cold start was refused as too
+//     many requests until every budget was announced: each new key of
+//     Kubernetes' shape holds some 1 KiB with its directories (#1039's
+//     bench, run 46857860272).
 //   - A member a ConfChange added, a joiner catching up: the share alone.
-//     Its own start was checked for one follower fewer, with no learner,
-//     and two adds at once lower still (budgetKeeps); counted at the
-//     bootstrap's floor, the others could take the tables 9,287,415 bytes
-//     past its alarm's line (#1039's Opus check). Its line no one knows is
-//     not the line the room is left below: with the room the others held
-//     in flight past it, 7.6 MiB at 137 MiB (#1039's slow quorum).
-//
-// v0.1.0 has no tables' line at all, so counting its members so takes no
-// protection away from them.
+//     Its own start was checked for its cluster then, with no learner,
+//     and two adds at once, or a budget smaller than the others' that an
+//     add let through (budgetKeeps), go lower still: no floor the others
+//     can see bounds its line, and the least line of all members (c00da70d)
+//     let the others take the tables 9,287,415 bytes past a joiner's
+//     alarm's line (#1039's Opus check). Its line no one knows is not the
+//     line the room is left below: with the room the others held in
+//     flight past it, 7.6 MiB at 137 MiB (#1039's slow quorum).
 func (n *node) inFlightAllowance() int64 {
 	share := n.tablesShare()
 	line, _ := n.admitLine()
