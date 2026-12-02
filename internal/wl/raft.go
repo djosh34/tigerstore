@@ -684,6 +684,7 @@ func (n *node) sendPeer(m *pb.Message) {
 	if p.holds(m, carry, n.now) {
 		return
 	}
+	start := p.written + uint64(len(p.out)-p.ow)
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
 		// The peer takes less than it is sent, as one that catches up:
 		// Raft probes it again instead of piling up appends here.
@@ -755,7 +756,7 @@ func (n *node) sendPeer(m *pb.Message) {
 		p.appSince = n.now
 	}
 	if app && len(ents) > 0 {
-		p.queue(m, carry)
+		p.queue(m, carry, start)
 	}
 }
 
@@ -766,15 +767,23 @@ func (n *node) sendPeer(m *pb.Message) {
 // ReadIndex rounds answer many a second: on a slow link the copies, each
 // up to MaxSizePerMsg, queued behind each other, and the entries after
 // them waited seconds (#770, #851). Raft takes m as lost, and sends it
-// again later if it must. A follower that drops an append for lack of
-// room answers nothing (followerDrops), so m waits only while the appends
-// before it are still in p's buffer, and for an election timeout from the
-// first resend after they were all written. On a real socket "written" is
-// what the kernel took, which on a slow link can be MiBs ahead of the
-// wire (tcp_wmem goes to 4 MiB): copies then still go, about one an
-// election timeout rather than one a heartbeat answer. An append that
-// carries the batches it would name (carry) goes, unless those before it
-// carried theirs too: the follower lacked one.
+// again later if it must. An append that carries the batches it would
+// name (carry) goes, unless those before it carried theirs too: the
+// follower lacked one.
+//
+// m waits while those appends' bytes are still in p's buffer, and after
+// they all left it, for as long as they take on their way at the rate the
+// peer's answers measured (rate), at most an election timeout. On a real
+// socket "left the buffer" is what the kernel took, which on a slow link
+// can be MiBs ahead of the wire (tcp_wmem goes to 4 MiB): the answers'
+// rate, not the writes', tells how long that takes. A follower that drops
+// an append answers nothing (followerDrops, or a lost message), so its
+// leader's resends must get through again: on a fast link the window is
+// a few milliseconds. Held for an election timeout from the first resend
+// whatever the link, the resend of a probe dropped on a fast link waited
+// 100 ms, and two runs went on to fail on other bugs (TestScenarios seeds
+// 99 and 843, #960's rulings). With no answer measured yet, m waits only
+// while the bytes are in the buffer, as before this hold.
 func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	ents := m.GetEntries()
 	q := &p.queued
@@ -785,17 +794,39 @@ func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	if p.written < q.end {
 		return true
 	}
-	if q.out.IsZero() {
-		q.out = now
+	if q.wrote.IsZero() {
+		return false
 	}
-	return now.Sub(q.out) < electionTicks*tickEvery
+	return now.Sub(q.wrote) < p.onTheWay()
+}
+
+// onTheWay is how long the queued appends' bytes not yet answered take on
+// their way at the measured rate, at most an election timeout. With no
+// append answered whole on p yet, nothing tells a slow link from a fast
+// one: they count as on their way for the election timeout, the first
+// probes of a member that joined or came back being #770's case. Taken as
+// a fast link, a follower that came back on a slow one got copy after
+// copy again (TestAFollowerOnASlowLinkCatchesUpInTime: 22 of 39 applied in
+// 12.049 s, as before this hold).
+func (p *peerOut) onTheWay() time.Duration {
+	most := electionTicks * tickEvery
+	if p.rate <= 0 {
+		return most
+	}
+	q := &p.queued
+	bytes := q.end
+	if len(q.apps) > 0 {
+		bytes -= q.apps[0].start
+	}
+	return min(time.Duration(float64(bytes)/p.rate*float64(time.Second)), most)
 }
 
 // queue notes append m, just put in p's buffer (queued). One that goes on
 // from the last queued extends them; one that sends again some of them,
 // as Raft's resend from a probe's index, goes with them too, its end noted
-// among their bounds; any other starts them anew.
-func (p *peerOut) queue(m *pb.Message, carry bool) {
+// among their apps; any other starts them anew. start is where its bytes
+// begin.
+func (p *peerOut) queue(m *pb.Message, carry bool, start uint64) {
 	ents := m.GetEntries()
 	last := ents[len(ents)-1].GetIndex()
 	q := &p.queued
@@ -808,38 +839,65 @@ func (p *peerOut) queue(m *pb.Message, carry bool) {
 	default:
 		q.carry = q.carry && carry
 	}
-	q.last, q.out = max(q.last, last), time.Time{}
-	q.bounds = append(q.bounds, last)
+	q.last, q.wrote = max(q.last, last), time.Time{}
 	q.end = p.written + uint64(len(p.out)-p.ow)
+	q.apps = append(q.apps, sentApp{last: last, start: start, end: q.end})
 }
 
-// answered notes the follower's answer m to an append sent on p. A
-// rejection, or an answer that it holds the queued appends, ends them. So
-// does one inside an append, not at the end of one: the follower kept
+// flushed notes, after p's buffer was flushed at now, which queued
+// appends' bytes have all left it.
+func (p *peerOut) flushed(now time.Time) {
+	q := &p.queued
+	for i := range q.apps {
+		if a := &q.apps[i]; a.wrote.IsZero() && p.written >= a.end {
+			a.wrote = now
+		}
+	}
+	if q.last != 0 && q.wrote.IsZero() && p.written >= q.end {
+		q.wrote = now
+	}
+}
+
+// answered notes the follower's answer m to an append sent on p, at now.
+// A rejection, or an answer that it holds the queued appends, ends them.
+// So does one inside an append, not at the end of one: the follower kept
 // only that much of it, as one with no room trims it (followerDrops), and
 // the rest is not on its way. Held as in flight, Raft's resend of it
 // waited an election timeout (#960's Astra review). An answer at an
 // append's end leaves those after it, still on their way. An answer at an
 // append's end of a trimmed one looks the same, and its resend waits the
-// timeout (holds).
-func (p *peerOut) answered(m *pb.Message) {
+// window (holds).
+//
+// An answer that ends an append whole measures the peer's rate: the
+// append's bytes over the time from when they left the buffer to the
+// answer.
+func (p *peerOut) answered(m *pb.Message, now time.Time) {
 	q := &p.queued
 	if q.last == 0 {
 		return
 	}
 	i := m.GetIndex()
-	if m.GetReject() || i >= q.last || i > q.prev && !slices.Contains(q.bounds, i) {
+	if !m.GetReject() {
+		for k := range q.apps {
+			a := &q.apps[k]
+			whole := a.last == i || i >= q.last && a.last == q.last
+			if whole && !a.wrote.IsZero() && now.After(a.wrote) && a.end > a.start {
+				p.rate = float64(a.end-a.start) / now.Sub(a.wrote).Seconds()
+			}
+		}
+	}
+	if m.GetReject() || i >= q.last || i > q.prev && !slices.ContainsFunc(q.apps, func(a sentApp) bool { return a.last == i }) {
 		q.reset()
 		return
 	}
-	q.bounds = slices.DeleteFunc(q.bounds, func(b uint64) bool { return b <= i })
+	q.apps = slices.DeleteFunc(q.apps, func(a sentApp) bool { return a.last <= i })
 }
 
-// reset forgets the queued appends, keeping the bounds' room: an append
+// reset forgets the queued appends, keeping the apps' room: an append
 // sent to a peer allocates nothing (TestLargePeerMessagesKeepTheirSendBuffer).
 func (q *queued) reset() {
-	b := q.bounds[:0]
-	*q = queued{bounds: b}
+	a := q.apps[:0]
+	*q = queued{apps: a}
 }
 
 // olderAnswer reports whether m, an answer to an append, is from a term
@@ -908,7 +966,7 @@ func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 		// every heartbeat went on its own connection a tick in, the
 		// ReadIndex rounds' cost (#689; #960's Opus review).
 		if o := n.peersOut[p.from]; o != nil && !o.olderAnswer(m) {
-			o.answered(m)
+			o.answered(m, n.now)
 			o.appSince = time.Time{}
 			if o.queued.last != 0 {
 				o.appSince = n.now

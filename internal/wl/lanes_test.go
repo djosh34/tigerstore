@@ -178,7 +178,7 @@ func TestAnswersInTurnKeepTheHeartbeatsWithTheAppends(t *testing.T) {
 func TestAnAnswerInsideAnAppendLetsItsRestGo(t *testing.T) {
 	n, p, sent := heldLane(t)
 	sent(appendTo(3, 1, 3)) // A and B in one append
-	p.written = uint64(len(p.out))
+	written(n, p)
 	n.noteLanes(&peerIn{from: 2}, appAnswer(3, 2, false))
 	if p.holds(appendTo(3, 2, 3), false, n.now) {
 		t.Fatal("the follower kept A of an append of A and B, and the resend of B was held")
@@ -198,5 +198,78 @@ func TestAnOlderTermsAnswerEndsNoHeldAppend(t *testing.T) {
 	n.now = n.now.Add(tickEvery)
 	if !n.onBeats(heartbeat, p) {
 		t.Fatal("a rejection from term 2 put the heartbeats back behind term 3's appends")
+	}
+}
+
+// written marks p's buffer as all taken by the socket at n.now, as the
+// loop's flush does.
+func written(n *node, p *peerOut) {
+	p.written += uint64(len(p.out) - p.ow)
+	p.out, p.ow = p.out[:0], 0
+	p.flushed(n.now)
+}
+
+// A peer whose answers came fast gets no hold once the bytes left the
+// buffer, beyond the little they take at its rate: a resend of an append
+// it has not answered goes, as one lost on the way needs. Held for an
+// election timeout from the first resend whatever the link, the resend of
+// a probe dropped on a fast link waited 100 ms, and two runs went on to
+// fail on other bugs (TestScenarios seeds 99 and 843, #960's rulings).
+func TestAFastPeerGetsNoHoldOnceTheBytesLeft(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 2))
+	written(n, p)
+	n.now = n.now.Add(time.Millisecond)
+	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
+	sent(appendTo(2, 2, 3))
+	written(n, p)
+	n.now = n.now.Add(20 * time.Millisecond)
+	if p.holds(appendTo(2, 2, 3), false, n.now) {
+		t.Fatal("with the last append answered 1 ms after it left the buffer, a resend 20 ms after the next left was held")
+	}
+}
+
+// A peer whose answers came slowly keeps its window once the bytes left
+// the buffer, as long as they take at its rate, at most an election
+// timeout, counted from when they left: copies on a slow link queue
+// behind each other (#770, #851).
+func TestASlowPeerKeepsItsWindowFromTheWrite(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 2))
+	written(n, p)
+	n.now = n.now.Add(10 * time.Second)
+	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
+	sent(appendTo(2, 2, 3))
+	written(n, p)
+	wrote := n.now
+	n.now = wrote.Add(100 * time.Millisecond)
+	if !p.holds(appendTo(2, 2, 3), false, n.now) {
+		t.Fatal("with the last append answered 10 s after it left the buffer, a resend 100 ms after the next left went")
+	}
+	n.now = wrote.Add(electionTicks*tickEvery + time.Millisecond)
+	if p.holds(appendTo(2, 2, 3), false, n.now) {
+		t.Fatal("a resend past an election timeout from when the append left the buffer was held")
+	}
+}
+
+// With no append answered whole yet, a held append's bytes count as on
+// their way for an election timeout from when they left the buffer, and
+// no longer: nothing tells a slow link from a fast one before an answer,
+// and a member's first probes are #770's case (#960's ruling (d1)).
+func TestAnUnmeasuredPeerHoldsForAnElectionTimeoutFromTheWrite(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 3))
+	if !p.holds(appendTo(2, 1, 3), false, n.now) {
+		t.Fatal("a resend while the append is still in the buffer went")
+	}
+	written(n, p)
+	wrote := n.now
+	n.now = wrote.Add(electionTicks*tickEvery - time.Millisecond)
+	if !p.holds(appendTo(2, 1, 3), false, n.now) {
+		t.Fatal("with no rate measured, a resend within an election timeout of the write went")
+	}
+	n.now = wrote.Add(electionTicks*tickEvery + time.Millisecond)
+	if p.holds(appendTo(2, 1, 3), false, n.now) {
+		t.Fatal("with no rate measured, a resend past an election timeout from the write was held")
 	}
 }
