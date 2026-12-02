@@ -168,11 +168,11 @@ func TestAHistoryMoveFitsATurn(t *testing.T) {
 		}
 		t.Logf("cold-hot: history %d slots (%d MiB) moved down to %d: the slowest trim turn %v, the move's turn %v, slow-turn line %v",
 			high, int64(high)*56>>20, st.nhist, trim, move, slowTurn)
-		// The move runs alone on its turn. The trim's own steps walk 4,096
-		// keys' chains whole, which takes one past the line here, on main
-		// too: #1051.
-		if move >= slowTurn {
-			t.Errorf("cold-hot: the move's turn took %v, past the slow-turn line of %v", move, slowTurn)
+		// The move runs alone on its turn, and the trim's turns visit at
+		// most trimStates states each: by keys alone, a step walked 4,096
+		// hot keys' chains, 486 ms (#1051).
+		if trim >= slowTurn || move >= slowTurn {
+			t.Errorf("cold-hot: a trim turn took %v and the move's %v, past the slow-turn line of %v", trim, move, slowTurn)
 		}
 	})
 }
