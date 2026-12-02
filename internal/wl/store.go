@@ -901,7 +901,8 @@ func (st *store) endApply() {
 }
 
 // idleTrim goes on with a compaction's trim on a turn of the loop with
-// nothing else to do, trimStep keys, starts a move of the key arena down
+// nothing else to do, a turn's worth (trimTurn: trimStep keys, at most
+// trimStates history states), starts a move of the key arena down
 // once enough of it is free (compactArena), and makes a move of the
 // history down due once enough of it is free (compactHist). It reports
 // whether there is more to do: the trim goes on, a move of the arena
