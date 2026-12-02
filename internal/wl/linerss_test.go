@@ -110,6 +110,7 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	}
 	testAdmit.Store(&hook)
 	t.Cleanup(func() { testAdmit.Store(nil) })
+	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = lineRSSBudget })
 	cli := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
@@ -163,6 +164,15 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	if t.Failed() {
 		return
 	}
+	// The tables once the fill ends, looked at on the node's loop: every
+	// client's put returned, so every write admitted applied. The admission
+	// hook's look came before the last of them applied (#1053's re-check).
+	got := make(chan int64, 1)
+	loopOf(1).post(func() error {
+		got <- loopOf(1).n.st.tableBytes()
+		return nil
+	})
+	filled := <-got
 	// The buffers at their worst. What they map, the rings and the WAL's
 	// stage: what of it the node's puts left resident, and the rest mapped
 	// and written by the test (a node of one uses no peer ring, and no Txn
@@ -225,7 +235,7 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	}
 	runtime.KeepAlive(ballast)
 	t.Logf("budget %d MiB: %d keys to the cap (tables %d MiB), %d updates to the alarm's line, tables reached %d of the alarm's line %d (the line %d); buffers at their worst: %d MiB mapped (the rings and stage resident %d MiB, the test's %d MiB), %d MiB more on Go's heap; Go's live heap %d MiB, the slab's top %d MiB and limit %d MiB; the most anonymous resident %d KiB (%+d KiB from the budget), of it Go's runtime %d MiB (objects %d MiB); file-backed resident %d MiB, %d MiB resident in all",
-		lineRSSBudget>>20, keys.Load(), atCap>>20, updates.Load(), tables.Load(), alarmLine.Load(), line.Load(), mapped>>20, ringsResident>>20, int64(len(mem))>>20, heap>>20, goLive.Load()>>20, slabTop.Load()>>20, slabLimit.Load()>>20, anon>>10, (anon-lineRSSBudget)>>10, goMapped>>20, goObjects>>20, file>>20, most>>20)
+		lineRSSBudget>>20, keys.Load(), atCap>>20, updates.Load(), filled, alarmLine.Load(), line.Load(), mapped>>20, ringsResident>>20, int64(len(mem))>>20, heap>>20, goLive.Load()>>20, slabTop.Load()>>20, slabLimit.Load()>>20, anon>>10, (anon-lineRSSBudget)>>10, goMapped>>20, goObjects>>20, file>>20, most>>20)
 	// Admission refuses an update whose growth, with the 32 clients'
 	// updates in flight, would pass the alarm's line (tablesFull), and the
 	// alarm, raised once the next update would pass it (the ruling (a) on
@@ -233,11 +243,11 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	// updates' history, 56 bytes each, of the line, and never past it.
 	// With 32, the alarm's update ahead failed it, 1,834 bytes short, on
 	// main too (#1054).
-	if short := alarmLine.Load() - tables.Load(); short > 33*int64(unsafe.Sizeof(histEnt{})) {
-		t.Fatalf("the tables reached %d bytes, %d short of the alarm's line %d, past the 32 updates in flight and the alarm's one ahead", tables.Load(), short, alarmLine.Load())
+	if short := alarmLine.Load() - filled; short > 33*int64(unsafe.Sizeof(histEnt{})) {
+		t.Fatalf("the tables reached %d bytes, %d short of the alarm's line %d, past the 32 updates in flight and the alarm's one ahead", filled, short, alarmLine.Load())
 	}
-	if tables.Load() > alarmLine.Load() {
-		t.Fatalf("the tables reached %d bytes, past the alarm's line %d by %d: the refusals came late", tables.Load(), alarmLine.Load(), tables.Load()-alarmLine.Load())
+	if filled > alarmLine.Load() {
+		t.Fatalf("the tables reached %d bytes, past the alarm's line %d by %d: the refusals came late", filled, alarmLine.Load(), filled-alarmLine.Load())
 	}
 	// The budget counts what the node maps and allocates, not its
 	// binary's pages: the file-backed part is left out.
