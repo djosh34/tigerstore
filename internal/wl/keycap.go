@@ -109,6 +109,9 @@ type keyGrowth struct {
 	back  [][]byte // the keys deleted and not yet trimmed put back, each once
 	dirs  [][]byte // the directories they make, each once
 	extra int64    // the key arena's slots, and the history of keys put back
+	// had are the live keys updated, each once, whose history the key
+	// cap leaves out and the tables' line holds (tablesalarm.go, #1034).
+	had []uint32
 }
 
 // add counts key, a key of a put.
@@ -123,7 +126,11 @@ func (g *keyGrowth) add(key []byte) {
 	st := g.st
 	if id, ok := st.find(key); ok {
 		k := &st.keys[id]
-		if k.create != 0 || hasKey(g.back, key) {
+		if k.create != 0 {
+			g.update(id)
+			return
+		}
+		if hasKey(g.back, key) {
 			return
 		}
 		g.back = append(g.back, key)
@@ -174,30 +181,36 @@ func (g *keyGrowth) counts() capHold {
 	return capHold{keys: n, pushes: back, creates: n + back, dirs: int64(len(g.dirs))}
 }
 
-// bytes is the growth of the keys counted, on top of the held writes':
-// the tables past their free lists (tablesAfter), the slots of the keys
-// and their directories, counted whole even where a freed one of their
-// size is taken again (the arena is counted as resident, and the count
-// only runs ahead of it then), and the hash index's doublings the new
-// keys cause on top of those held, each at its peak with the index
-// before it still mapped.
-func (g *keyGrowth) bytes() int64 { return g.bytesOf(g.counts(), g.extra) }
-
-// bytesOf is bytes for counts c and the arena's slots extra.
-func (g *keyGrowth) bytesOf(c capHold, extra int64) int64 {
+// bytesOf is the growth of counts c and the arena's slots extra, on top
+// of the held writes': the tables past their free lists (tablesAfter), the
+// slots of the keys and their directories, counted whole even where a
+// freed one of their size is taken again (the arena is counted as
+// resident, and the count only runs ahead of it then), the directories'
+// heap, and the hash index's doublings the new keys cause on top of those
+// held. It also returns what of it the tables' counts do not price
+// (capHold.extra): the slots, the directories' heap and the doublings.
+func (g *keyGrowth) bytesOf(c capHold, extra int64) (grow, other int64) {
 	st, h := g.st, g.held
-	grow := extra + st.tablesAfter(h.keys+c.keys, h.pushes+c.pushes, h.creates+c.creates) -
+	tables := st.tablesAfter(h.keys+c.keys, h.pushes+c.pushes, h.creates+c.creates) -
 		st.tablesAfter(h.keys, h.pushes, h.creates)
-	grow += st.tree.dirGrowth(h.dirs, c.dirs)
-	if c.keys == 0 {
-		return grow
+	other = extra + st.tree.dirGrowth(h.dirs, c.dirs) + g.hashDoublings(c.keys)
+	return tables + other, other
+}
+
+// hashDoublings is what the hash index's doublings for keys new keys more
+// take, on top of those the held writes' new keys counted, each at its
+// peak with the index before it still mapped.
+func (g *keyGrowth) hashDoublings(keys int64) (grow int64) {
+	if keys == 0 {
+		return 0
 	}
+	st, h := g.st, g.held
 	used := int64(st.nkeys) - int64(len(st.keyFree)) + h.keys
 	size := int64(len(st.hash))
 	for 2*used > size {
 		size *= 2 // a doubling a held write counted
 	}
-	for ; 2*(used+c.keys) > size; size *= 2 {
+	for ; 2*(used+keys) > size; size *= 2 {
 		grow += 2 * size * 8
 	}
 	return grow
@@ -221,7 +234,8 @@ func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 		g := keyGrowth{st: st, held: held}
 		g.add(r.key)
 		h := g.counts()
-		h.bytes = g.bytes()
+		h.bytes, h.extra = g.bytesOf(h, g.extra)
+		h.updates = int64(len(g.had))
 		return h
 	case kTxn:
 		var most capHold
@@ -232,10 +246,11 @@ func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 			c := g.counts()
 			most.keys, most.pushes, most.creates = max(most.keys, c.keys), max(most.pushes, c.pushes), max(most.creates, c.creates)
 			most.dirs = max(most.dirs, c.dirs)
+			most.updates = max(most.updates, int64(len(g.had)))
 			extra = max(extra, g.extra)
 		}
 		g := keyGrowth{st: st, held: held}
-		most.bytes = g.bytesOf(most, extra)
+		most.bytes, most.extra = g.bytesOf(most, extra)
 		return most
 	}
 	return capHold{}
@@ -278,11 +293,20 @@ type capHold struct {
 	// of the tables' counts (tablesAfter): new keys, history pushes and
 	// live keys more; dirs the directories it makes (tree.dirGrowth).
 	bytes, keys, pushes, creates, dirs int64
+	// extra is what of bytes the tables' counts do not price: slots, the
+	// directories' heap and the hash index's doublings. Admission prices
+	// the held counts against the tables as they are (node.tablesWith),
+	// and adds the held extra (#1038's Astra review).
+	extra int64
+	// updates are a request's updates of live keys, which the key cap
+	// leaves out: tablesFull counts their history past the free slots and
+	// holds them as pushes (#1034). Always 0 in a hold.
+	updates int64
 }
 
 // heldCap is what the writes admitted and not yet applied hold.
 func (n *node) heldCap() capHold {
-	return capHold{bytes: n.capHeld, keys: n.capKeys, pushes: n.capPushes, creates: n.capCreates, dirs: n.capDirs}
+	return capHold{bytes: n.capHeld, keys: n.capKeys, pushes: n.capPushes, creates: n.capCreates, dirs: n.capDirs, extra: n.capExtra}
 }
 
 // add adds o's growth and counts to h's.
@@ -292,11 +316,12 @@ func (h *capHold) add(o capHold, sign int64) {
 	h.pushes += sign * o.pushes
 	h.creates += sign * o.creates
 	h.dirs += sign * o.dirs
+	h.extra += sign * o.extra
 }
 
 // setHeld makes n's held growth and counts h's.
 func (n *node) setHeld(h capHold) {
-	n.capHeld, n.capKeys, n.capPushes, n.capCreates, n.capDirs = h.bytes, h.keys, h.pushes, h.creates, h.dirs
+	n.capHeld, n.capKeys, n.capPushes, n.capCreates, n.capDirs, n.capExtra = h.bytes, h.keys, h.pushes, h.creates, h.dirs, h.extra
 }
 
 // keyCapRefuses reports whether a put or a Txn of kind would grow the
@@ -312,7 +337,19 @@ func (n *node) keyCapRefuses(kind uint8, msg []byte) (capHold, bool) {
 	if h.bytes == 0 {
 		return h, false
 	}
-	return h, n.st.tableBytes()+n.capHeld+h.bytes > limit
+	return h, n.tablesWith(h) > limit
+}
+
+// tablesWith is what the store's tables would take with the writes held
+// and h applied: their counts priced against the tables as they are, not
+// as each write was admitted, and their extra. A move of the history after
+// an admission leaves no slot free, and the held writes' pushes, which
+// took freed slots at no bytes, then grow the tables: priced at their
+// bytes before, a member admitted past them and applied 1,792 bytes past
+// its own line (#1038's Astra review).
+func (n *node) tablesWith(h capHold) int64 {
+	held := n.heldCap()
+	return n.st.tablesAfter(held.keys+h.keys, held.pushes+h.pushes, held.creates+h.creates) + held.extra + h.extra
 }
 
 // refuseKeyCap answers a write the key cap refuses: the one place its

@@ -110,6 +110,11 @@ type Config struct {
 	// checkpoint of its few keys is several writes, which a crash may
 	// keep only some of.
 	CheckpointChunkKeys int
+	// TablesLine is how much the store's tables may take before the node
+	// raises its NOSPACE alarm (#1034), 0 for a quarter of MemoryBudget.
+	// The simulator sets it lower: its tables are a few hundredths of a
+	// real node's, and refused at their own room before the quarter.
+	TablesLine int64
 	// oldPeerWire makes the node act on the wire as a release before the
 	// refusal frame (refusal.go), for a test's mixed cluster.
 	oldPeerWire bool

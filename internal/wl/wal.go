@@ -904,6 +904,11 @@ func (w *wal) helper(flushed int64) {
 // stops at the first record whose CRC does not check (scanWAL). The race
 // detector does not see it in the real build or under simio, where the
 // stage is mapped memory (mem_mmap.go).
+// testLogWriteDelay, if set, is how long each write of every log in the
+// process takes at least, in nanoseconds: a test's slow disk, under which
+// a quorum is slow (TestTheLogAheadOfTheTablesAlarmWithASlowQuorum).
+var testLogWriteDelay atomic.Int64
+
 func (w *wal) writeLoop(flushed int64) error {
 	var b [8]byte
 	for {
@@ -953,6 +958,10 @@ func (w *wal) writeLoop(flushed int64) error {
 				return err
 			}
 			from += int64(k)
+		}
+		if slow := testLogWriteDelay.Load(); slow > 0 {
+			// A test's slow disk (testLogWriteDelay).
+			time.Sleep(time.Duration(slow))
 		}
 		d := time.Since(t)
 		w.writeNs.Add(int64(d))
