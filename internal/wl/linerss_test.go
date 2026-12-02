@@ -126,6 +126,8 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 				switch {
 				case err == nil:
 					keys.Add(1)
+				case busy(err):
+					i--
 				case errors.Is(err, rpctypes.ErrNoSpace):
 					return
 				default:
@@ -151,6 +153,8 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 				switch {
 				case err == nil:
 					updates.Add(1)
+				case busy(err):
+					i--
 				case errors.Is(err, rpctypes.ErrNoSpace):
 					return
 				default:
@@ -306,10 +310,26 @@ func rssParts(t *testing.T) (anon, file int64) {
 func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, value string) {
 	t.Helper()
 	_, err := cli.Put(ctx, key, value)
+	for busy(err) && ctx.Err() == nil {
+		_, err = cli.Put(ctx, key, value)
+	}
 	if errors.Is(err, rpctypes.ErrNoSpace) {
 		_, err = cli.Get(ctx, key)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// busy reports whether err is etcd's too-many-requests refusal, which a
+// client sends again after a moment, as etcd's clients do: #1039 answers
+// so a write past its member's share in flight, or behind an apply lag.
+// The node test's 32 clients filling a node of one met it (#1039's merge
+// with main).
+func busy(err error) bool {
+	if errors.Is(err, rpctypes.ErrTooManyRequests) {
+		time.Sleep(time.Millisecond)
+		return true
+	}
+	return false
 }
