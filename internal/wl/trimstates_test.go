@@ -84,3 +84,51 @@ func TestATurnsTrimStopsInsideAKeysLongChain(t *testing.T) {
 	}
 	t.Logf("two keys of %d states, one walked past, one freed: %d turns, %d states visited", chain, turns, visited)
 }
+
+// A compaction while a turn's trim stands inside a key's chain starts the
+// walk again from the first key and its own chain: kept from the key it
+// stopped in, it walked that key's chain for the first key's, and left
+// the first key's freed states in place until the next pass (#1053's
+// re-check).
+func TestACompactionInsideAKeysChainTrimsEveryKeyItsOwn(t *testing.T) {
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	putValue(t, st, l, "/a", "0")
+	for i := range 50 {
+		putValue(t, st, l, "/b", strconv.Itoa(i))
+	}
+	st.compact(1)
+	st.trimSome(10, 10)
+	if st.trimAt == 0 || st.trimKey != 1 {
+		t.Fatalf("the turn stopped at key %d, at state %d, want inside /b's chain", st.trimKey, st.trimAt)
+	}
+	// Puts with no apply's end, whose trim turn would finish the walk.
+	put := func(key, value string) {
+		t.Helper()
+		id, err := st.intern([]byte(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, []byte(value), 0, st.rev, l.add(value), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 20 {
+		put("/a", strconv.Itoa(i+1))
+	}
+	st.compact(st.rev)
+	put("/a", "newest")
+	if st.trimKey != 0 || !st.trimming {
+		t.Fatalf("the second compaction left the trim at key %d, trimming %v", st.trimKey, st.trimming)
+	}
+	st.trimSteps(1 << 20)
+	a, _ := st.find([]byte("/a"))
+	chain := 0
+	for h := st.keys[a].hist; h != 0; h = st.hist[h].prev {
+		chain++
+	}
+	if chain != 1 {
+		t.Fatalf("after the second compaction's trim, /a keeps %d states, want 1: its state at the compacted revision", chain)
+	}
+}
