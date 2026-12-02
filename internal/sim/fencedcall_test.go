@@ -2,16 +2,18 @@ package sim
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/djosh34/tigerstore/internal/mvcc"
 	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
-// TestLivenessExcusesACallCutOffByAFencedNodesExit checks that the
+// TestLivenessExcusesACallCutOffWhenAFaultEndsItsNode checks that the
 // liveness rule excuses a call that was in flight when a fault cut off
 // its node's process: its fence (#965, TestScenarios seed 1234), or its
 // stop on damage it found, as a value that does not match its checksum
@@ -21,7 +23,7 @@ import (
 // clears its fenced flag. A call that ended before it, one cut off by an
 // earlier end, and one to a node that stopped otherwise, as by a crash,
 // still fail.
-func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
+func TestLivenessExcusesACallCutOffWhenAFaultEndsItsNode(t *testing.T) {
 	s, err := newSim(DefaultConfig(1))
 	if err != nil {
 		t.Fatal(err)
@@ -47,12 +49,7 @@ func TestLivenessExcusesACallCutOffByAFencedNodesExit(t *testing.T) {
 			{"stopped on damage before it began, an earlier end", nil, before, false},
 			{"stopped otherwise, never fenced", nil, nil, false},
 		} {
-			res := &Result{}
-			for i := range 100 {
-				call := int64(10+i) * Second
-				res.History = append(res.History, &Record{Client: 0, Node: 0, Call: call, Return: call + Millisecond})
-			}
-			res.History = append(res.History, &Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: gone, Ambiguous: ambiguous(gone)})
+			res := liveHistory(&Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: gone, Ambiguous: ambiguous(gone)})
 			// Replaced, or never fenced: the flag is clear either way.
 			n := s.nodes[1]
 			n.fenced, n.fences, n.damageStops = false, c.fences, c.damageStops
@@ -90,12 +87,7 @@ func TestLivenessExcusesACallRefusedByANodeDownForAFault(t *testing.T) {
 		{"refused by a node down for no fault", 1, nil, false},
 		{"refused by another node", 2, [][2]int64{{at - Second, at + Second}}, false},
 	} {
-		res := &Result{}
-		for i := range 100 {
-			call := int64(10+i) * Second
-			res.History = append(res.History, &Record{Client: 0, Node: 0, Call: call, Return: call + Millisecond})
-		}
-		res.History = append(res.History, &Record{Client: 1, Node: c.node, Call: at, Return: at + Millisecond, Err: errConnRefused})
+		res := liveHistory(&Record{Client: 1, Node: c.node, Call: at, Return: at + Millisecond, Err: errConnRefused})
 		for _, n := range s.nodes {
 			n.fenced, n.fences, n.damageStops, n.faultDowns = false, nil, nil, nil
 		}
@@ -208,6 +200,58 @@ func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
 		}
 		if len(n.faultDowns) != 1 || n.faultDowns[0] != [2]int64{fencedAt, n.since} {
 			t.Fatalf("after the replacement started at %d, the down spans are %v, want [[%d %d]]", n.since, n.faultDowns, fencedAt, n.since)
+		}
+	})
+}
+
+// A process that stops on damage it found records what the liveness rule
+// reads: the stop's time, and the node's span of being down for that
+// fault, from the stop until it started again (#978's Opus review).
+func TestADamageStopRecordsItsTimeAndTheDownSpan(t *testing.T) {
+	if simrun.Drive(t, 1978) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(1978)
+		cfg.Faults = Faults{}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.shutdown()
+		for _, n := range s.nodes {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(3 * time.Second)
+		s.mu.Lock()
+		n := s.nodes[1]
+		n.rotted = true
+		p := n.proc
+		s.mu.Unlock()
+		s.exited(p, mvcc.ErrBadValue)
+		s.mu.Lock()
+		if len(n.damageStops) != 1 {
+			s.mu.Unlock()
+			t.Fatalf("after its process stopped on a value that does not check, the damage stops are %v, want one", n.damageStops)
+		}
+		stoppedAt := n.damageStops[0]
+		s.mu.Unlock()
+		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			restarted := n.proc != nil && n.proc != p
+			since, downs := n.since, slices.Clone(n.faultDowns)
+			s.mu.Unlock()
+			if restarted {
+				if len(downs) != 1 || downs[0] != [2]int64{stoppedAt, since} {
+					t.Fatalf("after the node started again at %d, the down spans are %v, want [[%d %d]]", since, downs, stoppedAt, since)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the node did not start again within 60 s of its damage stop")
+			}
 		}
 	})
 }

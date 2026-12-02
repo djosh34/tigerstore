@@ -497,14 +497,12 @@ const (
 )
 
 // cutOff reports whether err is how a call in flight ends when its
-// node's process does: lost, canceled, or unavailable, as the simulator
-// cancels the process's calls, closes its connection and resets its
-// transport when Run returns, in any order (#965, #989). The clients
-// cancel none of their own. A status wl itself answered, whose message is
-// etcd's ("etcdserver: request timed out"), is the server's answer, not
-// the transport's end: taken by its code alone, an answer that came back
-// as another request stopped the node on damage was excused (#978's Astra
-// review).
+// node's process does: lost, reset, or a Canceled or Unavailable status
+// the client's transport gave, as the simulator cancels the process's
+// calls, closes its connection and resets its transport when Run
+// returns, in any order (#965, #989). A status whose message is etcd's
+// ("etcdserver: ...") is wl's own answer, which the process gave before
+// it ended, and is not a cut-off. The clients cancel none of their own.
 func cutOff(err error) bool {
 	if errors.Is(err, errConnLost) || errors.Is(err, errReset) {
 		return true
@@ -516,12 +514,11 @@ func cutOff(err error) bool {
 	return st.Code() == codes.Canceled || st.Code() == codes.Unavailable
 }
 
-// refusedDial reports whether call r was refused a connection: the
-// direct clients' refusal, or a clientv3 call's dial refused before it
-// sent anything (unsentDialError). clientv3 waits for a connection, and a
-// call that reached a process and got its answer was not refused,
-// whatever the answer: excused for being clientv3's alone, one the
-// restarted process answered was (#978's Astra review).
+// refusedDial reports whether call r was refused a connection, so that
+// no process answered it: the direct clients' refusal, or a clientv3
+// call's dial refused before it sent anything (unsentDialError). Any
+// other clientv3 error, an answer included, came from a process it
+// reached: clientv3 waits for a connection.
 func refusedDial(r *Record) bool {
 	if errors.Is(r.Err, errConnRefused) {
 		return true

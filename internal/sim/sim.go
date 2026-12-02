@@ -681,9 +681,6 @@ type Sim struct {
 	end       chan struct{}
 	ended     bool
 	wg, procs sync.WaitGroup
-	// stuckRun is set once a node's last process did not return from Run
-	// within runEndLimit (ran): the shutdown does not wait for it.
-	stuckRun bool
 
 	healAt, stopAt, endAt int64
 	// wallStacks is every goroutine's stack when the run passed its limit
@@ -2173,7 +2170,6 @@ func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 	case <-t.C:
 		s.mu.Lock()
 		s.fail("node %d: its last process did not return from Run within %s, so the node cannot start again", n.id, seconds(runEndLimit))
-		s.stuckRun = true
 		s.mu.Unlock()
 		return false
 	case <-s.end:
@@ -2869,18 +2865,13 @@ func (s *Sim) shutdown() {
 	for _, n := range s.nodes {
 		s.down(n)
 	}
-	stuck := s.stuckRun
 	s.mu.Unlock()
 	s.wg.Wait()
-	if !stuck {
-		s.procs.Wait()
-		return
-	}
-	// A process that never returned from Run failed the run (ran): its
-	// shutdown waits for the others as long as a start would, and leaves
-	// it, so that the failure, which names its node, reaches the caller.
-	// Waited for, it held the shutdown, and the failure, for good (#978's
-	// Astra review).
+	// Every process is waited for, but no longer than a start would wait
+	// for one (runEndLimit): one that never returned from Run fails the
+	// run, naming its node, as at a start (ran). Waited for with no bound,
+	// it held the shutdown, and the failure, for good, whenever no start
+	// had waited the full limit for it (#978's reviews).
 	done := make(chan struct{})
 	go func() {
 		s.procs.Wait()
@@ -2888,7 +2879,20 @@ func (s *Sim) shutdown() {
 	}()
 	select {
 	case <-done:
+		return
 	case <-time.After(time.Duration(runEndLimit)):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if n.ran == nil {
+			continue
+		}
+		select {
+		case <-n.ran:
+		default:
+			s.fail("node %d: its last process did not return from Run within %s of the run's shutdown", n.id, seconds(runEndLimit))
+		}
 	}
 }
 

@@ -77,6 +77,12 @@ import (
 // heartbeats keep their own connection until those are answered
 // (noteLanes). With holds off and the lane cleared at any answer, as
 // before, the run gives the pin before.
+// #978's Opus review changed both (trace 03c1b3f70a59076d, history
+// d05b88ea2be64af2 before): a run's shutdown waits for its processes in
+// a goroutine of its own, with a timer, so that one that never returned
+// from Run fails the run naming its node. The fork test chains runs in
+// one process, and the goroutine and timer change its scheduling. With
+// the shutdown waiting as before, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -90,7 +96,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 03c1b3f70a59076d history d05b88ea2be64af2"
+			const want = "seed 1000: trace 5867e321f520cfe7 history 0a10dd05bd7ce5ae"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

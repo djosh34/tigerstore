@@ -76,3 +76,42 @@ func TestAStuckRunsFailureReachesTheCaller(t *testing.T) {
 		}
 	})
 }
+
+// A Run that never returns fails the run naming its node at the run's
+// shutdown too, when no start waited the full runEndLimit for it, as one
+// begun less than that before the run's end, or no start at all: the
+// shutdown waits for the processes at most runEndLimit, then fails
+// naming each node whose last process has not returned. It waited for
+// good, and the failure never came (#978's Opus review).
+func TestAStuckRunWithNoStartWaitingFailsAtTheShutdown(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		s, err := newSim(DefaultConfig(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := s.nodes[0]
+		stuck := make(chan struct{})
+		ran := make(chan struct{})
+		n.ran = ran
+		s.procs.Go(func() {
+			<-stuck
+			close(ran)
+		})
+		done := make(chan struct{})
+		go func() {
+			s.shutdown()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Duration(2 * runEndLimit)):
+			close(stuck)
+			<-done
+			t.Fatal("the run's shutdown waited for a stuck process with no start waiting, past twice runEndLimit")
+		}
+		close(stuck)
+		if err := s.failure(); err == nil || !strings.Contains(err.Error(), "node 1: its last process did not return from Run") {
+			t.Fatalf("the run's failure after its shutdown: %v; want it to name node 1's process", err)
+		}
+	})
+}
