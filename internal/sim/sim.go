@@ -217,6 +217,10 @@ type Config struct {
 	// wl checkpoint writes in one write (wl.Config.CheckpointChunkKeys).
 	ckptCrash     bool
 	ckptChunkKeys int
+	// tablesLine, if set, is how much a wl node's tables take before it
+	// raises NOSPACE (wl.Config.TablesLine): the simulator's tables are
+	// refused at their own room before a quarter of any budget (#1034).
+	tablesLine int64
 	// promoteThroughFollower sends the membership work's promotion to a
 	// voter that does not lead, which forwards it to the leader (#783).
 	promoteThroughFollower bool
@@ -2179,6 +2183,13 @@ func (s *Sim) restartLater(n *node, d int64) {
 func (s *Sim) exited(p *proc, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The process's last turn kept its store (wl.TurnState.State), which
+	// the end's comparison reads only of live processes: kept past the
+	// exit, every stopped node's store stayed on the heap, as its log
+	// values once did (TestWLStoppedNodesAreLetGo).
+	if p.wl != nil {
+		p.wl.turn.State = nil
+	}
 	n := p.n
 	if n.proc != p {
 		return
