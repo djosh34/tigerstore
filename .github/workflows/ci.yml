@@ -86,7 +86,10 @@ jobs:
       # they took 545 s of the 600 s package timeout here. So do wl's
       # slowest, those internal/wl/slow-tests*.txt name, in test-wl-slow:
       # wl took 490 to 559 s of its 600 here, and a run past it failed
-      # (#829's ci).
+      # (#829's ci). It took 550.858 to 561.906 s again, and a run of
+      # #1039's passed 600 s (ci run 46844591378): the four slowest left,
+      # 175 s of a local -race run's 554 s, went to slow-tests-2.txt, so
+      # that two minutes are left.
       # The skip applies to internal/wl alone: a test of one of those
       # names in another package runs here. check runs in test-check's
       # two parallel entries; race-test-split.py guards both partitions.

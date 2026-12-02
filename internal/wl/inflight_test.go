@@ -487,6 +487,102 @@ func TestAnAlarmRaisedAheadDoesNotFlap(t *testing.T) {
 	}
 }
 
+// raisedAhead is aheadNode with its NOSPACE alarm raised ahead on a Txn
+// whose compare may fail, the alarm's entry applied at 3.
+func raisedAhead(t *testing.T) *node {
+	t.Helper()
+	n := aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, maybePut)
+	n.checkTables()
+	req, r, ok := askedAlarm(n)
+	if !ok || r.ahead != n.id {
+		t.Fatalf("a Txn whose compare may fail asked for %+v (asked %v), want its NOSPACE raised ahead", r, ok)
+	}
+	applyAt(t, n, req, 3)
+	return n
+}
+
+// Another cause that raises NOSPACE while the alarm is up, raised ahead,
+// makes it certain: a member has one NOSPACE alarm, and its quota, full
+// arenas, a short log ring or a checkpoint dropped for room found it up
+// and left it to the tables' self-disarm, which cleared it though the
+// quota still needed it (#1039's Opus check). So does a member that
+// holds the mark of another member's raising.
+func TestAnotherNoSpaceCauseMakesAnAlarmRaisedAheadCertain(t *testing.T) {
+	n := raisedAhead(t)
+	n.applied = 4 // the quota's refusal comes after the alarm's entry
+	n.raiseNoSpace()
+	req, r, ok := askedAlarm(n)
+	if !ok || r.action != alarmActivate || r.ahead != 0 {
+		t.Fatalf("the quota's raise onto an alarm raised ahead asked for %+v (asked %v), want it made certain", r, ok)
+	}
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok {
+		t.Fatalf("with the alarm being made certain for the quota, the check asked for %+v", r)
+	}
+	applyAt(t, n, req, 5)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok || !n.noSpaceRaised() || len(n.ahead) != 0 {
+		t.Fatalf("once made certain for the quota, the alarm is up %v, marks %v, and the node asked for %+v", n.noSpaceRaised(), n.ahead, r)
+	}
+
+	// Member 2 raised member 1's alarm ahead: member 1 holds the mark
+	// too, and its quota makes the alarm certain.
+	n = aheadNode(t)
+	var req2 []byte
+	req2 = appendVarintField(req2, 1, alarmActivate)
+	req2 = appendVarintField(req2, 2, n.id)
+	req2 = appendVarintField(req2, 3, alarmNoSpace)
+	req2 = appendVarintField(req2, 4, 2)
+	applyAt(t, n, req2, 2)
+	n.raiseNoSpace()
+	if _, r, ok := askedAlarm(n); !ok || r.action != alarmActivate || r.ahead != 0 {
+		t.Fatalf("the quota's raise onto an alarm another member raised ahead asked for %+v (asked %v), want it made certain", r, ok)
+	}
+}
+
+// An activate of another source onto an alarm raised ahead, an
+// operator's or another member's certain one, makes it certain: no
+// self-disarm follows it (#1039's Opus check).
+func TestAnActivateOntoAnAlarmRaisedAheadMakesItCertain(t *testing.T) {
+	n := raisedAhead(t)
+	var op []byte
+	op = appendVarintField(op, 1, alarmActivate)
+	op = appendVarintField(op, 2, n.id)
+	op = appendVarintField(op, 3, alarmNoSpace)
+	applyAt(t, n, op, 4)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok || !n.noSpaceRaised() || len(n.ahead) != 0 {
+		t.Fatalf("after an operator's activate, the alarm is up %v, marks %v, and the node asked for %+v", n.noSpaceRaised(), n.ahead, r)
+	}
+}
+
+// An alarm raised ahead that its raiser asked to make certain is not
+// disarmed while that ask is on its way, though the next update fits by
+// then (#1039's Opus check).
+func TestAnAlarmBeingMadeCertainIsNotDisarmed(t *testing.T) {
+	n := aheadNode(t)
+	n.commit = 2
+	noteAt(n, 2, maybePut)
+	n.checkTables()
+	req, _, _ := askedAlarm(n)
+	noteAt(n, 3, testOp{kAlarm, req}, surePut)
+	n.commit = 4
+	applyAt(t, n, req, 3)
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); !ok || r.action != alarmActivate || r.ahead != 0 {
+		t.Fatalf("with the sure count past the line, the node asked for %+v (asked %v), want the alarm made certain", r, ok)
+	}
+	// Entry 4 applies, pushing nothing in the test's store: the next
+	// update fits before the certain ask applies.
+	n.applied = 4
+	n.checkTables()
+	if _, r, ok := askedAlarm(n); ok {
+		t.Fatalf("with the certain ask on its way, the node asked for %+v", r)
+	}
+}
+
 // A start counts the backlog of the entries its log holds past its applied
 // index: entries durable before the restart, which the leader may commit
 // without sending again. Counted only as they were appended, a restart

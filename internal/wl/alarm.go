@@ -94,8 +94,9 @@ func (n *node) alarmRequest(c *client, s *stream, msg []byte) error {
 // applyAlarm lists the alarms of a type, or every one, or raises or
 // clears an alarm and answers with it if that changed it or found it
 // raised, as etcd's apply does. The entry at index raising a NOSPACE
-// alarm that this node raised ahead (field 4), and that was not up, is
-// kept in n.ahead; one raising it certain, or clearing it, ends that.
+// alarm ahead (field 4, its raiser), that was not up, is kept in n.ahead;
+// one raising it certain, or clearing it, ends that. The mark decides
+// only what a node proposes, never what an entry does.
 func (n *node) applyAlarm(req []byte, index uint64, c *client, s *stream) error {
 	r, err := parseAlarm(req)
 	if err != nil {
@@ -118,8 +119,8 @@ func (n *node) applyAlarm(req []byte, index uint64, c *client, s *stream) error 
 	case r.action == alarmActivate && r.typ != alarmNone:
 		if !found {
 			n.alarms = slices.Insert(n.alarms, i, a)
-			if r.ahead == n.id && r.typ == alarmNoSpace {
-				n.ahead = append(n.ahead, aheadAlarm{member: r.member, index: index})
+			if r.ahead != 0 && r.typ == alarmNoSpace {
+				n.ahead = append(n.ahead, aheadAlarm{member: r.member, raiser: r.ahead, index: index})
 			}
 		} else if r.ahead == 0 {
 			n.dropAhead(a)

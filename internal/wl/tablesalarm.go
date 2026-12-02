@@ -137,14 +137,33 @@ func (n *node) nextUpdateSurelyPasses(line int64) bool {
 // until a disarm, as etcd's do. etcd has no alarm that clears itself; the
 // list shows one raised ahead as any other. The disarm and the alarm
 // made certain go through the log as any alarm, so every member applies
-// the same. A checkpoint keeps no mark: an alarm it holds stays up until
-// a disarm, as do those of another node's raising or an older version's.
+// the same: every member keeps the mark, but it decides only what a node
+// proposes. A checkpoint keeps no mark: an alarm it holds stays up until
+// a disarm, as does an older version's; one raised ahead in the log past
+// it is marked again as the log replays.
+//
+// A member has one NOSPACE alarm, which its quota, full arenas, a short
+// log ring and a checkpoint dropped for room raise too: each of those
+// that finds it up and raised ahead makes it certain (raiseNoSpaceOf),
+// as an activate of an operator's does. Left raised ahead, the tables'
+// self-disarm cleared an alarm the quota still needed, and the quota
+// raises it again only at a write sent to that member (#1039's Opus
+// check). A self-disarm already on its way when another cause made the
+// alarm certain still clears it; that cause raises it again as after an
+// operator's disarm.
+//
+// An alarm raised ahead is judged once its entry applied, on the tables
+// then: if the backlog's growth applied and a compaction's trim, which
+// the check waits for, then freed room, the raise's condition is false
+// and the alarm clears though it was never certain. The room is real.
+// So too after a restart that lost an ask to make it certain: the
+// replay marks it again raised ahead.
 
-// aheadAlarm is a NOSPACE alarm of member that this node raised ahead, its
-// entry's index, and whether the node asked to make it certain.
+// aheadAlarm is a NOSPACE alarm of member raised ahead by raiser, its
+// entry's index, and whether this node asked to make it certain.
 type aheadAlarm struct {
-	member, index uint64
-	certain       bool
+	member, raiser, index uint64
+	certain               bool
 }
 
 // dropAhead forgets a, an alarm disarmed or raised certain.
@@ -164,7 +183,7 @@ func (n *node) dropAhead(a alarm) {
 func (n *node) checkAhead() {
 	for i := range n.ahead {
 		a := &n.ahead[i]
-		if a.certain || n.applied < a.index || n.noSpaceAsked == n.applied {
+		if a.raiser != n.id || a.certain || n.applied < a.index || n.noSpaceAsked == n.applied {
 			continue
 		}
 		line := n.lineOf(a.member)
@@ -287,10 +306,19 @@ func (n *node) stepMoves() {
 
 // raiseNoSpaceOf raises member's NOSPACE alarm, this node's own or
 // another member's, ahead with ahead: unless it is raised, or this node
-// asked for an alarm since the last apply.
+// asked for an alarm since the last apply. A certain raise of an alarm up
+// and raised ahead makes it certain.
 func (n *node) raiseNoSpaceOf(member uint64, ahead bool) {
-	if _, raised := slices.BinarySearchFunc(n.alarms, alarm{member: member, typ: alarmNoSpace}, compareAlarms); raised || n.noSpaceAsked == n.applied {
+	_, raised := slices.BinarySearchFunc(n.alarms, alarm{member: member, typ: alarmNoSpace}, compareAlarms)
+	if n.noSpaceAsked == n.applied {
 		return
+	}
+	if raised {
+		i := slices.IndexFunc(n.ahead, func(a aheadAlarm) bool { return a.member == member })
+		if ahead || i < 0 || n.ahead[i].certain {
+			return
+		}
+		n.ahead[i].certain = true
 	}
 	n.noSpaceAsked = n.applied
 	var req []byte
