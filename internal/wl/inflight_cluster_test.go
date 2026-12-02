@@ -475,6 +475,16 @@ func bulkLoadAtTheStart(t *testing.T, delay time.Duration) {
 	nodes := []*atomic.Pointer[node]{{}, {}, {}}
 	testLoops = func(id uint64, l *loop) { nodes[id-1].Store(l.n) }
 	t.Cleanup(func() { testLoops = nil })
+	// The writes admitted before every budget was announced: the load
+	// must run in that window, or it tests nothing.
+	var inWindow atomic.Int64
+	hook := func(n *node, _ uint8, _ []byte) {
+		if !n.everyBudgetKnown() {
+			inWindow.Add(1)
+		}
+	}
+	testAdmit.Store(&hook)
+	t.Cleanup(func() { testAdmit.Store(nil) })
 	tc := newTestClusterOf(t, 3, func(tc *testCluster) { tc.budget = 4 << 30 })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -532,11 +542,21 @@ func bulkLoadAtTheStart(t *testing.T, delay time.Duration) {
 		}
 	}
 	tc.stop(t)
+	for _, p := range nodes {
+		for _, m := range p.Load().members {
+			if !m.seed {
+				t.Fatalf("node %d holds member %d unmarked as of the bootstrap conf state", p.Load().id, m.id)
+			}
+		}
+	}
 	if err, _ := other.Load().(error); err != nil {
 		t.Fatalf("a put of the load: %v", err)
+	}
+	if inWindow.Load() == 0 {
+		t.Fatalf("no write of the load was admitted before every budget was announced: it ran past the window (%d taken)", taken.Load())
 	}
 	if busy.Load() != 0 {
 		t.Fatalf("a bulk load at the start, far from the line: %d of %d puts refused as too many requests (the nodes counted %d by the share in flight, %d by the lag), %d taken", busy.Load(), keys, share, lag, taken.Load())
 	}
-	t.Logf("%d puts taken, none refused", taken.Load())
+	t.Logf("%d puts taken, none refused; %d writes admitted before every budget was announced", taken.Load(), inWindow.Load())
 }

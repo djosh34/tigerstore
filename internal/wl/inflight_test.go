@@ -1,7 +1,10 @@
 package wl
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -110,16 +113,23 @@ func TestTheBacklogCountsTheCommittedPutsNotYetApplied(t *testing.T) {
 func TestAWritePastTheShareInFlightIsTooManyRequests(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
 	share := n.tablesShare()
-	// A voter with no budget announced: the room below the line of the
-	// least budget a node takes (#1039's bench).
+	// A voter a ConfChange added, its budget not announced: the share
+	// alone (#1039's ruling on Opus's check).
 	n.members = []member{{id: n.id}}
-	least := n.leastLine()
-	if least >= n.tablesLine() || least <= n.st.tableBytes()+share {
-		t.Fatalf("the setup's least line %d is not between the tables %d and the line %d", least, n.st.tableBytes(), n.tablesLine())
+	if got := n.inFlightAllowance(); got != share {
+		t.Fatalf("with an added voter's budget unannounced, %d may be in flight, want the share %d", got, share)
+	}
+	// One of the bootstrap conf state: the room below the line of the
+	// least budget its start was checked for (#1039's bench).
+	n.members[0].seed = true
+	least, ok := n.seedLine()
+	if !ok || least >= n.tablesLine() || least <= n.st.tableBytes()+share {
+		t.Fatalf("the setup's bootstrap line %d (%v) is not between the tables %d and the line %d", least, ok, n.st.tableBytes(), n.tablesLine())
 	}
 	if got, want := n.inFlightAllowance(), least-n.st.tableBytes(); got != want {
-		t.Fatalf("with a voter's budget unannounced, %d may be in flight, want the room below the least line %d", got, want)
+		t.Fatalf("with a bootstrap voter's budget unannounced, %d may be in flight, want the room below its least line %d", got, want)
 	}
+	n.members[0].seed = false
 	n.members[0].budget = n.st.budget
 	room := n.tablesLine() - n.st.tableBytes()
 	if got := n.inFlightAllowance(); got != room || room <= share {
@@ -230,18 +240,17 @@ func TestTheMembersInFlightStayWithinTheRoomOrTheMargin(t *testing.T) {
 }
 
 // A learner added with a smaller budget it has not announced yet holds
-// the voters to the room below the least line (#1039's review, the bench's
-// ruling): it applies every write they admit, and with the room taken from
-// their own line they ran past its unknown one, 7.6 MiB at 137 MiB. Its
-// line is no lower than the least budget's. With its budget announced,
-// they scale against its line.
-func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheLeastLine(t *testing.T) {
+// the voters to their share (#1039's review, and the ruling on Opus's
+// check): it applies every write they admit, its start was checked for no
+// learner, and with the room taken from their own line they ran past its
+// unknown one, 7.6 MiB at 137 MiB. With its budget announced, they scale
+// again, against its line.
+func TestALearnerWithItsBudgetUnannouncedHoldsTheVotersToTheShare(t *testing.T) {
 	n, _, _ := capNode(t, 64<<20)
-	n.members = []member{{id: n.id, budget: n.st.budget}, {id: 2, budget: n.st.budget}, {id: 3, learner: true}}
+	n.members = []member{{id: n.id, budget: n.st.budget, seed: true}, {id: 2, budget: n.st.budget, seed: true}, {id: 3, learner: true}}
 	share := n.tablesShare() // of the two voters
-	least := n.leastLine()
-	if got, want := n.inFlightAllowance(), max(share, (least-n.st.tableBytes())/2); got != want {
-		t.Fatalf("with a learner's budget unannounced, %d may be in flight, want the voters' share of the room below the least line, %d", got, want)
+	if got := n.inFlightAllowance(); got != share {
+		t.Fatalf("with a learner's budget unannounced, %d may be in flight, want the share %d", got, share)
 	}
 	n.members[2].budget = n.st.budget
 	if got, want := n.inFlightAllowance(), (n.tablesLine()-n.st.tableBytes())/2; got != want || want <= share {
@@ -587,6 +596,79 @@ func TestAnAlarmBeingMadeCertainIsNotDisarmed(t *testing.T) {
 	n.checkTables()
 	if _, r, ok := askedAlarm(n); ok {
 		t.Fatalf("with the certain ask on its way, the node asked for %+v", r)
+	}
+}
+
+// A voter that joined, its budget not announced, holds the others to the
+// share: the most they may hold in flight together keeps the tables within
+// tablesMargin of its own line. Its start was checked for one follower
+// fewer than the bootstrap's members, with no learner
+// (startFollowers(3, true)), and two adds at once lower still; counted at
+// the bootstrap's floor, the others could take the tables 9,287,415 bytes
+// past its alarm's line (#1039's Opus check).
+func TestAJoinedVotersUnannouncedBudgetHoldsTheOthersWithinItsLine(t *testing.T) {
+	n, _, _ := capNode(t, 64<<20)
+	n.members = []member{{id: n.id, budget: n.st.budget}, {id: 2, budget: n.st.budget}, {id: 3}}
+	joiner := alarmLineOf(leastBudget(startFollowers(3, true)), n.lineFollowers())
+	tables := n.st.tablesAfter(0, n.backlogPushes(), 0)
+	if tables >= joiner {
+		t.Fatalf("the setup's tables %d are past the joiner's line %d", tables, joiner)
+	}
+	if worst := tables + int64(n.voters())*n.inFlightAllowance(); worst > joiner+tablesMargin {
+		t.Fatalf("with a joined voter's budget unannounced, the voters may hold %d bytes in flight each, taking the tables to %d, %+d past its line %d, past tablesMargin %d",
+			n.inFlightAllowance(), worst, worst-joiner, joiner, int64(tablesMargin))
+	} else {
+		t.Logf("the voters may hold %d bytes in flight each, taking the tables to %d, %+d past the joiner's line %d", n.inFlightAllowance(), worst, worst-joiner, joiner)
+	}
+}
+
+// A member of the bootstrap conf state is marked as one as its ConfChange
+// of no origin applies, raft.Bootstrap's; one a client's ConfChange adds is
+// not. A checkpoint keeps the mark, and a member's announcement cannot set
+// it.
+func TestABootstrapMemberIsMarkedAndAnAddedOneIsNot(t *testing.T) {
+	n := gateNode(t)
+	n.rn = newTestRawNode(t)
+	st, _ := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st // the add's budget check reads it
+	add := func(id, origin uint64, index uint64) {
+		t.Helper()
+		m := member{id: id, peerURLs: []string{fmt.Sprintf("https://127.0.0.1:%d", 1000+id)}}
+		cc := &pb.ConfChange{Type: pb.ConfChangeAddNode.Enum(), NodeId: new(id), Context: ccContext(origin, 1, &m)}
+		if err := n.applyConfChange(cc, index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(4, 0, 11)
+	add(5, 2, 12)
+	seedOf := func(ms []member, id uint64) bool {
+		for _, m := range ms {
+			if m.id == id {
+				return m.seed
+			}
+		}
+		t.Fatalf("no member %d", id)
+		return false
+	}
+	if !seedOf(n.members, 4) || seedOf(n.members, 5) {
+		t.Fatalf("member 4, of no origin, marked %v; member 5, a client's add, marked %v; want true and false", seedOf(n.members, 4), seedOf(n.members, 5))
+	}
+	b := n.encodeMembers(nil)
+	cm, err := (&ckptReader{r: bufio.NewReader(bytes.NewReader(b))}).readMembers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !seedOf(cm.members, 4) || seedOf(cm.members, 5) {
+		t.Fatalf("read back from a checkpoint: member 4 marked %v, member 5 %v", seedOf(cm.members, 4), seedOf(cm.members, 5))
+	}
+	a := appendAnnouncement(&member{id: 5, format: baseFormat, run: 2}, n.formatEpoch)
+	a = appendVarintField(a, fieldSeed, 1)
+	if err := n.applyMemberAttrs(a, 13); err != nil {
+		t.Fatal(err)
+	}
+	if seedOf(n.members, 5) {
+		t.Fatal("member 5's announcement marked it as of the bootstrap")
 	}
 }
 
