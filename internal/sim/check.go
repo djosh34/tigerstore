@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/core"
@@ -39,6 +42,18 @@ func (s *Sim) checkLive(res *Result) error {
 		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3) {
 			// The node was fenced for good; a real client moves on to
 			// another endpoint.
+			continue
+		}
+		if r.Err != nil && refusedDial(r) && s.nodes[r.Node].downForFaultAt(r.Call) {
+			// The node was down for a fault it met, damage it found or its
+			// fence, and had not started again: no process answered
+			// (#995).
+			continue
+		}
+		if cutOff(r.Err) && s.nodes[r.Node].cutOffDuring(r.Call, r.Return) {
+			// It was in flight when the node's process ended at its
+			// fence, or stopped on damage it found, whether an operator
+			// replaced the node since or not (#965, #989).
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -480,6 +495,67 @@ const (
 	busyRun     = 3
 	busyShare   = 0.05
 )
+
+// cutOff reports whether err is how a call in flight ends when its
+// node's process does: lost, reset, or a Canceled or Unavailable status
+// the client's transport gave, as the simulator cancels the process's
+// calls, closes its connection and resets its transport when Run
+// returns, in any order (#965, #989). A status whose message is etcd's
+// ("etcdserver: ...") is wl's own answer, which the process gave before
+// it ended, and is not a cut-off. The clients cancel none of their own.
+func cutOff(err error) bool {
+	if errors.Is(err, errConnLost) || errors.Is(err, errReset) {
+		return true
+	}
+	st, ok := status.FromError(err)
+	if !ok || strings.HasPrefix(st.Message(), "etcdserver: ") {
+		return false
+	}
+	return st.Code() == codes.Canceled || st.Code() == codes.Unavailable
+}
+
+// refusedDial reports whether call r was refused a connection, so that
+// no process answered it: the direct clients' refusal, or a clientv3
+// call's dial refused before it sent anything (unsentDialError). Any
+// other clientv3 error, an answer included, came from a process it
+// reached: clientv3 waits for a connection.
+func refusedDial(r *Record) bool {
+	if errors.Is(r.Err, errConnRefused) {
+		return true
+	}
+	var unsent *unsentDialError
+	return r.v3 && errors.As(r.Err, &unsent)
+}
+
+// downForFault opens a span of node n's being down for a fault at t,
+// unless one is open already (faultDowns).
+func (n *node) downForFault(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		return
+	}
+	n.faultDowns = append(n.faultDowns, [2]int64{t, math.MaxInt64})
+}
+
+// upAgain closes node n's open span of being down for a fault at t, as
+// it, or its replacement, starts again.
+func (n *node) upAgain(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		n.faultDowns[k-1][1] = t
+	}
+}
+
+// downForFaultAt reports whether node n was down for a fault at t.
+func (n *node) downForFaultAt(t int64) bool {
+	return slices.ContainsFunc(n.faultDowns, func(w [2]int64) bool { return t >= w[0] && t < w[1] })
+}
+
+// cutOffDuring reports whether node n's process was cut off by a fault
+// while a call from call to ret was in flight: fenced, or stopped on
+// damage it found, after the call began and by the time it returned.
+func (n *node) cutOffDuring(call, ret int64) bool {
+	in := func(t int64) bool { return call < t && t <= ret }
+	return slices.ContainsFunc(n.fences, in) || slices.ContainsFunc(n.damageStops, in)
+}
 
 func isRejection(err error) bool {
 	return errors.Is(err, rpctypes.ErrGRPCCompacted) || errors.Is(err, rpctypes.ErrGRPCFutureRev) ||

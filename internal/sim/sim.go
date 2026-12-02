@@ -546,6 +546,17 @@ type node struct {
 	// operator replaces it (replace), after which it joins the cluster
 	// as a new member.
 	corrupted, fenced, joins bool
+	// fences are the times the node was fenced, and damageStops those its
+	// process stopped on damage it found (a value or record that does not
+	// check), both kept when an operator replaces it: a call in flight at
+	// one was cut off by the fault, not refused by a sound node (checkLive,
+	// #965, #989).
+	fences, damageStops []int64
+	// faultDowns are the spans the node was down for a fault it met: from
+	// a damage stop or a fence until it, or its replacement, started
+	// again, the last open until then. Kept when an operator replaces it:
+	// a call refused in one found no process to answer (#995).
+	faultDowns [][2]int64
 	// catchUp, for a member an operator added in a fenced node's place,
 	// is the entry it must apply before the end of stalls[catchUpWin] is
 	// set, 0 once it did.
@@ -670,6 +681,10 @@ type Sim struct {
 	end       chan struct{}
 	ended     bool
 	wg, procs sync.WaitGroup
+	// stuckRun is set once a start found a node's last process had not
+	// returned from Run within runEndLimit (ran): the shutdown then waits
+	// for the processes no longer than that.
+	stuckRun bool
 
 	healAt, stopAt, endAt int64
 	// wallStacks is every goroutine's stack when the run passed its limit
@@ -1079,7 +1094,9 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		if err != nil {
 			// A failed formation is the run's failure, with its report.
 			res := &Result{Clients: cfg.Clients + cfg.V3Clients, nodes: f.nodes, Report: f.report()}
-			f.shutdown()
+			if se := f.shutdown(); se != nil {
+				err = errors.Join(err, se)
+			}
 			// Every goroutine of the formation has ended.
 			res.Stats, res.Trace, res.stacks = f.stats, f.trace, f.wallStacks
 			err = fmt.Errorf("forming the cluster: %w", err)
@@ -1088,7 +1105,13 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 			}
 			return res, err
 		}
-		f.shutdown()
+		if se := f.shutdown(); se != nil {
+			// A process of the formation that never returned would run on
+			// the disks the run starts from.
+			res := &Result{Clients: cfg.Clients + cfg.V3Clients, nodes: f.nodes, Report: f.report()}
+			res.Stats, res.Trace, res.stacks = f.stats, f.trace, f.wallStacks
+			return res, fmt.Errorf("forming the cluster: %w", se)
+		}
 	}
 	s, err := newSimFrom(cfg, f)
 	if err != nil {
@@ -1159,10 +1182,13 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		err = inspect(s)
 	}
 	res.Report = s.report()
-	s.shutdown()
+	se := s.shutdown()
 	res.Trace = s.trace
 	if err == nil {
 		err = s.failure()
+	}
+	if se != nil && !errors.Is(err, se) {
+		err = errors.Join(err, se)
 	}
 	if s.pages != nil {
 		res.Stats.KeptPages = s.pages.puts
@@ -2106,7 +2132,7 @@ func (s *Sim) start(n *node) error {
 	wait := s.rng.Int64N(TickTime)
 	ran := n.ran
 	s.mu.Unlock()
-	if !s.sleep(wait) || !s.ran(ran) {
+	if !s.sleep(wait) || !s.ran(n, ran) {
 		s.mu.Lock()
 		n.starting = false
 		s.mu.Unlock()
@@ -2130,20 +2156,47 @@ func (s *Sim) start(n *node) error {
 	return nil
 }
 
-// ran waits for a node's last process to return from its Run, if it had
-// one: nothing of it then runs on the disk the next one starts from. It
-// reports false if the run ended meanwhile.
-func (s *Sim) ran(ran <-chan struct{}) bool {
+// ran waits for node n's last process to return from its Run, if it had
+// one: nothing of it then runs on the disk the next one starts from. A
+// wait shows in the trace, and one past runEndLimit fails the run, which
+// names the node, rather than a check later on the node left down (#945).
+// It reports false if the run ended or failed meanwhile.
+func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 	if ran == nil {
 		return true
 	}
 	select {
 	case <-ran:
 		return true
+	default:
+	}
+	s.mu.Lock()
+	s.tracef("node %d: its start waits for its last process to end", n.id)
+	from := s.now()
+	s.mu.Unlock()
+	t := time.NewTimer(time.Duration(runEndLimit))
+	defer t.Stop()
+	select {
+	case <-ran:
+		s.mu.Lock()
+		s.tracef("node %d: its last process ended, %s after its start began to wait", n.id, seconds(s.now()-from))
+		s.mu.Unlock()
+		return true
+	case <-t.C:
+		s.mu.Lock()
+		s.fail("node %d: its last process did not return from Run within %s, so the node cannot start again", n.id, seconds(runEndLimit))
+		s.stuckRun = true
+		s.mu.Unlock()
+		return false
 	case <-s.end:
 		return false
 	}
 }
+
+// runEndLimit is how long a start waits for the node's last process to
+// return from its Run: its stop ends what it started, and the simulator
+// cut its network, so seconds are already far past what one takes.
+const runEndLimit = 30 * Second
 
 // refusesDamage reports whether err is recovery refusing a log it read
 // damaged, or a wl node's checkpoint. A segment's header has no checksum of its own, so damage to its
@@ -2206,6 +2259,8 @@ func (s *Sim) exited(p *proc, err error) {
 		// end, it stays down, as an operator would replace its disk, and
 		// the checks at the end leave it out.
 		s.stats.RotStops++
+		n.damageStops = append(n.damageStops, s.now())
+		n.downForFault(s.now())
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
 			s.crash(n)
@@ -2217,6 +2272,8 @@ func (s *Sim) exited(p *proc, err error) {
 		// failed fetch, and recovery found the damage and ended the
 		// process, as a start on this disk refuses it. The restart
 		// fences it.
+		n.damageStops = append(n.damageStops, s.now())
+		n.downForFault(s.now())
 		s.stopNode(n)
 	case s.cfg.Membership && (core.FailureOf(err) == core.Leave || errors.Is(err, wl.ErrRemoved)):
 		if w := &s.membership; n.id == w.id && errors.Is(err, wl.ErrRemoved) {
@@ -2817,16 +2874,67 @@ func (s *Sim) thaw() {
 }
 
 // shutdown ends the run: every process goes down and every goroutine of
-// the run ends.
-func (s *Sim) shutdown() {
+// the run ends. It returns the error naming each node whose last process
+// did not return from Run, nil if every one did.
+func (s *Sim) shutdown() error {
 	s.mu.Lock()
 	s.stop()
 	for _, n := range s.nodes {
 		s.down(n)
 	}
+	bounded := s.stuckRun
 	s.mu.Unlock()
-	s.wg.Wait()
-	s.procs.Wait()
+	if !bounded {
+		// No start found a stuck process: the shutdown waits as before,
+		// with no goroutine or timer of its own. Bounded on every run, its
+		// goroutine and timer moved the run's scheduling, and seed 483 of
+		// TestScenarios failed (#978's ruling (a)). A process stuck with
+		// no start having waited the full limit for it holds the shutdown,
+		// as before: the test's own timeout ends it, naming no node.
+		s.wg.Wait()
+		s.procs.Wait()
+		return nil
+	}
+	// A start found a process stuck (ran): every goroutine and process is
+	// waited for no longer than a start would wait for one (runEndLimit),
+	// each node whose last process did not return from Run is named in the
+	// trace and in the run's failure, and the error naming them is
+	// returned, for the callers that read no failure of the run. Waited
+	// for with no bound, the stuck process held the shutdown, and the
+	// failure, for good (#978's reviews).
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		s.procs.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(time.Duration(runEndLimit)):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var stuck []error
+	for _, n := range s.nodes {
+		if n.ran == nil {
+			continue
+		}
+		select {
+		case <-n.ran:
+		default:
+			e := fmt.Errorf("node %d: its last process did not return from Run within %s of the run's shutdown", n.id, seconds(runEndLimit))
+			s.tracef("%v", e)
+			stuck = append(stuck, e)
+		}
+	}
+	if len(stuck) == 0 {
+		stuck = append(stuck, fmt.Errorf("the run's goroutines did not end within %s of its shutdown", seconds(runEndLimit)))
+		s.tracef("%v", stuck[0])
+	}
+	err := errors.Join(stuck...)
+	s.fail("%w", err)
+	return err
 }
 
 // applied is the index p's node applied.
