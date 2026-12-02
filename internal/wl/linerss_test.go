@@ -119,15 +119,15 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	// New keys, until the key cap refuses each client.
 	var wg sync.WaitGroup
 	var keys atomic.Int64
+	// The puts sent again after a too-many-requests refusal (putBusy).
+	var retries atomic.Int64
 	for g := range 32 {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil; i++ {
-				_, err := cli.Put(ctx, key(g, i), value)
+				err := putBusy(ctx, cli, key(g, i), value, &retries)
 				switch {
 				case err == nil:
 					keys.Add(1)
-				case busy(err):
-					i--
 				case errors.Is(err, rpctypes.ErrNoSpace):
 					return
 				default:
@@ -149,12 +149,10 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	for g := range 32 {
 		wg.Go(func() {
 			for i := 0; ctx.Err() == nil && tables.Load() < alarmLine.Load(); i++ {
-				_, err := cli.Put(ctx, key(g, i%1000), value)
+				err := putBusy(ctx, cli, key(g, i%1000), value, &retries)
 				switch {
 				case err == nil:
 					updates.Add(1)
-				case busy(err):
-					i--
 				case errors.Is(err, rpctypes.ErrNoSpace):
 					return
 				default:
@@ -221,14 +219,14 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 		ballast, held = append(ballast, b), held+step
 		runtime.GC()
 		for i := range 8 {
-			putOrRead(ctx, t, cli, key(i%32, i), value)
+			putOrRead(ctx, t, cli, key(i%32, i), value, &retries)
 		}
 		time.Sleep(120 * time.Millisecond)
 	}
 	var most, anon, file, goMapped, goObjects int64
 	deadline := time.Now().Add(20 * time.Second)
 	for i := 0; time.Now().Before(deadline); i++ {
-		putOrRead(ctx, t, cli, key(i%32, i%1000), value)
+		putOrRead(ctx, t, cli, key(i%32, i%1000), value, &retries)
 		if a, f := rssParts(t); time.Until(deadline) < 10*time.Second && a > anon {
 			anon, file, most = a, f, residentBytes()
 			s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}}
@@ -240,6 +238,7 @@ func lineRSSChild(t *testing.T, key func(g, i int) string) {
 	runtime.KeepAlive(ballast)
 	t.Logf("budget %d MiB: %d keys to the cap (tables %d MiB), %d updates to the alarm's line, tables reached %d of the alarm's line %d (the line %d); buffers at their worst: %d MiB mapped (the rings and stage resident %d MiB, the test's %d MiB), %d MiB more on Go's heap; Go's live heap %d MiB, the slab's top %d MiB and limit %d MiB; the most anonymous resident %d KiB (%+d KiB from the budget), of it Go's runtime %d MiB (objects %d MiB); file-backed resident %d MiB, %d MiB resident in all",
 		lineRSSBudget>>20, keys.Load(), atCap>>20, updates.Load(), filled, alarmLine.Load(), line.Load(), mapped>>20, ringsResident>>20, int64(len(mem))>>20, heap>>20, goLive.Load()>>20, slabTop.Load()>>20, slabLimit.Load()>>20, anon>>10, (anon-lineRSSBudget)>>10, goMapped>>20, goObjects>>20, file>>20, most>>20)
+	t.Logf("the fill's puts were refused as too many requests and sent again %d times", retries.Load())
 	// Admission refuses an update whose growth, with the 32 clients'
 	// updates in flight, would pass the alarm's line (tablesFull), and the
 	// alarm, raised once the next update would pass it (the ruling (a) on
@@ -307,12 +306,9 @@ func rssParts(t *testing.T) (anon, file int64) {
 // putOrRead puts key, or, once the tables' alarm refuses puts with
 // NOSPACE (#1038), reads it, which builds its record in the slab as the
 // put kept it there: the node keeps working its slab at its worst.
-func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, value string) {
+func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, value string, retries *atomic.Int64) {
 	t.Helper()
-	_, err := cli.Put(ctx, key, value)
-	for busy(err) && ctx.Err() == nil {
-		_, err = cli.Put(ctx, key, value)
-	}
+	err := putBusy(ctx, cli, key, value, retries)
 	if errors.Is(err, rpctypes.ErrNoSpace) {
 		_, err = cli.Get(ctx, key)
 	}
@@ -321,15 +317,28 @@ func putOrRead(ctx context.Context, t *testing.T, cli *clientv3.Client, key, val
 	}
 }
 
-// busy reports whether err is etcd's too-many-requests refusal, which a
-// client sends again after a moment, as etcd's clients do: #1039 answers
-// so a write past its member's share in flight, or behind an apply lag.
-// The node test's 32 clients filling a node of one met it (#1039's merge
-// with main).
-func busy(err error) bool {
-	if errors.Is(err, rpctypes.ErrTooManyRequests) {
+// busyFor is how long putBusy sends a write again after etcd's
+// too-many-requests refusal before it fails.
+const busyFor = 5 * time.Second
+
+// putBusy puts key, and sends it again after etcd's too-many-requests
+// refusal, as etcd's clients do, counting each time in retries: #1039
+// answers so a write past its member's share in flight, or behind an apply
+// lag, and the node test's 32 clients filling a node of one met it
+// (#1039's merge with main). A refusal that does not clear within busyFor
+// fails the put with its count, so the retry cannot hide one that never
+// clears (the manager's condition on #1039).
+func putBusy(ctx context.Context, cli *clientv3.Client, key, value string, retries *atomic.Int64) error {
+	deadline := time.Now().Add(busyFor)
+	for n := 0; ; n++ {
+		_, err := cli.Put(ctx, key, value)
+		if !errors.Is(err, rpctypes.ErrTooManyRequests) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s refused as too many requests %d times over %v: %w", key, n+1, busyFor, err)
+		}
+		retries.Add(1)
 		time.Sleep(time.Millisecond)
-		return true
 	}
-	return false
 }
