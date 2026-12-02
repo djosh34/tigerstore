@@ -791,23 +791,63 @@ func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
 	return now.Sub(q.out) < electionTicks*tickEvery
 }
 
-// queue notes append m, just put in p's buffer (queued).
+// queue notes append m, just put in p's buffer (queued). One that goes on
+// from the last queued extends them; one that sends again some of them,
+// as Raft's resend from a probe's index, goes with them too, its end noted
+// among their bounds; any other starts them anew.
 func (p *peerOut) queue(m *pb.Message, carry bool) {
 	ents := m.GetEntries()
+	last := ents[len(ents)-1].GetIndex()
 	q := &p.queued
-	if q.last == 0 || m.GetTerm() != q.term || m.GetIndex() != q.last {
-		*q = queued{term: m.GetTerm(), prev: m.GetIndex(), carry: true}
+	switch {
+	case q.last == 0 || m.GetTerm() != q.term || m.GetIndex() < q.prev || m.GetIndex() > q.last:
+		q.reset()
+		q.term, q.prev, q.carry = m.GetTerm(), m.GetIndex(), carry
+	case m.GetIndex() != q.last:
+		q.carry = carry
+	default:
+		q.carry = q.carry && carry
 	}
-	q.last, q.carry, q.out = ents[len(ents)-1].GetIndex(), q.carry && carry, time.Time{}
+	q.last, q.out = max(q.last, last), time.Time{}
+	q.bounds = append(q.bounds, last)
 	q.end = p.written + uint64(len(p.out)-p.ow)
 }
 
-// answered notes the follower's answer m to an append sent on p: a
-// rejection, or an answer that it holds the queued appends, ends them.
+// answered notes the follower's answer m to an append sent on p. A
+// rejection, or an answer that it holds the queued appends, ends them. So
+// does one inside an append, not at the end of one: the follower kept
+// only that much of it, as one with no room trims it (followerDrops), and
+// the rest is not on its way. Held as in flight, Raft's resend of it
+// waited an election timeout (#960's Astra review). An answer at an
+// append's end leaves those after it, still on their way. An answer at an
+// append's end of a trimmed one looks the same, and its resend waits the
+// timeout (holds).
 func (p *peerOut) answered(m *pb.Message) {
-	if m.GetReject() || m.GetIndex() >= p.queued.last {
-		p.queued = queued{}
+	q := &p.queued
+	if q.last == 0 {
+		return
 	}
+	i := m.GetIndex()
+	if m.GetReject() || i >= q.last || i > q.prev && !slices.Contains(q.bounds, i) {
+		q.reset()
+		return
+	}
+	q.bounds = slices.DeleteFunc(q.bounds, func(b uint64) bool { return b <= i })
+}
+
+// reset forgets the queued appends, keeping the bounds' room: an append
+// sent to a peer allocates nothing (TestLargePeerMessagesKeepTheirSendBuffer).
+func (q *queued) reset() {
+	b := q.bounds[:0]
+	*q = queued{bounds: b}
+}
+
+// olderAnswer reports whether m, an answer to an append, is from a term
+// before the appends queued on p: Raft ignores it, and so do they and the
+// lanes. Taken as a rejection, a delayed one let a copy of an append
+// still in the buffer go again (#960's Astra review).
+func (p *peerOut) olderAnswer(m *pb.Message) bool {
+	return p.queued.last != 0 && m.GetTerm() < p.queued.term
 }
 
 // onBeats reports whether m goes on its peer's connection of heartbeats
@@ -858,9 +898,16 @@ func waitsBehindHeld(f []byte) bool {
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	t := m.GetType()
 	if t == pb.MsgAppResp {
-		if o := n.peersOut[p.from]; o != nil {
-			o.appSince = time.Time{}
+		// The appends' lane is answered once none of the appends sent is
+		// left unanswered: Raft's resend of the rest after a partial
+		// answer is held (holds), and with no other append sent, no
+		// append marked the lane again. The next heartbeat went behind
+		// the rest's bytes (#960's Astra review).
+		if o := n.peersOut[p.from]; o != nil && !o.olderAnswer(m) {
 			o.answered(m)
+			if o.queued.last == 0 {
+				o.appSince = time.Time{}
+			}
 		}
 	}
 	if t == pb.MsgHeartbeat && p.beat != n.beatAsked[p.from] {

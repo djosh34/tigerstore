@@ -83,3 +83,86 @@ func TestAHeartbeatPassesMessagesHeldBeforeIt(t *testing.T) {
 		}
 	}
 }
+
+// appendTo is an append to peer 2 at term, after index prev, of the
+// entries from prev+1 to last.
+func appendTo(term, prev, last uint64) *pb.Message {
+	m := &pb.Message{Type: pb.MsgApp.Enum(), To: new(uint64(2)), Term: new(term), Index: new(prev)}
+	for i := prev + 1; i <= last; i++ {
+		m.Entries = append(m.Entries, &pb.Entry{Index: new(i), Term: new(term)})
+	}
+	return m
+}
+
+// appAnswer is peer 2's answer to an append at term, up to index.
+func appAnswer(term, index uint64, reject bool) *pb.Message {
+	return &pb.Message{Type: pb.MsgAppResp.Enum(), From: new(uint64(2)), Term: new(term), Index: new(index), Reject: new(reject)}
+}
+
+// heldLane is a node and its peer 2 for the held appends' tests: sent(m)
+// puts append m in the peer's buffer, as sendPeer does when it goes.
+func heldLane(t *testing.T) (*node, *peerOut, func(m *pb.Message)) {
+	t.Helper()
+	n, _ := testNode(t)
+	n.now = time.Now()
+	p := &peerOut{peer: 2}
+	n.peersOut = map[uint64]*peerOut{2: p}
+	sent := func(m *pb.Message) {
+		if p.holds(m, false, n.now) {
+			t.Fatalf("an append after %d to %d was held", m.GetIndex(), m.GetEntries()[len(m.GetEntries())-1].GetIndex())
+		}
+		p.out = append(p.out, make([]byte, 100)...)
+		if p.appSince.IsZero() {
+			p.appSince = n.now.Add(-tickEvery)
+		}
+		p.queue(m, false)
+	}
+	return n, p, sent
+}
+
+// An answer to the first of two appends still on their way keeps the
+// heartbeats off the appends' connection: Raft resends the rest, which is
+// held, and with nothing else sent no append marked the lane again. The
+// next heartbeat went behind the second append's bytes (#960's Astra
+// review).
+func TestAPartialAnswerKeepsTheHeartbeatsOffTheAppends(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 2)) // A
+	sent(appendTo(2, 1, 3)) // A and B, as Raft sends at a heartbeat answer
+	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
+	if !p.holds(appendTo(2, 2, 3), false, n.now) {
+		t.Fatal("with A and B still in the buffer, a resend of B was not held")
+	}
+	if !n.onBeats(&pb.Message{Type: pb.MsgHeartbeat.Enum(), To: new(uint64(2))}, p) {
+		t.Fatal("with B unanswered and its resend held, a heartbeat goes behind it on the appends' connection")
+	}
+}
+
+// An answer inside an append that left the buffer means the follower kept
+// only that much of it, as one with no room trims it (followerDrops): the
+// rest is not on its way, and Raft's resend of it goes at once (#960's
+// Astra review). Held, it waited an election timeout.
+func TestAnAnswerInsideAnAppendLetsItsRestGo(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(2, 1, 3)) // A and B in one append
+	p.written = uint64(len(p.out))
+	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 2, false))
+	if p.holds(appendTo(2, 2, 3), false, n.now) {
+		t.Fatal("the follower kept A of an append of A and B, and the resend of B was held")
+	}
+}
+
+// An answer from an earlier term, delayed, ends nothing: Raft ignores it,
+// and taken as a rejection it let a copy of the append still in the
+// buffer go again (#960's Astra review).
+func TestAnOlderTermsAnswerEndsNoHeldAppend(t *testing.T) {
+	n, p, sent := heldLane(t)
+	sent(appendTo(3, 1, 3))
+	n.noteLanes(&peerIn{from: 2}, appAnswer(2, 1, true))
+	if !p.holds(appendTo(3, 1, 3), false, n.now) {
+		t.Fatal("a rejection from term 2 ended the appends of term 3 still in the buffer")
+	}
+	if !n.onBeats(&pb.Message{Type: pb.MsgHeartbeat.Enum(), To: new(uint64(2))}, p) {
+		t.Fatal("a rejection from term 2 put the heartbeats back behind term 3's appends")
+	}
+}

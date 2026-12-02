@@ -3,6 +3,7 @@ package sim
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestHeartbeatsPassASlowAppend(t *testing.T) {
 	})
 }
 
-// TestAFollowerOnASlowLinkGetsEachAppendOnce is #770 and #851 in the
+// TestAFollowerOnASlowLinkCatchesUpInTime is #770 and #851 in the
 // small: a follower that stopped comes back 2 MiB behind on a link from
 // its leader of 256 KiB/s, while a client's linearizable reads through
 // the leader run ReadIndex rounds, each a heartbeat it answers on the
@@ -82,8 +83,11 @@ func TestHeartbeatsPassASlowAppend(t *testing.T) {
 // append of 1 MiB again at each answer, and the copies queued behind each
 // other on the slow link: the entries after them came seconds late, as a
 // member that replaced a fenced node stopped applying after healing. The
-// follower must catch up in about the 8 s its entries take on the link.
-func TestAFollowerOnASlowLinkGetsEachAppendOnce(t *testing.T) {
+// follower must catch up in about the 8 s its entries take on the link,
+// while the reads go on: it tests the catch-up's time, not that each
+// append goes once, which a small copy could fit in (#960's Astra
+// review); internal/wl's lanes tests hold the copies back.
+func TestAFollowerOnASlowLinkCatchesUpInTime(t *testing.T) {
 	if simrun.Drive(t, 770) {
 		return
 	}
@@ -135,8 +139,12 @@ func TestAFollowerOnASlowLinkGetsEachAppendOnce(t *testing.T) {
 		l.netemUntil = s.now() + 120*Second
 		want := leader.proc.wl.applied
 		s.mu.Unlock()
+		// The linearizable reads run ReadIndex rounds on the leader, each a
+		// heartbeat the follower answers: Raft's resends of its probe came
+		// at those answers. A read may time out as the leader waits on the
+		// follower; the test needs reads to go on, and counts both.
 		stop := make(chan struct{})
-		defer close(stop)
+		var reads, failed atomic.Int64
 		go func() {
 			for {
 				select {
@@ -145,10 +153,15 @@ func TestAFollowerOnASlowLinkGetsEachAppendOnce(t *testing.T) {
 				default:
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_, _ = s.callWL(leader.proc, &pb.RangeRequest{Key: []byte("k00")}, ctx)
+				if _, err := s.callWL(leader.proc, &pb.RangeRequest{Key: []byte("k00")}, ctx); err != nil {
+					failed.Add(1)
+				} else {
+					reads.Add(1)
+				}
 				cancel()
 			}
 		}()
+		defer close(stop)
 		begin := s.now()
 		if err := s.start(behind); err != nil {
 			t.Fatal(err)
@@ -165,7 +178,10 @@ func TestAFollowerOnASlowLinkGetsEachAppendOnce(t *testing.T) {
 			d := s.now() - begin
 			s.mu.Unlock()
 			if got >= int64(want) {
-				t.Logf("node %d applied to %d in %s", behind.id, got, seconds(d))
+				t.Logf("node %d applied to %d in %s, with %d reads on the leader done and %d failed", behind.id, got, seconds(d), reads.Load(), failed.Load())
+				if reads.Load() == 0 {
+					t.Fatal("no read was done on the leader: no ReadIndex round ran while the follower caught up")
+				}
 				return
 			}
 			if d > limit {

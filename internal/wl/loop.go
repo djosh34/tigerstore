@@ -41,11 +41,13 @@ type peerOut struct {
 // not answered yet: the index before their first entry, their last
 // entry, where the last one's bytes end, counted as sock.written counts,
 // when they were all seen written, and whether each carried the batches
-// it would name.
+// it would name. bounds are the last entries of each, where an answer
+// ends an append whole.
 type queued struct {
 	term, prev, last, end uint64
 	out                   time.Time
 	carry                 bool
+	bounds                []uint64
 }
 
 type peerIn struct {
