@@ -60,7 +60,7 @@ func TestAStuckRunsFailureReachesTheCaller(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() {
-			s.shutdown()
+			_ = s.shutdown() // the test checks the failure itself
 			close(done)
 		}()
 		select {
@@ -99,7 +99,7 @@ func TestAStuckRunWithNoStartWaitingFailsAtTheShutdown(t *testing.T) {
 		})
 		done := make(chan struct{})
 		go func() {
-			s.shutdown()
+			_ = s.shutdown() // the test checks the failure itself
 			close(done)
 		}()
 		select {
@@ -112,6 +112,62 @@ func TestAStuckRunWithNoStartWaitingFailsAtTheShutdown(t *testing.T) {
 		close(stuck)
 		if err := s.failure(); err == nil || !strings.Contains(err.Error(), "node 1: its last process did not return from Run") {
 			t.Fatalf("the run's failure after its shutdown: %v; want it to name node 1's process", err)
+		}
+	})
+}
+
+// stuckProcs gives each of nodes a last process that never returns from
+// Run until release is called.
+func stuckProcs(s *Sim, nodes ...*node) (release func()) {
+	stuck := make(chan struct{})
+	for _, n := range nodes {
+		ran := make(chan struct{})
+		n.ran = ran
+		s.procs.Go(func() {
+			<-stuck
+			close(ran)
+		})
+	}
+	return func() { close(stuck) }
+}
+
+// The shutdown names every node whose last process did not return, not
+// only the first: s.fail keeps one failure (#978's re-check).
+func TestTheShutdownNamesEveryStuckNode(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		s, err := newSim(DefaultConfig(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := stuckProcs(s, s.nodes[0], s.nodes[2])
+		_ = s.shutdown() // the test checks the failure itself
+		release()
+		err = s.failure()
+		for _, id := range []string{"node 1:", "node 3:"} {
+			if err == nil || !strings.Contains(err.Error(), id+" its last process did not return from Run") {
+				t.Fatalf("the run's failure after its shutdown: %v; want it to name %s process", err, strings.TrimSuffix(id, ":")+"'s")
+			}
+		}
+	})
+}
+
+// A run that failed already still shows, in its trace, the node whose
+// last process did not return at its shutdown: the first failure is
+// kept, and the stuck process was left unsaid (#978's re-check).
+func TestAFailedRunsShutdownStillShowsAStuckNode(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		s, err := newSim(DefaultConfig(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.fail("an earlier failure")
+		s.mu.Unlock()
+		release := stuckProcs(s, s.nodes[1])
+		_ = s.shutdown() // the test checks the failure itself
+		release()
+		if trace := strings.Join(s.trace, "\n"); !strings.Contains(trace, "node 2: its last process did not return from Run") {
+			t.Fatalf("after a failed run's shutdown with node 2 stuck, the trace does not name it:\n%s", trace)
 		}
 	})
 }

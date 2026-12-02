@@ -176,7 +176,11 @@ func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.shutdown()
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
 		for _, n := range s.nodes {
 			if err := s.start(n); err != nil {
 				t.Fatal(err)
@@ -218,7 +222,11 @@ func TestADamageStopRecordsItsTimeAndTheDownSpan(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.shutdown()
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
 		for _, n := range s.nodes {
 			if err := s.start(n); err != nil {
 				t.Fatal(err)
