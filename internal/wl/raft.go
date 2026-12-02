@@ -681,7 +681,13 @@ func (n *node) sendPeer(m *pb.Message) {
 	}
 	to := m.GetTo()
 	carry := time.Now().Before(n.carryUntil[to])
+	last := uint64(0)
+	if es := m.GetEntries(); len(es) > 0 {
+		last = es[len(es)-1].GetIndex()
+	}
+	n.logf("DIAG send %v %d->%d term=%d prev=%d last=%d commit=%d beat=%v carry=%v q=%d..%d written=%d end=%d age=%v", m.GetType(), m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), last, m.GetCommit(), p == n.beatsOut[m.GetTo()], carry, p.queued.prev, p.queued.last, p.written, p.queued.end, n.now.Sub(p.appSince))
 	if p.holds(m, carry, n.now) {
+		n.logf("DIAG HOLD %d->%d term=%d prev=%d last=%d", m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), last)
 		return
 	}
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
@@ -896,6 +902,7 @@ func waitsBehindHeld(f []byte) bool {
 // noteLanes notes, of a message from p, what onBeats needs: an answer to
 // the appends sent to its peer, or the connection a heartbeat came on.
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
+	n.logf("DIAG recv %v %d->%d term=%d prev=%d count=%d commit=%d reject=%v beat=%v", m.GetType(), m.GetFrom(), m.GetTo(), m.GetTerm(), m.GetIndex(), len(m.GetEntries()), m.GetCommit(), m.GetReject(), p.beat)
 	t := m.GetType()
 	if t == pb.MsgAppResp {
 		// An answer starts the appends' tick again, from now, while

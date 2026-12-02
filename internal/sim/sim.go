@@ -665,6 +665,7 @@ type Sim struct {
 	clientLinks [][2]link
 	net         network
 	trace       []string
+	diag        []string
 	// end is closed when the run ends. wg counts the run's goroutines
 	// but the processes', which procs counts.
 	end       chan struct{}
@@ -990,6 +991,7 @@ type Result struct {
 	// Trace is what the run did, last of all, and Report how it left each
 	// node, for a failure's report.
 	Trace  []string
+	diag   []string
 	Report string
 	// grayNode is the index of the last gray node, for tests.
 	grayNode int
@@ -1161,6 +1163,7 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 	res.Report = s.report()
 	s.shutdown()
 	res.Trace = s.trace
+	res.diag = s.diag
 	if err == nil {
 		err = s.failure()
 	}
@@ -2085,7 +2088,14 @@ func (n *node) paused() int64 {
 func (s *Sim) logf(n *node, format string, args ...any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tracef("node %d: %s", n.id, fmt.Sprintf(format, args...))
+	line := fmt.Sprintf(format, args...)
+	if strings.HasPrefix(line, "DIAG ") {
+		if s.now() < 51*Second {
+			s.diag = append(s.diag, fmt.Sprintf("%9.3f ms node %d: %s", float64(s.now())/float64(Millisecond), n.id, line))
+		}
+		return
+	}
+	s.tracef("node %d: %s", n.id, line)
 }
 
 // start starts a process on n from its disk, as a process start does.

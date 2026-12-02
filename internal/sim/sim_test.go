@@ -70,6 +70,7 @@ func runWith(t *testing.T, cfg Config, inspect func(*Sim) error) (*Result, error
 	simrun.BubbleFor(t, time.Duration(cfg.length())+time.Hour, func(*testing.T) { res, err = runInspect(cfg, inspect) })
 	if res != nil {
 		t.Logf("DIAG full trace:\n%s", strings.Join(res.Trace, "\n"))
+		t.Logf("DIAG peer trace:\n%s", strings.Join(res.diag, "\n"))
 		for _, r := range res.History {
 			if r.Client == 5 && r.Call >= 47*Second && r.Call < 48*Second {
 				t.Logf("DIAG client=%d nodeIndex=%d call=%d return=%d request=%v error=%v", r.Client, r.Node, r.Call, r.Return, r.req, r.Err)
