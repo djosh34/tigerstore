@@ -1120,8 +1120,16 @@ func (l *loop) closeClient(idx int, err error) {
 }
 
 // run turns the loop until the node fails.
-func (l *loop) run() error {
+func (l *loop) run() (runErr error) {
 	n := l.n
+	defer func() {
+		if o := n.peersOut[1]; o != nil {
+			n.logf("DIAG run-exit err=%v to1 buffered=%d written=%d", runErr, len(o.out)-o.ow, o.written)
+		}
+		if o := n.peersOut[3]; o != nil {
+			n.logf("DIAG run-exit err=%v to3 buffered=%d written=%d", runErr, len(o.out)-o.ow, o.written)
+		}
+	}()
 	n.sys.lockOSThread()
 	if n.sys.watchesLoop() {
 		l.watch.tid, l.watch.goid = n.sys.gettid(), goid()

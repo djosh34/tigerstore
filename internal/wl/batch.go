@@ -223,6 +223,7 @@ func (n *node) expireProposals() {
 		if f.seq != p.seq {
 			continue
 		}
+		n.logf("DIAG expire origin=%d seq=%d handles=%d age=%v", n.id, p.seq, len(f.handles), n.now.Sub(p.at))
 		for _, h := range f.handles {
 			n.replyErrorH(h, codeUnavailable, msgTimeout)
 		}

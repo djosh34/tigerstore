@@ -2090,7 +2090,7 @@ func (s *Sim) logf(n *node, format string, args ...any) {
 	defer s.mu.Unlock()
 	line := fmt.Sprintf(format, args...)
 	if strings.HasPrefix(line, "DIAG ") {
-		if s.now() < 51*Second {
+		if s.now() < 51*Second || strings.HasPrefix(line, "DIAG expire ") {
 			s.diag = append(s.diag, fmt.Sprintf("%9.3f ms node %d: %s", float64(s.now())/float64(Millisecond), n.id, line))
 		}
 		return
