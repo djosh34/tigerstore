@@ -390,20 +390,9 @@ func (s *Sim) flipWLRecord(n *node) bool {
 	if len(recs) < 2 {
 		return false
 	}
-	// A ring's log finds damage to a record only once a later sync's mark
-	// claims it durable: before that, it reads as a crash's torn last sync
-	// (wl's logring.go). An idle log syncs a mark alone at its next tick,
-	// so the records no mark claims are those of the last sync until then.
-	pick := len(recs) - 1
-	if slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }) {
-		claimed := slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims
-		pick = 0
-		for pick < len(recs) && recs[pick].Off+recs[pick].Len <= claimed {
-			pick++
-		}
-		if pick == 0 {
-			return false
-		}
+	pick := wlFlippable(d, recs)
+	if pick == 0 {
+		return false
 	}
 	r := recs[s.rng.IntN(pick)]
 	// Any byte but the length's, bytes 4 to 7, which says where the next
@@ -420,6 +409,30 @@ func (s *Sim) flipWLRecord(n *node) bool {
 	k, off := wl.SegmentPlace(r.Off + at)
 	d.FlipDurable(wlSegment(k), int(off))
 	return true
+}
+
+// wlFlippable is how many of recs, a wl node's log's records from where
+// its start reads, from the first on, flipWLRecord may flip: a start must
+// refuse each when flipped. A ring's log finds damage to a record only
+// once a later sync's mark claims it durable: before that, it reads as a
+// crash's torn last sync (wl's logring.go). An idle log syncs a mark alone
+// at its next tick, so the records no mark claims are those of the last
+// sync until then, and with no mark among recs, all of them are: none
+// (#1074's Astra review, as wlSealed). In a log without a ring, all but
+// the last.
+func wlFlippable(d *simfs.Disk, recs []wl.Record) int {
+	if !slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }) {
+		if d.DurableBytes(wlRingMeta) != nil {
+			return 0
+		}
+		return max(len(recs)-1, 0)
+	}
+	claimed := slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims
+	pick := 0
+	for pick < len(recs) && recs[pick].Off+recs[pick].Len <= claimed {
+		pick++
+	}
+	return pick
 }
 
 // logBytes returns a copy of the n bytes of a wl log at offset off.
