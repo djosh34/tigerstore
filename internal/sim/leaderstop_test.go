@@ -175,10 +175,11 @@ func TestANodesLeaderStopSpanClosesWhenItsProcessStops(t *testing.T) {
 		}
 		st.wantSpans(t, func(*node) []leaderStop { return nil })
 		// A witness is frozen in the hold of the lock that stops the
-		// leader, so that no turn of its own closes its span (#1073's Astra
-		// review), and crashed 100 ms later: the crash, not a turn, closes
-		// the span then, at the crash's time, not the stop's (#1073's Opus
-		// review).
+		// leader, and crashed 100 ms later, so that the crash closes its
+		// span, at the crash's time, not the stop's (#1073's reviews). Its
+		// loop holds at its next turn; a turn already under way when it is
+		// frozen still records, and if that turn closes the span the test
+		// fails as showing nothing, not as passing (#1073's Opus re-check).
 		var other *node
 		lst := stopNamed(t, s, theLeader(t, s), rot, mvcc.ErrBadValue, func(st *stopped) {
 			other = st.knew[0]
@@ -446,6 +447,9 @@ func TestAStoppedLeadersRestartLeavesAFollowersSpanOpen(t *testing.T) {
 		// frozen in the same hold of the lock: its loop holds at its next
 		// turn, so that it names the stopped leader through the restart,
 		// however long that takes in the race build (#1073's Astra review).
+		// A turn already under way when it is frozen still records; if that
+		// turn moves it off the stopped leader, the test fails as showing
+		// nothing, not as passing (#1073's Opus re-check).
 		st := stopNamed(t, s, theLeader(t, s), nil, fmt.Errorf("write the log: %w", simfs.ErrIO), func(st *stopped) {
 			witness = st.knew[0]
 			witness.frozen = true
@@ -529,7 +533,6 @@ func TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans(t *testing.T) {
 // on its own run, which it shuts down whatever the test finds (#1073's
 // Opus review).
 func injectedStop(t *testing.T, s *Sim, fault error) {
-	t.Helper()
 	defer func() {
 		if err := s.shutdown(); err != nil {
 			t.Error(err)
