@@ -553,6 +553,10 @@ func (s *Sim) damageWL(n *node, kind damageKind) bool {
 	return damaged
 }
 
+// wlRingMeta is the meta file of a wl node's log ring on its disk (wl's
+// logring.go, ringMeta): its presence says the log is a ring.
+const wlRingMeta = "wal/RING"
+
 // wlPointerFile is a wl node's checkpoint pointer on its disk.
 const wlPointerFile = "ckpt/CURRENT"
 
@@ -573,8 +577,10 @@ func wlPointer(d *simfs.Disk) (wl.Pointer, error) {
 // reads (ptr's) whose every byte is a record a start must find damaged if
 // it is: in a ring's log, below the furthest place a sync's mark claims
 // durable (records past it read as a torn last sync when damaged, wl's
-// logring.go); in a log without marks, two segments before the end of its
-// records. Where files have bytes says nothing in a ring: its segments
+// logring.go), and none if no mark lies past where the start reads from,
+// as a mark claims only the log before it: every record there is the last
+// sync's (#1071); in a log without a ring, two segments before the end of
+// its records. Where files have bytes says nothing in a ring: its segments
 // are formatted whole and made two ahead, and damage past the log's end,
 // which no start reads, failed seed 3231 of TestEachFaultTakesEffect and
 // planted's control of B04a (#751's CI).
@@ -587,10 +593,13 @@ func wlSealed(d *simfs.Disk, ptr wl.Pointer) []string {
 	last := recs[len(recs)-1]
 	end, _ := wl.SegmentPlace(last.Off + last.Len)
 	end -= 2
-	if slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }) {
+	switch marked := slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }); {
+	case marked:
 		claimed := slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims
 		end, _ = wl.SegmentPlace(claimed)
 		end--
+	case d.DurableBytes(wlRingMeta) != nil:
+		return nil
 	}
 	var segs []string
 	for k := ptr.FirstSegment + 1; k <= end; k++ {
