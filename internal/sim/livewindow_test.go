@@ -125,6 +125,38 @@ func TestALaggedFollowerWaitsForTheClientsMovedStop(t *testing.T) {
 		cfg.LiveFrom = 30 * Second
 		res := run(t, cfg)
 		checkers(t, res)
+		if res.Stats.Settles == 0 {
+			t.Fatal("the run ended with no node behind: LagAtEnd held none back, and the test shows nothing (#1004's Opus review)")
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow is #1004's
+// Opus review: the member the membership work added leaves on its removal
+// after healing, and its node, inactive then, moves the rule's start
+// (recovered) as a fence after healing does. The clients must still run
+// the rule's whole window under it.
+func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.Membership = true
+		cfg.Duration = 3 * Second
+		var under, want, stoppedAt, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			stoppedAt, healAt = s.membership.stoppedAt, s.healAt
+			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stoppedAt <= healAt {
+			t.Fatalf("the added member left at %s, healing was at %s: the test shows nothing", seconds(stoppedAt), seconds(healAt))
+		}
+		if under < want {
+			t.Fatalf("the added member left at %s, after healing at %s: the clients ran %s under the rule, want %s", seconds(stoppedAt), seconds(healAt), seconds(under), seconds(want))
+		}
 		return res.Stats
 	}, nil)
 }

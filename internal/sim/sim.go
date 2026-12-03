@@ -2301,6 +2301,7 @@ func (s *Sim) exited(p *proc, err error) {
 		}
 		n.inactive = true
 		s.down(n)
+		s.outAfterHealing()
 	case injected(err):
 		// Only injected faults may fail; the node stops at once and never
 		// retries, as a failed fsync leaves the file in an unknown state.
@@ -2800,18 +2801,35 @@ func (s *Sim) checkRequestedQuorumLoss(atHealing bool) {
 
 // heal ends the faults: every link comes up, half-open links and disk
 // stalls end, and every node that is down starts.
+// markHealed marks the run healed: every link's window grows
+// (conn.window), and the writers and pollers the old one held go on
+// (growWindows). It returns the writers' wakes, for the caller to close
+// after the lock. The lock is held.
+func (s *Sim) markHealed() []chan struct{} {
+	s.healed = true
+	return s.growWindows()
+}
+
+// outAfterHealing extends the clients' run once a node went out for good
+// after healing, fenced or inactive on its removal: the rule's start
+// moves then (recovered), past what healing's extendLiveness saw (#1004's
+// reviews). The lock is held.
+func (s *Sim) outAfterHealing() {
+	if s.healed {
+		s.extendLiveness()
+	}
+}
+
 func (s *Sim) heal() {
 	s.mu.Lock()
-	s.healed = true
+	wakes := s.markHealed()
 	s.tracef("healing")
 	// A node fenced by now moves the rule's start (recovered). A run whose
-	// start did not move keeps its stop (#1004's Astra review).
+	// start did not move by healing keeps its stop (#1004's Astra review);
+	// a node that goes out later moves it then (outAfterHealing).
 	if s.liveFrom() > s.healAt+s.cfg.LiveAfter {
 		s.extendLiveness()
 	}
-	// Every link's window grows now (conn.window): the writers the old
-	// one held go on.
-	wakes := s.growWindows()
 	s.checkRequestedQuorumLoss(true)
 	if s.err != nil {
 		s.mu.Unlock()

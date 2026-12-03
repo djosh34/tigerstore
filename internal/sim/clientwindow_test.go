@@ -20,11 +20,13 @@ import (
 // the whole keyspace at once, 48 MiB of values each, through a follower's
 // one client connection, must both answer within the client's timeout of
 // 3 s. A client link of sendBuffer moved 2 KiB per link delay, and a read
-// timed out, as TestAgedBulk seed 1's did over 160 MB after healing. One
-// read of 48 MiB took 2.95 s with it, inside the timeout, and the slab of
-// a simulated node holds about 52 MB of values, so the test reads them
-// twice at once (#1004's Astra review). A real network moves them in
-// milliseconds (clientWindow).
+// timed out, as TestAgedBulk seed 1's single read did over 160 MB after
+// healing. One read of 48 MiB took 2.95 s with it, inside the timeout,
+// and the slab of a simulated node holds about 52 MB of values, so the
+// test reads them twice at once (#1004's Astra review): 96 MiB on one
+// connection. With sendBuffer the two in effect go one after the other,
+// and the second times out; with clientWindow both take a few
+// milliseconds of the simulator's time.
 func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 	if simrun.Drive(t, 925) {
 		return
@@ -81,8 +83,11 @@ func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 		}
 		// #925's read came 7.5 s after healing: the run has healed.
 		s.mu.Lock()
-		s.healed = true
+		wakes := s.markHealed()
 		s.mu.Unlock()
+		for _, w := range wakes {
+			wakeUp(w)
+		}
 		begin := s.now()
 		var wg sync.WaitGroup
 		errs := make([]error, 2)
@@ -188,8 +193,11 @@ func TestASlowClientLinkLeavesNoBacklogPastHealing(t *testing.T) {
 		wg.Wait()
 		time.Sleep(time.Duration(healAt - s.now()))
 		s.mu.Lock()
-		s.healed = true
+		wakes := s.markHealed()
 		s.mu.Unlock()
+		for _, w := range wakes {
+			wakeUp(w)
+		}
 		ctx, cancel = context.WithTimeout(context.Background(), time.Duration(cfg.ClientTimeout))
 		defer cancel()
 		begin := s.now()
@@ -226,8 +234,7 @@ func TestHealingWakesAWriterTheOldWindowHeld(t *testing.T) {
 		default:
 		}
 		s.mu.Lock()
-		s.healed = true
-		wakes := s.growWindows()
+		wakes := s.markHealed()
 		s.mu.Unlock()
 		for _, w := range wakes {
 			wakeUp(w)
@@ -259,8 +266,7 @@ func TestHealingTellsAPollerTheOldWindowHeld(t *testing.T) {
 		t.Fatalf("a write past the full window: %d bytes, %v; want it to wait", n, err)
 	}
 	s.mu.Lock()
-	s.healed = true
-	s.growWindows()
+	s.markHealed()
 	s.mu.Unlock()
 	if !told {
 		t.Fatal("the watcher of a write the old window held was not told when healing grew the window")
