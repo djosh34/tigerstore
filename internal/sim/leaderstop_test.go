@@ -442,51 +442,86 @@ func TestALeaderStoppedOnDamageAtAReloadOpensTheSpans(t *testing.T) {
 // does the named leader's kill, a stop the run took and not an injected
 // fault.
 func TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans(t *testing.T) {
-	for k, fault := range []error{simfs.ErrIO, simfs.ErrNoSpace, simfs.ErrReadOnly} {
-		t.Run(fault.Error(), func(t *testing.T) {
-			if simrun.Drive(t, 5058+uint64(k)) {
-				return
-			}
-			simrun.Bubble(t, func(t *testing.T) {
-				s := oneLeader(t, 5058+uint64(k))
-				defer func() {
-					if err := s.shutdown(); err != nil {
-						t.Error(err)
-					}
-				}()
-				leader, followers := leaderAndFollowers(s)
-				s.mu.Lock()
-				fp := followers[0].proc
-				s.mu.Unlock()
-				s.exited(fp, fmt.Errorf("write the log: %w", fault))
-				s.mu.Lock()
-				for _, n := range s.nodes {
-					if len(n.leaderStops) != 0 {
-						s.mu.Unlock()
-						t.Fatalf("after follower %d stopped on an injected disk fault, node %d recorded %v, want none", followers[0].id, n.id, n.leaderStops)
-					}
-				}
-				other := followers[1]
-				if other.proc == nil || other.proc.leader() != leader.id {
-					s.mu.Unlock()
-					t.Fatalf("follower %d does not name leader %d", other.id, leader.id)
-				}
-				term, p := other.proc.wl.turn.Term, leader.proc
-				at := s.now()
-				s.mu.Unlock()
-				s.exited(p, fmt.Errorf("write the log: %w", fault))
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				want := []leaderStop{{lead: leader.id, term: term, at: at, until: math.MaxInt64}}
-				if !slices.Equal(other.leaderStops, want) {
-					t.Errorf("node %d named leader %d, which stopped on an injected disk fault at %d: its spans are %v, want %v", other.id, leader.id, at, other.leaderStops, want)
-				}
-				if len(leader.damageStops) != 0 || len(leader.faultDowns) != 0 {
-					t.Errorf("an injected disk fault recorded damage stops %v and down spans %v, want none", leader.damageStops, leader.faultDowns)
-				}
-			})
-		})
+	if simrun.Drive(t, 5058) {
+		return
 	}
+	simrun.Bubble(t, func(t *testing.T) {
+		for k, fault := range []error{simfs.ErrIO, simfs.ErrNoSpace, simfs.ErrReadOnly} {
+			s := oneLeader(t, 5058+uint64(k))
+			leader, followers := leaderAndFollowers(s)
+			s.mu.Lock()
+			fp := followers[0].proc
+			s.mu.Unlock()
+			s.exited(fp, fmt.Errorf("write the log: %w", fault))
+			s.mu.Lock()
+			for _, n := range s.nodes {
+				if len(n.leaderStops) != 0 {
+					t.Errorf("%v: after follower %d stopped on an injected disk fault, node %d recorded %v, want none", fault, followers[0].id, n.id, n.leaderStops)
+				}
+			}
+			other := followers[1]
+			if other.proc == nil || other.proc.leader() != leader.id {
+				s.mu.Unlock()
+				t.Fatalf("%v: follower %d does not name leader %d", fault, other.id, leader.id)
+			}
+			term, p := other.proc.wl.turn.Term, leader.proc
+			at := s.now()
+			s.mu.Unlock()
+			s.exited(p, fmt.Errorf("write the log: %w", fault))
+			s.mu.Lock()
+			want := []leaderStop{{lead: leader.id, term: term, at: at, until: math.MaxInt64}}
+			if !slices.Equal(other.leaderStops, want) {
+				t.Errorf("%v: node %d named leader %d, which stopped on an injected disk fault at %d: its spans are %v, want %v", fault, other.id, leader.id, at, other.leaderStops, want)
+			}
+			if len(leader.damageStops) != 0 || len(leader.faultDowns) != 0 {
+				t.Errorf("%v: an injected disk fault recorded damage stops %v and down spans %v, want none", fault, leader.damageStops, leader.faultDowns)
+			}
+			s.mu.Unlock()
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+// A process that has not recovered yet, stopped on an injected disk fault,
+// opens no span: the followers that still name its node name the process
+// before it, killed, whose stop opened none (#1067's Opus review).
+func TestAnUnrecoveredProcessesInjectedFaultOpensNoSpan(t *testing.T) {
+	if simrun.Drive(t, 7058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 7058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, followers := leaderAndFollowers(s)
+		s.mu.Lock()
+		s.kill(leader)
+		s.mu.Unlock()
+		if err := s.start(leader); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		p := leader.proc
+		named := followers[0].proc != nil && followers[0].proc.leader() == leader.id
+		recovered := p != nil && p.wl.recovered
+		s.mu.Unlock()
+		if p == nil || recovered || !named {
+			t.Fatalf("the restarted process: %v, recovered %v; follower %d names it %v; want a process not recovered, named", p != nil, recovered, followers[0].id, named)
+		}
+		s.exited(p, fmt.Errorf("write the log: %w", simfs.ErrIO))
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, n := range s.nodes {
+			if len(n.leaderStops) != 0 {
+				t.Errorf("after node %d's restarted process stopped on an injected disk fault before it recovered, node %d recorded %v, want none", leader.id, n.id, n.leaderStops)
+			}
+		}
+	})
 }
 
 // The named leader's kill, a stop the run took and not an injected fault,

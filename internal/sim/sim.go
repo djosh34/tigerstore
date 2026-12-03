@@ -2309,8 +2309,13 @@ func (s *Sim) exited(p *proc, err error) {
 		// A short write that stopped the node made no NOSPACE to disarm.
 		n.shortArmed = false
 		// A write a peer forwarded to the process it named as leader is lost
-		// with it, whatever that process's role by now (#1065).
-		s.leaderStopped(n, s.now())
+		// with it, whatever that process's role by now (#1065). A process
+		// that had not recovered yet is one no peer named: those that name
+		// its node name the process before it, whose stop opened no span
+		// (#1067's Opus review).
+		if p.wl.recovered {
+			s.leaderStopped(n, s.now())
+		}
 		if s.cfg.syncFaultExits || s.rng.IntN(2) == 0 {
 			// The process exits and starts again on a machine that keeps
 			// its page cache, where a failed sync left bytes that never

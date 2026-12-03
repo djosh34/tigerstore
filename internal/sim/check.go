@@ -581,11 +581,10 @@ func (s *Sim) damageStopped(n *node) {
 
 // leaderStopped records that node n's process stopped at now on a fault
 // the run injected, damage it found or a disk call's error (#1065): each
-// other
-// sound node whose running process named n as leader opens a span of
-// still naming it (leaderStops). A write it forwarded to n is lost with
-// n's process. The span depends only on what that node names, not on
-// whether, or when, n had stepped down. The lock is held.
+// other sound node whose running process named n as leader opens a span
+// of still naming it (leaderStops). A write it forwarded to n is lost
+// with n's process. The span depends only on what that node names, not
+// on whether, or when, n had stepped down. The lock is held.
 func (s *Sim) leaderStopped(n *node, now int64) {
 	for _, m := range s.nodes {
 		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id && !m.damaged() {
@@ -596,12 +595,11 @@ func (s *Sim) leaderStopped(n *node, now int64) {
 
 // leaderStop is a span in which a node's process still named as leader,
 // at term, one that had stopped on an injected fault (leaderStopped):
-// from the stop until
-// the node's first turn that named another leader or term, or none, or
-// its process stopped or started again. term is the durable term the
-// node's turn shows (wl.TurnState.Term), which may trail the leader it
-// names while an append waits in the log's stage, so a close can come
-// that much late or early.
+// from the stop until the node's first turn that named another leader or
+// term, or none, or its process stopped or started again. term is the
+// durable term the node's turn shows (wl.TurnState.Term), which may trail
+// the leader it names while an append waits in the log's stage, so a
+// close can come that much late or early.
 type leaderStop struct {
 	lead, term uint64
 	at, until  int64
