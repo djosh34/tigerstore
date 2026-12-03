@@ -103,9 +103,14 @@ func TestALeadersLoopKeepsItsLeadershipWhileALaggingFollowersEntriesAreSlowToRea
 		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			s.mu.Lock()
 			caught := lagging.proc != nil && lagging.proc.wl != nil && leader.proc != nil && lagging.proc.wl.turn.Applied >= leader.proc.wl.turn.Applied
-			unapplied, replay := s.stats.UnappliedEntryReads, s.stats.ReplayEntryReads
+			unapplied, replay, fetched := s.stats.UnappliedEntryReads, s.stats.ReplayEntryReads, s.stats.UncachedEntries
 			s.mu.Unlock()
 			if caught {
+				// The read held was the leader's fetch of the follower's
+				// entries, off its loop (#976's Opus review).
+				if fetched == 0 {
+					t.Errorf("no entries were read off a loop for the follower: the read held was not their fetch")
+				}
 				t.Logf("entries past Raft's applied index read back on a loop: %d outside a start's replay, %d in one", unapplied, replay)
 				if unapplied != 0 {
 					t.Errorf("%d entries past Raft's applied index were read back on a loop outside a start's replay, want 0 (#1060's rulings)", unapplied)

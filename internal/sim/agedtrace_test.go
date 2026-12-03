@@ -94,6 +94,11 @@ import (
 // entry the start recovered, not its commit, and the stats line counts
 // the reads past that commit with it. With the replay to the commit, the
 // run gives the pin before.
+// #976's Opus review changed both (trace 99f8746598f6b54c, history
+// 52ebe365766549cf before): Raft taking a fetched entry lets it go at
+// once, not at the next fetch, so the fork's leader reads one again where
+// it kept it before. With a taken entry kept until the next fetch, the run
+// gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -107,7 +112,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 99f8746598f6b54c history 52ebe365766549cf"
+			const want = "seed 1000: trace 14a961e2eda59c88 history 0ca44babd4388cae"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

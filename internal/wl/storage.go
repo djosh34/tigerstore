@@ -110,12 +110,11 @@ type storageStats struct {
 	letGo, reads, replayReads, unappliedReads, fetched uint64
 }
 
-// fetchedEnt is an entry read off the loop, kept for Raft's next ask:
-// when it came, and whether Raft took it since.
+// fetchedEnt is an entry read off the loop, kept for Raft's next ask, and
+// when it came. Raft taking it lets it go (logStorage.entry).
 type fetchedEnt struct {
-	ent   *pb.Entry
-	at    time.Time
-	taken bool
+	ent *pb.Entry
+	at  time.Time
 }
 
 // fetchedKeep is how long an entry read off the loop is kept for Raft, if
@@ -233,8 +232,8 @@ type fetchWant struct {
 	read error
 }
 
-// makeRoom lets go of the fetched entries Raft took, and of those it did
-// not take within fetchedKeep of now.
+// makeRoom lets go of the fetched entries Raft did not take within
+// fetchedKeep of now, and forgets those it took (logStorage.entry).
 func (s *logStorage) makeRoom(now time.Time) {
 	k := 0
 	for _, i := range s.fetchedOrder {
@@ -242,7 +241,7 @@ func (s *logStorage) makeRoom(now time.Time) {
 		if f == nil {
 			continue
 		}
-		if f.taken || now.Sub(f.at) >= fetchedKeep {
+		if now.Sub(f.at) >= fetchedKeep {
 			s.forgetFetched(i)
 			continue
 		}
@@ -272,7 +271,9 @@ func (s *logStorage) reserveAway(now time.Time) []fetchWant {
 		}
 		used := s.fetchedBytes + s.fetchingBytes
 		if used > 0 && used+int64(e.n) > s.fetchedMax() {
-			continue
+			// The rest wait too: reserved past one that did not fit, they
+			// held the share while it waited (#976's Opus review).
+			break
 		}
 		if s.fetching == nil {
 			s.fetching = map[uint64]bool{}
@@ -371,7 +372,10 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		return e.ent, nil
 	}
 	if f := s.fetched[i]; f != nil {
-		f.taken = true
+		// Taken: it goes now, not at the next fetch, where it stayed
+		// after a catch-up and counted against trim (#976's Opus review).
+		// Raft rarely asks for it again, and then a fetch reads it again.
+		s.forgetFetched(i)
 		return f.ent, nil
 	}
 	ent := &pb.Entry{Index: new(i), Term: new(e.term), Type: e.typ.Enum()}
@@ -388,7 +392,9 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		case i <= s.noWaitIndex():
 		case i <= s.replayTo:
 			// Past Raft's applied index, read on the loop whatever it
-			// waits: the start's replay (#1060's rulings count these).
+			// waits: the start's replay, the node's own recovered entries,
+			// whether it leads or follows as it reads them (#1060's rulings
+			// count these; #1064).
 			s.stats.replayReads++
 		default:
 			s.stats.unappliedReads++
@@ -444,6 +450,7 @@ func (s *logStorage) applySnapshot(meta *pb.SnapshotMetadata, name string) {
 	s.away = s.away[:0]
 	// Not clear: gosim's maps panic on clearing a nil one.
 	s.served = nil
+	s.replayTo = min(s.replayTo, s.snapIndex)
 	s.forgetFetchedFrom(0, false)
 }
 
@@ -476,6 +483,8 @@ func (s *logStorage) append(ents []*pb.Entry, offs []int64) error {
 		return fmt.Errorf("an append at %d to a log that ends at %d", first, s.lastIndex())
 	}
 	k := first - s.snapIndex - 1
+	// Entries the append replaces are not the start's replay any more.
+	s.replayTo = min(s.replayTo, first-1)
 	for _, e := range s.ents[k:] {
 		if e.ent != nil {
 			s.held -= int64(e.n)

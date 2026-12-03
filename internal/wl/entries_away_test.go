@@ -95,9 +95,11 @@ func TestALaggingFollowersEntriesOutOfThePageCacheAreReadOffTheLoop(t *testing.T
 
 // Entries stops at the first let-go entry out of the page cache, and
 // notes it and those after it, within the bytes Raft asked for and a
-// quarter of heldMax, but for those a fetch reads already. The loop keeps what it fetched within
-// that quarter, those Raft needs first, and trim counts it with what the
-// storage holds; it forgets it as the log is cut or replaced.
+// quarter of heldMax, but for those a fetch reads already. A fetch
+// reserves what it reads within that quarter, with what is kept, in index
+// order, and trim counts both with what the storage holds. The loop keeps
+// what a fetch read until Raft takes it, or for fetchedKeep, and forgets
+// it as the log is cut or replaced.
 func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	l := &awayLog{memLog: &memLog{}}
 	s := newLogStorage(l)
@@ -181,9 +183,12 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	if ws := s.reserveAway(t0.Add(fetchedKeep - time.Millisecond)); len(ws) != 0 || fmt.Sprint(s.fetchedOrder) != "[4 5]" {
 		t.Fatalf("a fetch reserved %d entries past the share; fetched %v", len(ws), s.fetchedOrder)
 	}
-	// Raft takes 4 and 5, and asks for 6: it goes now.
+	// Raft takes 4 and 5, which go at once, and asks for 6: it goes now.
 	if got, err := s.Entries(4, 7, 1<<20); err != nil || len(got) != 2 || string(got[1].GetData()) != string(ents[4].GetData()) {
 		t.Fatalf("Entries of fetched entries: %d entries, %v", len(got), err)
+	}
+	if len(s.fetched) != 0 || s.fetchedBytes != 0 {
+		t.Fatalf("after Raft took 4 and 5, fetched keeps %v, %d bytes; want none (#976's Opus review)", s.fetchedOrder, s.fetchedBytes)
 	}
 	ws = s.reserveAway(t0)
 	if len(ws) != 1 || ws[0].i != 6 || len(s.fetched) != 0 {
@@ -243,6 +248,25 @@ func TestUnappliedEntriesAreAnsweredInFull(t *testing.T) {
 	}
 	if got, err := s.Entries(1, 7, 1<<20); err != nil || len(got) != 0 || fmt.Sprint(s.away) != "[1 2]" {
 		t.Fatalf("Entries of applied let-go entries out of the page cache: %d entries, away %v, %v; want none, 1 and 2 away", len(got), s.away, err)
+	}
+	// A leader's reads of its own recovered entries are its start's replay
+	// too (#1060's ruling on #976's Opus review); one past the replay is
+	// not.
+	s.stats = storageStats{}
+	if _, err := s.Entries(3, 7, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if s.stats.replayReads != 2 || s.stats.unappliedReads != 2 {
+		t.Fatalf("reads of 3 to 6 counted %d in the start's replay, %d others; want 2 and 2", s.stats.replayReads, s.stats.unappliedReads)
+	}
+	// An append that replaces 4 on: those are not the replay any more.
+	storeEntries(t, s, l.memLog, testEntry(4, 2, strings.Repeat("w", 100)))
+	if s.replayTo != 3 {
+		t.Fatalf("after an append replaced 4 on, the replay runs to %d, want 3", s.replayTo)
+	}
+	s.applySnapshot(&pb.SnapshotMetadata{Index: new(uint64(2)), Term: new(uint64(1)), ConfState: &pb.ConfState{}}, "c")
+	if s.replayTo != 2 {
+		t.Fatalf("after a snapshot at 2, the replay runs to %d, want 2", s.replayTo)
 	}
 }
 
@@ -547,15 +571,24 @@ func TestAReadThatMustNotWaitTakesTheStageItChose(t *testing.T) {
 	}
 	want := make([]byte, walEntHdr+300)
 	w.readStage(want, off)
-	fds, done := w.rfds, w.done.Load()
+	// rfds under w.mu: the log's segment maker appends to it as it runs
+	// (makeSegments), which -race caught (#976's PR ci).
+	done := w.done.Load()
+	var fds []int
 	stageReadHook = func(w *wal) {
 		w.done.Store(w.off + block)
-		w.rfds = []int{-1}
+		w.mu.Lock()
+		fds, w.rfds = w.rfds, []int{-1}
+		w.mu.Unlock()
 	}
 	t.Cleanup(func() { stageReadHook = nil })
 	got := make([]byte, len(want))
 	err = w.readNoWait(got, off)
-	w.rfds = fds
+	if fds != nil {
+		w.mu.Lock()
+		w.rfds = append(fds, w.rfds[1:]...)
+		w.mu.Unlock()
+	}
 	w.done.Store(done)
 	if err != nil || string(got) != string(want) {
 		t.Fatalf("a read that must not wait, of the stage's bytes, with durableEnd moved past them: %v, %d bytes match", err, len(got))
@@ -603,5 +636,30 @@ func TestAFetchedEntryRaftGotMeanwhileIsNotKept(t *testing.T) {
 	}
 	if len(s.fetched) != 0 || s.fetchedBytes != 0 || s.fetchingBytes != 0 || len(s.served) != 0 {
 		t.Fatalf("after Raft got them meanwhile, the fetch kept %v, %d bytes, %d reserved, served %v; want none", s.fetchedOrder, s.fetchedBytes, s.fetchingBytes, s.served)
+	}
+}
+
+// A fetch reserves nothing past an entry that does not fit the share:
+// reserved past it, those after it held the share while it waited, and
+// its follower waited an election timeout (#976's Opus review).
+func TestAFetchReservesNothingPastAnEntryThatDoesNotFit(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	s.heldMax = 3600 // a share of 900
+	ents := []*pb.Entry{
+		testEntry(1, 1, strings.Repeat("a", 100)),
+		testEntry(2, 1, strings.Repeat("b", 500)),
+		testEntry(3, 1, strings.Repeat("c", 100)),
+		testEntry(4, 1, strings.Repeat("d", 500)),
+	}
+	storeEntries(t, s, l.memLog, ents...)
+	for _, e := range ents {
+		s.letGo(e)
+	}
+	now := time.Unix(1000, 0)
+	s.keepFetched(ents[3:4], now) // 500 bytes kept
+	s.away = []uint64{3, 2}
+	if ws := s.reserveAway(now); len(ws) != 0 || s.fetchingBytes != 0 {
+		t.Fatalf("with 2 past the share, a fetch reserved %d entries, %d bytes; want none", len(ws), s.fetchingBytes)
 	}
 }
