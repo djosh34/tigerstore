@@ -669,26 +669,27 @@ func TestAFetchedEntryRaftGotMeanwhileIsNotKept(t *testing.T) {
 
 // A fetch reserves nothing past an entry that does not fit the share:
 // reserved past it, those after it held the share while it waited, and
-// its follower waited an election timeout (#976's Opus review).
+// its follower waited an election timeout (#976's Opus review). The entry
+// kept is below the one refused, another follower's, which a refusal does
+// not let go of (letGoAbove lets go of those above it).
 func TestAFetchReservesNothingPastAnEntryThatDoesNotFit(t *testing.T) {
 	l := &awayLog{memLog: &memLog{}}
 	s := newLogStorage(l)
 	s.heldMax = 3600 // a share of 900
 	ents := []*pb.Entry{
-		testEntry(1, 1, strings.Repeat("a", 100)),
+		testEntry(1, 1, strings.Repeat("a", 500)),
 		testEntry(2, 1, strings.Repeat("b", 500)),
 		testEntry(3, 1, strings.Repeat("c", 100)),
-		testEntry(4, 1, strings.Repeat("d", 500)),
 	}
 	storeEntries(t, s, l.memLog, ents...)
 	for _, e := range ents {
 		s.letGo(e)
 	}
 	now := time.Unix(1000, 0)
-	s.keepFetched(ents[3:4], now) // 500 bytes kept
+	s.keepFetched(ents[0:1], now) // 500 bytes kept, below 2
 	s.away = []uint64{3, 2}
-	if ws := s.reserveAway(now); len(ws) != 0 || s.fetchingBytes != 0 {
-		t.Fatalf("with 2 past the share, a fetch reserved %d entries, %d bytes; want none", len(ws), s.fetchingBytes)
+	if ws := s.reserveAway(now); len(ws) != 0 || s.fetchingBytes != 0 || fmt.Sprint(s.fetchedOrder) != "[1]" {
+		t.Fatalf("with 2 past the share, a fetch reserved %d entries, %d bytes, kept %v; want none, 1 kept", len(ws), s.fetchingBytes, s.fetchedOrder)
 	}
 }
 
@@ -718,5 +719,90 @@ func TestTrimKeepsEntriesPastRaftsApplied(t *testing.T) {
 	s.trim(9, 1<<62, t0.Add(fetchedKeep))
 	if len(s.fetched) != 0 || s.fetchedBytes != 0 {
 		t.Fatalf("a trim at fetchedKeep left fetched %v, %d bytes", s.fetchedOrder, s.fetchedBytes)
+	}
+}
+
+// A let-go entry larger than the whole share is fetched when nothing else
+// is kept or under way: refused for its size, it could never be, and its
+// follower would stop for good (the manager's check on #976). At
+// production sizes: the least share is 1 MiB, a quarter of the least
+// held entries, and etcd's request limit allows an entry of about
+// 1.5 MiB.
+func TestALetGoEntryLargerThanTheShareIsFetched(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	s.heldMax = 4 << 20                                // a share of 1 MiB
+	big := testEntry(2, 1, strings.Repeat("L", 3<<19)) // 1.5 MiB
+	ents := []*pb.Entry{testEntry(1, 1, "a"), big, testEntry(3, 1, "c")}
+	storeEntries(t, s, l.memLog, ents...)
+	for _, e := range ents {
+		s.letGo(e)
+	}
+	s.raftApplied = func() uint64 { return 3 }
+	if got, err := s.Entries(2, 4, 1<<20); err != nil || len(got) != 0 || fmt.Sprint(s.away) != "[2]" {
+		t.Fatalf("Entries of a let-go 1.5 MiB entry out of the page cache: %d entries, away %v, %v; want none, 2 away", len(got), s.away, err)
+	}
+	now := time.Unix(1000, 0)
+	ws := s.reserveAway(now)
+	if len(ws) != 1 || ws[0].i != 2 {
+		t.Fatalf("a fetch reserved %d entries for a 1.5 MiB entry and a 1 MiB share, want it", len(ws))
+	}
+	ws[0].rec = make([]byte, walEntHdr+int(ws[0].e.n))
+	ws[0].read = l.read(ws[0].rec, ws[0].e.off-walEntHdr)
+	if err := s.finishFetch(ws, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Entries(2, 4, 1<<20)
+	if err != nil || len(got) == 0 || got[0].GetIndex() != 2 || len(got[0].GetData()) != 3<<19 {
+		t.Fatalf("Entries after the fetch: %d entries, %v; want the 1.5 MiB entry 2", len(got), err)
+	}
+}
+
+// A fetch refused for entry i lets go of the kept entries above i, and is
+// reserved at once: Raft, its progress fallen back below a kept entry, can
+// take none above i before i, and the kept one held the share against i
+// until it expired, so that a follower caught up an entry a fetchedKeep
+// (#976's dispatched ci, race-sim; the manager's approval). The share
+// holds one entry; Raft took 5, fetched 6 ahead, and asks for 5 again.
+func TestARefusedFetchLetsGoOfKeptEntriesAboveIt(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	s.heldMax = 6000 // a share of 1500: one entry of 1000
+	var ents []*pb.Entry
+	for i := uint64(1); i <= 8; i++ {
+		ents = append(ents, testEntry(i, 1, strings.Repeat("r", 1000)))
+	}
+	storeEntries(t, s, l.memLog, ents...)
+	for _, e := range ents {
+		s.letGo(e)
+	}
+	s.raftApplied = func() uint64 { return 8 }
+	now := time.Unix(1000, 0)
+	fetch := func() []fetchWant {
+		ws := s.reserveAway(now)
+		for k := range ws {
+			ws[k].rec = make([]byte, walEntHdr+int(ws[k].e.n))
+			ws[k].read = l.read(ws[k].rec, ws[k].e.off-walEntHdr)
+		}
+		if err := s.finishFetch(ws, now); err != nil {
+			t.Fatal(err)
+		}
+		return ws
+	}
+	// Raft sent up to 5 and asks ahead for 6: kept.
+	s.away = []uint64{6}
+	fetch()
+	if fmt.Sprint(s.fetchedOrder) != "[6]" {
+		t.Fatalf("fetched %v, want 6", s.fetchedOrder)
+	}
+	// Its progress falls back: it asks for 5 again, at the same instant.
+	if got, err := s.Entries(5, 9, 1<<20); err != nil || len(got) != 0 {
+		t.Fatalf("Entries of 5 out of the page cache: %d entries, %v", len(got), err)
+	}
+	if ws := fetch(); len(ws) != 1 || ws[0].i != 5 {
+		t.Fatalf("a fetch for 5 with 6 kept reserved %d entries; want 5 at once, not after fetchedKeep", len(ws))
+	}
+	if got, err := s.Entries(5, 9, 1<<20); err != nil || len(got) == 0 || got[0].GetIndex() != 5 {
+		t.Fatalf("Entries after the fetch of 5: %d entries, %v; want 5", len(got), err)
 	}
 }

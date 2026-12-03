@@ -77,6 +77,9 @@ type logStorage struct {
 	// past them never took them, and they held the share an election
 	// timeout, a fetch at a time (#976's catch-up measurement).
 	served map[uint64]bool
+	// unwanted are the entries a fetch reads that a refused one for a
+	// lower index let go of (letGoAbove): the fetch does not keep them.
+	unwanted map[uint64]bool
 	// replayTo is the last entry the start recovered from its log
 	// (node.recoveredLast): the start let go of the log's entries before
 	// it applied them, and the applies up to it replay the log, those
@@ -280,6 +283,17 @@ func (s *logStorage) reserveAway(now time.Time) []fetchWant {
 		}
 		used := s.fetchedBytes + s.fetchingBytes
 		if used > 0 && used+int64(e.n) > s.fetchedMax() {
+			// Raft needs i before any entry above it: a kept one above it,
+			// ahead of where Raft's progress fell back, it cannot take
+			// until i comes, and it held the share against i until it
+			// expired, an entry a fetchedKeep (#976's dispatched ci, the
+			// manager's approval). The lowest index needed always wins the
+			// share: let go of those above i, and of those above it a
+			// fetch reads, as they come.
+			s.letGoAbove(i)
+			used = s.fetchedBytes + s.fetchingBytes
+		}
+		if used > 0 && used+int64(e.n) > s.fetchedMax() {
 			// The rest wait too: reserved past one that did not fit, they
 			// held the share while it waited (#976's Opus review).
 			break
@@ -295,6 +309,30 @@ func (s *logStorage) reserveAway(now time.Time) []fetchWant {
 	return ws
 }
 
+// letGoAbove lets go of the fetched entries above index i, kept or still
+// read by a fetch (unwanted, not kept when it comes): Raft takes none of
+// them before i.
+func (s *logStorage) letGoAbove(i uint64) {
+	k := 0
+	for _, j := range s.fetchedOrder {
+		if j > i {
+			s.forgetFetched(j)
+			continue
+		}
+		s.fetchedOrder[k] = j
+		k++
+	}
+	s.fetchedOrder = s.fetchedOrder[:k]
+	for j := range s.fetching {
+		if j > i {
+			if s.unwanted == nil {
+				s.unwanted = map[uint64]bool{}
+			}
+			s.unwanted[j] = true
+		}
+	}
+}
+
 // finishFetch takes a fetch's records back on the loop: it frees their
 // reservations, checks each record, and keeps those that still name the
 // same entry for Raft. A record that would not read back, or does not
@@ -304,8 +342,9 @@ func (s *logStorage) finishFetch(ws []fetchWant, now time.Time) error {
 	for k, f := range ws {
 		delete(s.fetching, f.i)
 		s.fetchingBytes -= int64(f.e.n)
-		served[k] = s.served[f.i]
+		served[k] = s.served[f.i] || s.unwanted[f.i]
 		delete(s.served, f.i)
+		delete(s.unwanted, f.i)
 	}
 	var kept []*pb.Entry
 	for k, f := range ws {
@@ -458,7 +497,7 @@ func (s *logStorage) applySnapshot(meta *pb.SnapshotMetadata, name string) {
 	s.trimmed = 0
 	s.away = s.away[:0]
 	// Not clear: gosim's maps panic on clearing a nil one.
-	s.served = nil
+	s.served, s.unwanted = nil, nil
 	s.replayTo = min(s.replayTo, s.snapIndex)
 	s.forgetFetchedFrom(0, false)
 }
