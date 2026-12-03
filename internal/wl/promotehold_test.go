@@ -20,14 +20,17 @@ import (
 	etcdmetrics "github.com/djosh34/tigerstore/internal/metrics"
 )
 
-// promoteShell records the leaders a node forwards promotions to.
+// promoteShell records the leaders a node forwards promotions to, and
+// the forwards' deadlines.
 type promoteShell struct {
-	shell // nil: the tests reach only forwardPromote and logf
-	leads []uint64
+	shell     // nil: the tests reach only forwardPromote and logf
+	leads     []uint64
+	deadlines []time.Time
 }
 
-func (sh *promoteShell) forwardPromote(_ handle, lead uint64, _ string, _ []byte) context.CancelFunc {
+func (sh *promoteShell) forwardPromote(_ handle, lead uint64, _ string, _ []byte, deadline time.Time) context.CancelFunc {
 	sh.leads = append(sh.leads, lead)
+	sh.deadlines = append(sh.deadlines, deadline)
 	return func() {}
 }
 
@@ -71,7 +74,7 @@ func TestAPromotionIsNotForwardedToTheNodeItself(t *testing.T) {
 	n, c, s, msg, sh := promoteNode(t)
 	n.rn = newTestRawNode(t) // a follower that knows no leader
 	n.lead = n.id
-	if err := n.forwardPromote(c, s, msg); err != nil {
+	if err := n.forwardPromote(c, s, msg, n.now); err != nil {
 		t.Fatal(err)
 	}
 	if len(sh.leads) != 0 || len(n.sideCalls) != 0 {
@@ -278,8 +281,8 @@ func TestAPromotionsApplyTimeoutCountsAsAFailure(t *testing.T) {
 // TestAHeldPromotionWaitsForALeader is #974's ruling on its Opus review: a
 // promotion held when the node's Raft steps down for an election, and
 // knows no leader yet, stays held, as etcd's PromoteMember waits for a
-// leader (waitLeader). It goes to the leader once one is known, or times
-// out a request's timeout after it came.
+// leader (waitLeader). It goes to the leader once one is known, or is
+// answered etcd's "no leader" a request's timeout after it came.
 func TestAHeldPromotionWaitsForALeader(t *testing.T) {
 	n, c, s, msg, sh := promoteNode(t)
 	n.rn = newTestRawNode(t) // a follower that knows no leader
@@ -320,7 +323,131 @@ func TestAHeldPromotionWaitsForALeader(t *testing.T) {
 	}
 	n.now = arrived.Add(requestTimeout)
 	n.expirePromotions()
-	if got := sentMessages(t, c); len(n.promoteWaits) != 0 || !slices.Equal(got, []string{msgTimeout}) {
-		t.Fatalf("a promotion that waited a request's timeout for a leader: held %d, answered %q; want it answered %q", len(n.promoteWaits), got, msgTimeout)
+	if got := sentMessages(t, c); len(n.promoteWaits) != 0 || !slices.Equal(got, []string{etcdNoLeader}) {
+		t.Fatalf("a promotion that waited a request's timeout for a leader: held %d, answered %q; want it answered %q, as etcd's waitLeader", len(n.promoteWaits), got, etcdNoLeader)
+	}
+}
+
+// etcdNoLeader is etcd's ErrNoLeader, what its waitLeader answers when no
+// leader comes in time.
+const etcdNoLeader = "etcdserver: no leader"
+
+// heldBehindAChange is promoteNode leading alone, with the promotion of
+// learner 4, in sync, held behind a change Raft takes this turn
+// (confHold): it passed every check when it came, the leader having
+// applied all that was committed.
+func heldBehindAChange(t *testing.T) (*node, *client, *stream, []byte, *promoteShell) {
+	t.Helper()
+	n, c, s, msg, sh := promoteNode(t)
+	n.members = []member{{id: n.id, name: "node1"}, {id: 4, learner: true}}
+	leadAlone(t, n)
+	n.applied = n.rn.BasicStatus().GetCommit()
+	n.confHold.stepped = true
+	if err := n.memberRequest(c, s, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.confHold.reqs) != 1 || len(n.promoteWaits) != 0 {
+		t.Fatalf("a promotion that came behind a change Raft takes this turn: %d held behind it, %d for the leader's applies; want 1 and 0", len(n.confHold.reqs), len(n.promoteWaits))
+	}
+	return n, c, s, msg, sh
+}
+
+// TestAPromotionLetGoByTheConfHoldDoesNotWaitAgain is #974's Opus
+// re-check: a promotion that passed its checks when it came, held behind
+// another change for over etcd's 1 s, does not wait for the leader's
+// applies when it is let go. It did its one wait at its arrival, so it is
+// proposed, not timed out at once as ErrTimeoutWaitAppliedIndex.
+func TestAPromotionLetGoByTheConfHoldDoesNotWaitAgain(t *testing.T) {
+	n, c, _, _, _ := heldBehindAChange(t)
+	set, err := etcdmetrics.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.prom = set
+	n.now = n.now.Add(1500 * time.Millisecond)
+	n.confHold.stepped = false
+	n.applied--
+	n.confHold.leadFirst = n.applied
+	if err := n.releaseConfChanges(); err != nil {
+		t.Fatal(err)
+	}
+	n.now = n.now.Add(tickEvery)
+	n.expirePromotions()
+	if got := sentMessages(t, c); len(n.promoteWaits) != 0 || len(n.memberReqs) != 1 || len(got) != 0 {
+		t.Fatalf("a promotion let go by the change hold 1.5 s after it came: %d held for the leader's applies, %d proposed, answered %q; want it proposed, not answered yet", len(n.promoteWaits), len(n.memberReqs), got)
+	}
+	if got := testutil.ToFloat64(set.LearnerPromoteFailures.WithLabelValues(etcdTimeoutWaitApplied)); got != 0 {
+		t.Fatalf("learner_promote_failures{Reason=%q} is %v, want 0", etcdTimeoutWaitApplied, got)
+	}
+}
+
+// TestAPromotionLetGoByTheConfHoldWaitsForALeader is #974's Opus re-check
+// on its ruling: a promotion held behind another change when the leader's
+// Raft steps down for an election, and knows no leader yet, waits for one
+// as one held for the leader's applies does, rather than being told at
+// once that the node does not lead.
+func TestAPromotionLetGoByTheConfHoldWaitsForALeader(t *testing.T) {
+	n, c, _, _, sh := heldBehindAChange(t)
+	n.rn = newTestRawNode(t) // a follower that knows no leader
+	n.lead = 0
+	if err := n.releaseConfChanges(); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentMessages(t, c); len(n.promoteWaits) != 1 || len(sh.leads) != 0 || len(got) != 0 {
+		t.Fatalf("a promotion let go by the change hold on a node whose Raft knows no leader: %d waiting, forwarded to %v, answered %q; want it waiting for a leader", len(n.promoteWaits), sh.leads, got)
+	}
+}
+
+// TestAHeldChangePastItsDeadlineIsNotProposed is #974's Opus re-check: a
+// change held behind another, whose deadline from its arrival passed
+// between two ticks, is answered as timed out when it is let go, not
+// proposed: a change proposed then would apply after its client was told
+// it timed out.
+func TestAHeldChangePastItsDeadlineIsNotProposed(t *testing.T) {
+	n, c, s, _, _ := promoteNode(t)
+	n.members = []member{{id: n.id, name: "node1"}, {id: 4, learner: true}}
+	leadAlone(t, n)
+	n.applied = n.rn.BasicStatus().GetCommit()
+	s.kind = kMemberRemove
+	msg, err := proto.Marshal(&etcdserverpb.MemberRemoveRequest{ID: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.confHold.stepped = true
+	if err := n.memberRequest(c, s, msg); err != nil {
+		t.Fatal(err)
+	}
+	n.now = n.now.Add(requestTimeout + 10*time.Millisecond)
+	n.confHold.stepped = false
+	n.confHold.leadFirst = n.applied
+	if err := n.releaseConfChanges(); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentMessages(t, c); len(n.memberReqs) != 0 || !slices.Equal(got, []string{msgTimeout}) {
+		t.Fatalf("a removal held past its deadline, let go between ticks: %d proposed, answered %q; want none proposed, answered %q", len(n.memberReqs), got, msgTimeout)
+	}
+}
+
+// TestAHeldPromotionsForwardEndsByItsDeadline is #974's Opus re-check: a
+// promotion that waited for a leader is forwarded with its deadline from
+// its arrival, as etcd's PromoteMember bounds the wait for a leader and
+// the forward together, not with a fresh one from when the leader came.
+func TestAHeldPromotionsForwardEndsByItsDeadline(t *testing.T) {
+	n, c, s, msg, sh := promoteNode(t)
+	n.rn = newTestRawNode(t)
+	arrived := n.now
+	n.promoteWaits = []heldPromote{{h: mkHandle(c, s.id), msg: msg, at: arrived, commit: n.applied + 100}}
+	if err := n.releasePromotions(); err != nil {
+		t.Fatal(err)
+	}
+	n.now = arrived.Add(3 * time.Second)
+	if err := n.rn.Step(&pb.Message{Type: pb.MsgHeartbeat.Enum(), From: new(uint64(2)), To: new(uint64(1)), Term: new(uint64(2))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.releasePromotions(); err != nil {
+		t.Fatal(err)
+	}
+	if want := arrived.Add(forwardTimeout); !slices.Equal(sh.leads, []uint64{2}) || len(sh.deadlines) != 1 || !sh.deadlines[0].Equal(want) {
+		t.Fatalf("a promotion that waited 3 s for leader 2: forwarded to %v by %v, want to [2] by %v, its arrival's deadline", sh.leads, sh.deadlines, want)
 	}
 }

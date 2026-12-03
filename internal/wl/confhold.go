@@ -114,6 +114,13 @@ func (n *node) releaseConfChanges() error {
 		}
 		r := h.reqs[0]
 		h.reqs = h.reqs[1:]
+		if n.now.Sub(r.at) >= requestTimeout {
+			// Its deadline passed since the last tick: proposed now, it
+			// would apply after its client was told it timed out (#974's
+			// Opus re-check).
+			n.replyErrorH(r.h, codeUnavailable, msgTimeout)
+			continue
+		}
 		if c, s := n.clientOf(r.h); c != nil {
 			if err := n.memberRequestOf(c, s, r.msg, r.at, r.waited); err != nil {
 				return err

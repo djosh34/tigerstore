@@ -46,8 +46,11 @@ var (
 	errLearnerNotReady  = requestErr(codeFailedPrecondition, "etcdserver: can only promote a learner member which is in sync with leader")
 	errNotLeader        = requestErr(codeFailedPrecondition, "etcdserver: not leader")
 	errLearner          = requestErr(codeFailedPrecondition, "etcdserver: rpc not supported for learner")
-	// errTimeoutWaitApplied is etcd's ErrTimeoutWaitAppliedIndex.
+	// errTimeoutWaitApplied is etcd's ErrTimeoutWaitAppliedIndex, and
+	// errNoLeader its ErrNoLeader, what its waitLeader answers when no
+	// leader comes in time.
 	errTimeoutWaitApplied = &requestError{code: codeUnavailable, msg: "etcdserver: request timed out, waiting for the applied index took too long"}
+	errNoLeader           = &requestError{code: codeUnavailable, msg: "etcdserver: no leader"}
 )
 
 // applyTimeout is how long the leader waits for its applies before it
@@ -134,8 +137,15 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 			return nil
 		}
 		err = n.readyToPromote(id)
+		if errors.Is(err, errNotLeader) && waited && n.rn.BasicStatus().Lead == 0 {
+			// A promotion held behind another change when the leader
+			// stepped down for an election waits for a leader too
+			// (releasePromotions, #974's Opus re-check).
+			n.promoteWaits = append(n.promoteWaits, heldPromote{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, leaderless: true})
+			return nil
+		}
 		if errors.Is(err, errNotLeader) {
-			return n.forwardPromote(c, s, msg)
+			return n.forwardPromote(c, s, msg, at)
 		}
 		if re, ok := errors.AsType[*requestError](err); ok && n.prom != nil {
 			n.prom.LearnerPromoteFailures.WithLabelValues(re.msg).Inc()
@@ -150,7 +160,9 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 		return nil
 	}
 	if n.confBlocked() {
-		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, waited: waited})
+		// A promotion here passed its checks, its one wait for the
+		// leader's applies among them, whether it took any time or not.
+		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, waited: waited || s.kind == kMemberPromote})
 		return nil
 	}
 	n.confHold.stepped = n.leading()
@@ -312,8 +324,10 @@ func (n *node) checkMoves() {
 // forwardPromote has the leader promote a learner, as etcd's follower
 // forwards a promotion: only the leader knows how far the learner is. It
 // sends the promotion over the peer link (side.go's forwardPromote), and
-// answers with the leader's answer.
-func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
+// answers with the leader's answer. As etcd's PromoteMember bounds its
+// wait for a leader and the forward together, the forward's deadline
+// counts from the promotion's arrival at (#974's Opus re-check).
+func (n *node) forwardPromote(c *client, s *stream, msg []byte, at time.Time) error {
 	if f := testAdmit.Load(); f != nil {
 		(*f)(n, s.kind, msg)
 	}
@@ -332,7 +346,7 @@ func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
 		return nil
 	}
 	h := mkHandle(c, s.id)
-	n.sideCalls[h] = n.shell.forwardPromote(h, lead, addr, bytes.Clone(msg))
+	n.sideCalls[h] = n.shell.forwardPromote(h, lead, addr, bytes.Clone(msg), at.Add(forwardTimeout))
 	return nil
 }
 
@@ -466,14 +480,14 @@ func (n *node) releasePromotions() error {
 // expirePromotions answers the promotions held too long, both counted
 // from when each came: one held for the leader's applies after
 // applyTimeout with etcd's answer, which etcd's leader counts as a failed
-// promotion, and one waiting for a leader after requestTimeout, as a
-// request that timed out (#974's ruling).
+// promotion, and one waiting for a leader after requestTimeout with
+// etcd's "no leader" (#974's ruling).
 func (n *node) expirePromotions() {
 	k := 0
 	for _, w := range n.promoteWaits {
 		switch waited := n.now.Sub(w.at); {
 		case w.leaderless && waited >= requestTimeout:
-			n.replyErrorH(w.h, codeUnavailable, msgTimeout)
+			n.replyErrorH(w.h, errNoLeader.code, errNoLeader.msg)
 			continue
 		case !w.leaderless && waited >= applyTimeout:
 			if n.prom != nil {

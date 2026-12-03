@@ -580,6 +580,63 @@ func TestAPromoteThroughALeaderBehindTheAdd(t *testing.T) {
 	}
 }
 
+// TestAPromotionTheLeaderHoldsTimesOutOnItsOwn is #974's Opus re-check:
+// a promotion the leader holds for applies that never come is answered
+// by the loop, etcd's ErrTimeoutWaitAppliedIndex after its 1 s, and the
+// follower that forwarded it passes the answer on.
+func TestAPromotionTheLeaderHoldsTimesOutOnItsOwn(t *testing.T) {
+	tc := newTestCluster(t)
+	c := tc.client(t)
+	waitMembers(t, c, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
+	b := (a + 1) % 3
+	lead := tc.ids[a]
+	hold := func(n *node) bool { return n.id == lead }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+	held := make(chan struct{}, 1)
+	seen := func(n *node) {
+		if n.id == lead {
+			select {
+			case held <- struct{}{}:
+			default:
+			}
+		}
+	}
+	testPromoteHeld.Store(&seen)
+	t.Cleanup(func() { testPromoteHeld.Store(nil) })
+
+	fol := tc.rawClient(t, tc.endpoints[b])
+	add, err := fol.MemberAddAsLearner(ctx, []string{"https://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := fol.MemberPromote(ctx, add.Member.ID)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("promoting member %x through node %d while leader %d holds its applies: answered %v before the leader held it", add.Member.ID, tc.ids[b], lead, err)
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	start := time.Now()
+	select {
+	case err := <-done:
+		if !errors.Is(err, rpctypes.ErrTimeoutWaitAppliedIndex) {
+			t.Fatalf("a promotion leader %d held for applies that never came: %v, want %v", lead, err, rpctypes.ErrTimeoutWaitAppliedIndex)
+		}
+		t.Logf("answered %v after %v", err, time.Since(start))
+	case <-time.After(10 * time.Second):
+		t.Fatalf("a promotion leader %d held for applies that never came had no answer within 10 s; etcd's answers after 1 s", lead)
+	}
+}
+
 // TestAPromotionAsRaftStepsDownIsNotChecked is #974's review: in the turn
 // a leader's Raft steps down, before ready, the node's lead still names
 // it, and a follower's Raft has no progress, so both Matches read 0 and

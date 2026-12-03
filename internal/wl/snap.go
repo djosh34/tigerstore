@@ -49,9 +49,9 @@ type shell interface {
 	// what ends it.
 	sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc
 	// forwardPromote has the leader, member lead at peer address addr,
-	// run the MemberPromote req for the client of h, and returns what
-	// ends it.
-	forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc
+	// run the MemberPromote req for the client of h by deadline, and
+	// returns what ends it.
+	forwardPromote(h handle, lead uint64, addr string, req []byte, deadline time.Time) context.CancelFunc
 }
 
 // logf logs through the shell, if the node has one.
