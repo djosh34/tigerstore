@@ -137,6 +137,7 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	}
 	p.wl = &wlProc{conn: conn}
 	n.proc, n.since, n.why = p, s.now(), ""
+	n.leaderKnown(s.now(), 0)
 	n.upAgain(s.now())
 	ran := make(chan struct{})
 	n.ran = ran
@@ -609,6 +610,7 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 		s.rotDue = nil
 		s.rotWL(n, values)
 	}
+	n.leaderKnown(s.now(), st.Lead)
 	role := "follower"
 	if st.Lead == n.id {
 		role = "leader"

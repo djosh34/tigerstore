@@ -56,6 +56,15 @@ func (s *Sim) checkLive(res *Result) error {
 			// replaced the node since or not (#965, #989).
 			continue
 		}
+		if errors.Is(r.Err, errClientTimeout) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
+			// It went to a sound node that named as leader one that
+			// stopped on damage it found, and the client gave up on it
+			// within its own deadline: a write forwarded to that leader
+			// waits until the request timeout, as etcd's does (#1058). It
+			// stays ambiguous, so the history's check still allows it to
+			// have taken effect or not.
+			continue
+		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
 			return fmt.Errorf("liveness: client %d call at %d ms, %d ms after healing, failed: %w",
 				r.Client, r.Call/Millisecond, (r.Call-s.healAt)/Millisecond, r.Err)
@@ -555,6 +564,59 @@ func (n *node) downForFaultAt(t int64) bool {
 func (n *node) cutOffDuring(call, ret int64) bool {
 	in := func(t int64) bool { return call < t && t <= ret }
 	return slices.ContainsFunc(n.fences, in) || slices.ContainsFunc(n.damageStops, in)
+}
+
+// damageStopped records that node n's process stopped on damage it
+// found, at its fence or a value or record that does not check: the
+// stop's time, and the start of its span of being down for that fault.
+// If p, the process that stopped, led then, as its last turn showed, each
+// other node whose running process named it as leader opens a span of
+// still naming it (leaderStops). The lock is held.
+func (s *Sim) damageStopped(n *node, p *proc) {
+	now := s.now()
+	n.damageStops = append(n.damageStops, now)
+	n.downForFault(now)
+	if p.wl == nil || p.leader() != n.id {
+		return
+	}
+	for _, m := range s.nodes {
+		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id {
+			m.leaderStops = append(m.leaderStops, leaderStop{lead: n.id, at: now, until: math.MaxInt64})
+		}
+	}
+}
+
+// leaderStop is a span in which a node's process still named as leader
+// one that had stopped on damage it found: from the stop until the
+// node's first turn that named another leader or none, or its process
+// stopped or started again.
+type leaderStop struct {
+	lead      uint64
+	at, until int64
+}
+
+// leaderKnown closes node n's open span of naming a stopped leader at t,
+// once its turn names lead instead, or its process stopped or started
+// (lead 0). The lock is held.
+func (n *node) leaderKnown(t int64, lead uint64) {
+	if k := len(n.leaderStops); k > 0 {
+		if w := &n.leaderStops[k-1]; w.until == math.MaxInt64 && w.lead != lead {
+			w.until = t
+		}
+	}
+}
+
+// leaderStoppedFor reports whether a call from call to ret on node n
+// went to it while it named as leader one that stopped on damage: in
+// flight at the stop, or begun in the span it still named that leader
+// after it, and ended within deadline of the stop or its own start, by
+// the client's own timeout, not one that came later.
+func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
+	return deadline > 0 && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
+		inFlight := call < w.at && w.at <= ret && ret-w.at <= deadline
+		begun := w.at <= call && call < w.until && ret-call <= deadline
+		return inFlight || begun
+	})
 }
 
 func isRejection(err error) bool {
