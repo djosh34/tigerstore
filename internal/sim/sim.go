@@ -1746,6 +1746,12 @@ var lagAtEndKey = []byte("lag-at-end")
 func (s *Sim) holdBack() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if at := s.stopAt + s.cfg.ClientTimeout + 100*Millisecond; s.now() < at {
+		// The clients' stop moved since this was set (extendLiveness):
+		// they still call the follower (#1004's Astra review).
+		s.at(at, s.holdBack)
+		return
+	}
 	lead := s.leaderIdx()
 	var lagged, other *node
 	for _, n := range s.nodes {
@@ -2798,11 +2804,20 @@ func (s *Sim) heal() {
 	s.mu.Lock()
 	s.healed = true
 	s.tracef("healing")
-	// A node fenced by now moves the rule's start (recovered).
-	s.extendLiveness()
+	// A node fenced by now moves the rule's start (recovered). A run whose
+	// start did not move keeps its stop (#1004's Astra review).
+	if s.liveFrom() > s.healAt+s.cfg.LiveAfter {
+		s.extendLiveness()
+	}
+	// Every link's window grows now (conn.window): the writers the old
+	// one held go on.
+	wakes := s.growWindows()
 	s.checkRequestedQuorumLoss(true)
 	if s.err != nil {
 		s.mu.Unlock()
+		for _, w := range wakes {
+			wakeUp(w)
+		}
 		return
 	}
 	if !s.grayOnce || s.grayDropped {
@@ -2844,6 +2859,9 @@ func (s *Sim) heal() {
 		}
 	}
 	s.mu.Unlock()
+	for _, w := range wakes {
+		wakeUp(w)
+	}
 	for _, n := range down {
 		if err := s.start(n); err != nil {
 			s.mu.Lock()

@@ -1030,6 +1030,11 @@ func (s *Sim) fence(n *node, why, detail string) {
 	s.lastFenceAt = s.now()
 	s.tracef("node %d: fenced: %s", n.id, detail)
 	s.down(n)
+	if s.healed {
+		// A fence after healing moves the rule's start then (recovered),
+		// past what healing's extendLiveness saw (#1004's Astra review).
+		s.extendLiveness()
+	}
 	if s.cfg.LoseQuorum && s.quorumLostAt == 0 && s.count(func(m *node) bool { return m.fenced }) > (s.cfg.voters()-1)/2 {
 		s.quorumLostAt, s.stats.QuorumLostAt = s.now(), s.now()
 		s.tracef("a majority of the voters is fenced for good: the cluster lost its quorum")

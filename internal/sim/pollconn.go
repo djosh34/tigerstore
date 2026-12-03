@@ -85,6 +85,7 @@ func (c *conn) TryWrite(b []byte) (int, error) {
 	room := c.window() - c.out.size
 	if room <= 0 {
 		s.stats.BlockedWrites++
+		c.heldForRoom()
 		s.mu.Unlock()
 		return 0, unix.EAGAIN
 	}

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -9,17 +10,21 @@ import (
 	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
-// TestALargeReadFitsTheClientTimeout is #925 in the small: a read of
-// the whole keyspace, 48 MiB of values, through a follower must answer
-// within the client's timeout of 3 s. A client link of sendBuffer moved
-// 2 KiB per link delay, about 12 MB/s at this run's delays, and the read
-// timed out, as TestAgedBulk seed 1's did over 160 MB after
-// healing. A real network moves it in milliseconds (clientWindow).
+// TestALargeReadFitsTheClientTimeout is #925 in the small: two reads of
+// the whole keyspace at once, 48 MiB of values each, through a follower's
+// one client connection, must both answer within the client's timeout of
+// 3 s. A client link of sendBuffer moved 2 KiB per link delay, and a read
+// timed out, as TestAgedBulk seed 1's did over 160 MB after healing. One
+// read of 48 MiB took 2.95 s with it, inside the timeout, and the slab of
+// a simulated node holds about 52 MB of values, so the test reads them
+// twice at once (#1004's Astra review). A real network moves them in
+// milliseconds (clientWindow).
 func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 	if simrun.Drive(t, 925) {
 		return
@@ -63,31 +68,44 @@ func TestALargeReadFitsTheClientTimeout(t *testing.T) {
 		}
 		// The follower applies every put first: the read then waits on
 		// nothing but its reply (peer links keep sendBuffer).
-		for {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			s.mu.Lock()
-			behind := follower.proc.wl.applied < leader.proc.wl.applied
+			got, want := follower.proc.wl.applied, leader.proc.wl.applied
 			s.mu.Unlock()
-			if !behind {
+			if got >= want {
 				break
 			}
-			time.Sleep(100 * time.Millisecond)
+			if time.Now().After(deadline) {
+				t.Fatalf("node %d applied to %d, the leader to %d, 30 s after the puts: the read shows nothing", follower.id, got, want)
+			}
 		}
 		// #925's read came 7.5 s after healing: the run has healed.
 		s.mu.Lock()
 		s.healed = true
 		s.mu.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.ClientTimeout))
-		defer cancel()
 		begin := s.now()
-		// As a fork's read of every key takes it (callWL).
-		resp, err := pb.NewKVClient(follower.proc.wl.conn).Range(ctx, &pb.RangeRequest{Key: []byte{0}, RangeEnd: []byte{0}}, grpc.MaxCallRecvMsgSize(math.MaxInt32))
-		if err != nil {
-			t.Fatalf("a read of %d MiB through node %d: %v after %s", puts*size>>20, follower.id, err, seconds(s.now()-begin))
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		took := make([]int64, 2)
+		for i := range errs {
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.ClientTimeout))
+				defer cancel()
+				// As a fork's read of every key takes it (callWL).
+				resp, err := pb.NewKVClient(follower.proc.wl.conn).Range(ctx, &pb.RangeRequest{Key: []byte{0}, RangeEnd: []byte{0}}, grpc.MaxCallRecvMsgSize(math.MaxInt32))
+				if err == nil && len(resp.GetKvs()) != puts {
+					err = fmt.Errorf("it returned %d keys, want %d", len(resp.GetKvs()), puts)
+				}
+				errs[i], took[i] = err, s.now()-begin
+			})
 		}
-		if got := len(resp.GetKvs()); got != puts {
-			t.Fatalf("the read returned %d keys, want %d", got, puts)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("read %d of %d MiB through node %d, with another at once: %v after %s", i, puts*size>>20, follower.id, err, seconds(took[i]))
+			}
 		}
-		t.Logf("a read of %d MiB through node %d took %s", puts*size>>20, follower.id, seconds(s.now()-begin))
+		t.Logf("two reads of %d MiB at once through node %d took %s and %s", puts*size>>20, follower.id, seconds(took[0]), seconds(took[1]))
 	})
 }
 
@@ -180,4 +198,71 @@ func TestASlowClientLinkLeavesNoBacklogPastHealing(t *testing.T) {
 		}
 		t.Logf("a read after healing took %s", seconds(s.now()-begin))
 	})
+}
+
+// TestHealingWakesAWriterTheOldWindowHeld is #1004's Astra review: a
+// write waiting for room in a link's window before healing goes on when
+// healing grows the window, with no read on the other end to make room.
+func TestHealingWakesAWriterTheOldWindowHeld(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		a := writer()
+		s := a.s
+		s.net = network{conns: map[*conn]bool{a: true, a.other: true}}
+		if n, err := a.Write(make([]byte, sendBuffer)); err != nil || n != sendBuffer {
+			t.Fatalf("filling the window: %d bytes, %v", n, err)
+		}
+		if err := a.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := a.Write([]byte{1})
+			done <- err
+		}()
+		time.Sleep(time.Second)
+		select {
+		case err := <-done:
+			t.Fatalf("a write past the full window went on before healing: %v", err)
+		default:
+		}
+		s.mu.Lock()
+		s.healed = true
+		wakes := s.growWindows()
+		s.mu.Unlock()
+		for _, w := range wakes {
+			wakeUp(w)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the write the old window held, once healing grew it: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("a write the old window held still waits a second after healing grew the window")
+		}
+	})
+}
+
+// TestHealingTellsAPollerTheOldWindowHeld is #1004's Astra review: the
+// watcher of a connection whose write would wait for room before healing
+// is told when healing grows the window.
+func TestHealingTellsAPollerTheOldWindowHeld(t *testing.T) {
+	a := writer()
+	s := a.s
+	s.net = network{conns: map[*conn]bool{a: true, a.other: true}}
+	if n, err := a.Write(make([]byte, sendBuffer)); err != nil || n != sendBuffer {
+		t.Fatalf("filling the window: %d bytes, %v", n, err)
+	}
+	told := false
+	a.OnChange(func() { told = true })
+	if n, err := a.TryWrite([]byte{1}); n != 0 || !errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("a write past the full window: %d bytes, %v; want it to wait", n, err)
+	}
+	s.mu.Lock()
+	s.healed = true
+	s.growWindows()
+	s.mu.Unlock()
+	if !told {
+		t.Fatal("the watcher of a write the old window held was not told when healing grew the window")
+	}
 }

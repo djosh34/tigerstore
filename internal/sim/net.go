@@ -39,6 +39,10 @@ type network struct {
 	// connection's state.
 	listeners map[string]*listener
 	conns     map[*conn]bool
+	// held are the connections whose writes waited for room before
+	// healing, in order, for healing to wake (growWindows): a slice, as a
+	// gosim map's iteration draws from the run's random stream.
+	held []*conn
 }
 
 // hosts are the names the nodes listen on: the first three voters', the
@@ -361,6 +365,34 @@ func (c *conn) window() int {
 	return c.s.sendBuffer()
 }
 
+// heldForRoom notes, before healing, that c's write waited for room, so
+// that healing wakes it when the window grows (growWindows). The lock is
+// held.
+func (c *conn) heldForRoom() {
+	if !c.s.healed && !c.held {
+		c.held = true
+		c.s.net.held = append(c.s.net.held, c)
+	}
+}
+
+// growWindows wakes, as healing grows every link's window, the writers
+// the old window held, and tells the watchers of their connections that a
+// write that would wait may not any more (#1004's Astra review). It
+// returns the writers' wakes, for the caller to close after the lock
+// (take). The lock is held.
+func (s *Sim) growWindows() []chan struct{} {
+	var wakes []chan struct{}
+	for _, c := range s.net.held {
+		c.held = false
+		if w := take(&c.out.roomWake); w != nil {
+			wakes = append(wakes, w)
+		}
+		c.changed()
+	}
+	s.net.held = nil
+	return wakes
+}
+
 // pipe is one direction of a connection: the bytes written, each write
 // with the time it arrives.
 type pipe struct {
@@ -499,6 +531,8 @@ type conn struct {
 	// bytes on their way arrive or a pause or stall ends.
 	notify   func()
 	notifyAt *time.Timer
+	// held is set while c is in the network's held (heldForRoom).
+	held bool
 }
 
 // errWouldWait is readNow's and writeNow's answer when the call would
@@ -641,6 +675,7 @@ func (c *conn) Write(b []byte) (int, error) {
 			blocked = true
 			s.stats.BlockedWrites++
 		}
+		c.heldForRoom()
 		wait := int64(math.MaxInt64)
 		if !c.writeDeadline.IsZero() {
 			wait = max(int64(time.Until(c.writeDeadline)), 1)

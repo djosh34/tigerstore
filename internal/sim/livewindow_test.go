@@ -55,3 +55,76 @@ func TestHealingGivesAFencedRunTheRulesWholeWindow(t *testing.T) {
 		return res.Stats
 	}, nil)
 }
+
+// TestAFenceAfterHealingGivesTheRuleItsWholeWindow is #1004's Astra
+// review: a follower damaged just before healing starts again at
+// healing and refuses its disk after it, a fence that moves the rule's
+// start then (recovered). The clients must still run the rule's whole
+// window under it, which healing's extendLiveness could not know yet.
+func TestAFenceAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration - Millisecond
+		var under, want, fencedAt, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			i := slices.IndexFunc(s.nodes, (*node).out)
+			if i < 0 || len(s.nodes[i].fences) == 0 {
+				return errors.New("no node was fenced: the test shows nothing")
+			}
+			fencedAt, healAt = s.nodes[i].fences[len(s.nodes[i].fences)-1], s.healAt
+			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fencedAt <= healAt {
+			t.Fatalf("the node was fenced at %s, before healing at %s: the test shows nothing", seconds(fencedAt), seconds(healAt))
+		}
+		if under < want {
+			t.Fatalf("a node fenced at %s, after healing at %s: the clients ran %s under the rule, want %s", seconds(fencedAt), seconds(healAt), seconds(under), seconds(want))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestHealingLeavesACalmRunsStopAlone is #1004's Astra review: healing
+// moves the clients' stop only for a run whose rule's start moved. A calm
+// run of 5 s with 5 s of healing, whose rule starts LiveAfter after
+// healing, keeps its stop: the rule's 3 s floor is for a start that moved.
+func TestHealingLeavesACalmRunsStopAlone(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.FormUnderFaults = true
+		cfg.Duration, cfg.Heal = 5*Second, 5*Second
+		var stop, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			stop, healAt = s.stopAt, s.healAt
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stop - healAt; got != cfg.Heal {
+			t.Fatalf("a calm run stopped its clients %s after healing, want its Heal of %s", seconds(got), seconds(cfg.Heal))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestALaggedFollowerWaitsForTheClientsMovedStop is #1004's Astra review:
+// LagAtEnd holds a follower back once the clients stop, a timer set at the
+// start. A run whose rule starts late, here a named start at 30 s, moves
+// the clients' stop past that timer, and the follower must not be cut off
+// while they still call it.
+func TestALaggedFollowerWaitsForTheClientsMovedStop(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.LagAtEnd = true
+		cfg.LiveFrom = 30 * Second
+		res := run(t, cfg)
+		checkers(t, res)
+		return res.Stats
+	}, nil)
+}
