@@ -60,13 +60,19 @@ func (n *node) roomFor(c *client, k int64) bool {
 // the read half as it is, waits for room in the client buffers; if so,
 // c's reading stops before it, and c waits in line. A part that fits
 // once the whole messages in it are taken, or that can never fit and is
-// refused, does not wait (client.data).
+// refused, does not wait (client.data). A side call's request is kept
+// whole until its client ends its side (sideRequest), so all of it
+// counts: it waits as a part does, where it was refused as too many
+// requests once read (#737).
 func (c *client) waitsForRoom(n *node, s *stream, p []byte) bool {
 	if c.roomLate && s.id == c.roomSid {
 		// It waited requestTimeout: the part is refused (client.data).
 		return false
 	}
 	grow := partTail(s.buf, p) - s.counted
+	if sideKind(s.kind) {
+		grow = int64(len(s.buf)+len(p)) - s.counted
+	}
 	if grow <= 0 || c.partial+grow > n.connIn || n.roomFor(c, grow) {
 		return false
 	}

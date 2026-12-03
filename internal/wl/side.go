@@ -145,7 +145,9 @@ func newSideServers(cli *clientv3.Client) *sideServers {
 // kept counts in its client's share of requests sent in part, and is
 // refused past it as one sent in part is: kept uncounted, the Lock or
 // Election calls a client never ended held any memory it sent (#689's
-// area-4 review).
+// area-4 review). Its DATA waited for room as a part does
+// (waitsForRoom), so it is refused for want of room only as a part is,
+// once it waited requestTimeout (#737).
 func (n *node) sideRequest(c *client, s *stream, msg []byte) {
 	h := mkHandle(c, s.id)
 	if _, ok := n.takeSideReq(h); ok {
@@ -153,7 +155,7 @@ func (n *node) sideRequest(c *client, s *stream, msg []byte) {
 		return
 	}
 	k := int64(len(msg))
-	if c.partial+k > n.connIn || n.cpool+k > n.sizes.clientInBufs() {
+	if c.partial+k > n.connIn || !n.roomFor(c, k) {
 		n.reject(c, s, errTooManyRequests)
 		return
 	}
