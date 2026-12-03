@@ -1721,7 +1721,18 @@ func (s *Sim) fenceFollower() {
 		n.why = "the run damaged its log to fence it"
 		s.crash(n)
 		if !s.flipWLRecord(n) {
-			s.fail("FenceAt: node %d has no synced record to damage", n.id)
+			// The log holds no record a sync's mark claims yet, as right
+			// after a sync with no mark past the checkpoint's offset:
+			// damage there reads as the torn last sync (wlClaimed). The
+			// node starts again and the fence is tried 100 ms later, while
+			// the clients run (#1074's Opus re-check).
+			if s.now() >= s.stopAt {
+				s.fail("FenceAt: node %d's log held no record a sync's mark claims to damage by the clients' stop at %d ms", n.id, s.stopAt/Millisecond)
+				return
+			}
+			s.tracef("node %d: no record a mark claims to damage to fence it yet", n.id)
+			s.restartLater(n, 1)
+			s.after(100*Millisecond, s.fenceFollower)
 			return
 		}
 		n.corrupted = true
