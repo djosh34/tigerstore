@@ -38,6 +38,9 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 	var handles []handle
 	if mine {
 		seq := binary.LittleEndian.Uint64(data[4:])
+		// Applied, the batch's keys are in the tables, and the growth
+		// held for them and for this node's batches before goes.
+		n.appliedCap(seq)
 		if f := &n.fwd[seq&(fwdSlots-1)]; f.seq == seq && len(f.handles) == nops {
 			handles = f.handles
 			// Answered here, the batch's clients are not timed out.
@@ -116,7 +119,7 @@ func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 		case kind == kMemberAttrs:
 			err = n.applyMemberAttrs(req, index)
 		case kind == kAlarm:
-			err = n.applyAlarm(req, c, s)
+			err = n.applyAlarm(req, index, c, s)
 		case kind == kDowngrade:
 			err = n.applyDowngrade(req, c, s)
 		case kind == kAuthOp:

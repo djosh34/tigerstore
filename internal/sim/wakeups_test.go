@@ -35,7 +35,11 @@ func TestIdleWakeups(t *testing.T) {
 		simrun.Bubble(t, func(t *testing.T) {
 			s, err := formCluster(CalmConfig(seed))
 			if s != nil {
-				defer s.shutdown()
+				defer func() {
+					if err := s.shutdown(); err != nil {
+						t.Error(err)
+					}
+				}()
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -60,14 +60,15 @@ func TestTheReserveTakesWhatPassesAShare(t *testing.T) {
 }
 
 // Many clients at once each read a key of a 1 MiB value on a small
-// budget, where each reply passes its client's share: at 96 MiB the send
-// half is 1.5 MiB, and the clients share it. Every reply is right, what
-// waits to be sent to the clients stays within the reserve and their
-// shares, and replies waited for the reserve. A read that finds the
-// reserve spent waits, unbuilt, until room comes back: a range of two
-// values of 800 KiB, past a lone client's share (#727).
+// budget, where each reply passes its client's share: at one member's
+// least budget the send half is 1.9 MiB, and the clients share it. Every
+// reply is right, what waits to be sent to the clients stays within the
+// reserve and their shares, and replies waited for the reserve. A read
+// that finds the reserve spent waits, unbuilt, until room comes back: a
+// range of two values past a lone client's share, the send half, and
+// within what one reply may take (replyRoom) (#727).
 func TestManyLargeRepliesStayWithinTheReserve(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -78,14 +79,15 @@ func TestManyLargeRepliesStayWithinTheReserve(t *testing.T) {
 	if _, err := c.Put(ctx, "/r/v", string(value)); err != nil {
 		t.Fatal(err)
 	}
-	pair := bytes.Repeat([]byte("w"), 800<<10)
+	z := sizeFor(budget)
+	sendHalf := z.clientBufs() - z.clientInBufs()
+	pair := bytes.Repeat([]byte("w"), int((sendHalf+replyRoom)/4))
 	for _, k := range []string{"/r/w1", "/r/w2"} {
 		if _, err := c.Put(ctx, k, string(pair)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	l := loopOf(tc.ids[0])
-	z := sizeFor(budget)
 	// The reserve, the clients' shares, which sum to the send half or to
 	// the least share each, and each one's send buffer at twice its empty
 	// size, as a record opens in it.
@@ -195,15 +197,22 @@ func TestManyLargeRepliesStayWithinTheReserve(t *testing.T) {
 // share, as the request half is as large as the send half; it is held
 // the same way.
 func TestAWritesReplyWaitsForTheReserve(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	c := tc.clientOf(t, tc.endpoints[0])
-	// Three values pass a lone client's share, the send half of 1.5 MiB
-	// at this budget, within what one reply may take (replyRoom).
-	big := func(b byte) string { return string(bytes.Repeat([]byte{b}, 520<<10)) }
+	// Three values pass a lone client's share, the send half (1.9 MiB at
+	// one member's least budget), within what one reply may take
+	// (replyRoom): the window between them is 64 KiB at this budget, and
+	// closes past about 124 MiB.
+	z := sizeFor(budget)
+	sendHalf := z.clientBufs() - z.clientInBufs()
+	if sendHalf >= replyRoom {
+		t.Fatalf("a lone client's share, %d bytes, is past what one reply may take, %d: no reply built at once passes it", sendHalf, replyRoom)
+	}
+	big := func(b byte) string { return string(bytes.Repeat([]byte{b}, int((sendHalf+replyRoom)/6))) }
 	put := func(k, v string) int64 {
 		r, err := c.Put(ctx, k, v)
 		if err != nil {
@@ -214,7 +223,6 @@ func TestAWritesReplyWaitsForTheReserve(t *testing.T) {
 	modA := put("/h/a", big('a'))
 	modB := []int64{put("/h/b1", big('1')), put("/h/b2", big('2')), put("/h/b3", big('3'))}
 	l := loopOf(tc.ids[0])
-	z := sizeFor(budget)
 	setReserved := func(v int64) {
 		done := make(chan struct{})
 		l.post(func() error {
