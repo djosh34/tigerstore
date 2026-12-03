@@ -1006,7 +1006,9 @@ func (s *Sim) recovered() int64 {
 	// leader late and cost another election (seed 745672193 before #106). Recovery
 	// counts from the later of healing and the last such fsync.
 	t := max(s.healAt, s.grayHealedAt) + s.cfg.LiveAfter
-	if slices.ContainsFunc(s.nodes, (*node).out) {
+	// A node that went out after the clients stopped was in for every
+	// call the rule counts (#1004's Opus re-check).
+	if slices.ContainsFunc(s.nodes, func(n *node) bool { return n.out() && (n.outAt == 0 || n.outAt < s.stopAt) }) {
 		// With a node fenced, every election needs both others. One with
 		// the longer log and one with the higher term reject each other's
 		// pre-votes until the first learns the term from a rejection: one
@@ -1023,11 +1025,14 @@ func (s *Sim) removalDuring(from, to int64) bool {
 	return at > 0 && from <= at+s.cfg.LiveAfter && to >= at
 }
 
-// extendLiveness keeps clients running for at least 3 s under the rule.
-// Moving its start must not remove the calls that check recovery. The
-// lock is held.
+// extendLiveness keeps clients running under the rule for as long as a
+// run whose start of the rule did not move, Heal less LiveAfter, and at
+// least 3 s. Moving its start must not remove the calls that check
+// recovery: a node fenced at healing moved it 2 s, a gray fsync another
+// 0.75 s, and the 3.25 s left held 47 calls of the 50 the rule asks
+// (TestScenarios seed 993, #851). The lock is held.
 func (s *Sim) extendLiveness() {
-	if stop := s.liveFrom() + 3*Second; stop > s.stopAt {
+	if stop := s.liveFrom() + max(3*Second, s.cfg.Heal-s.cfg.LiveAfter); stop > s.stopAt {
 		s.endAt += stop - s.stopAt
 		s.stopAt = stop
 	}

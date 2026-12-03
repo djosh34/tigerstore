@@ -1024,12 +1024,14 @@ func (s *Sim) wlRefused(n *node, err error) bool {
 func (s *Sim) fence(n *node, why, detail string) {
 	n.fenced = true
 	n.fences = append(n.fences, s.now())
+	n.outAt = s.now()
 	n.downForFault(s.now())
 	n.why = why
 	s.stats.Fenced++
 	s.lastFenceAt = s.now()
 	s.tracef("node %d: fenced: %s", n.id, detail)
 	s.down(n)
+	s.outAfterHealing()
 	if s.cfg.LoseQuorum && s.quorumLostAt == 0 && s.count(func(m *node) bool { return m.fenced }) > (s.cfg.voters()-1)/2 {
 		s.quorumLostAt, s.stats.QuorumLostAt = s.now(), s.now()
 		s.tracef("a majority of the voters is fenced for good: the cluster lost its quorum")

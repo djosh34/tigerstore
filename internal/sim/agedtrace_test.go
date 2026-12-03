@@ -99,6 +99,17 @@ import (
 // once, not at the next fetch, so the fork's leader reads one again where
 // it kept it before. With a taken entry kept until the next fetch, the run
 // gives the pin before.
+// #1004 changed both (trace 14a961e2eda59c88, history 0ca44babd4388cae
+// before): #851's whole liveness window and #925's large window once
+// healed. A node is fenced at healing in this fork, so the clients run the
+// rule's whole window, and once healed every link moves its bytes as a
+// window of 4 MiB lets it. With both changes off, the run gives the pin
+// before.
+// #1004's Astra review changed both (trace 670596baf91a4572, history
+// 149af70e6262e75c before): healing moves the clients' stop only for a
+// run whose rule's start moved, a fence after healing moves it, LagAtEnd
+// waits for the moved stop, and healing wakes the writers the old window
+// held. With those four off, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -112,7 +123,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 14a961e2eda59c88 history 0ca44babd4388cae"
+			const want = "seed 1000: trace f609cc4f422bd2ef history e54ae62569858f15"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
