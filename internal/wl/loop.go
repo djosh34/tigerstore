@@ -1254,6 +1254,7 @@ func (l *loop) run() error {
 			n.expireProposals()
 			n.expireMemberRequests()
 			n.expireHeldConfChanges()
+			n.expirePromotions()
 			n.checkMoves()
 			n.autoCompact()
 			n.publish()
@@ -1299,6 +1300,11 @@ func (l *loop) run() error {
 		n.confHold.stepped = false
 		if n.confHold.waiting() {
 			if err := n.releaseConfChanges(); err != nil {
+				return err
+			}
+		}
+		if len(n.promoteWaits) > 0 {
+			if err := n.releasePromotions(); err != nil {
 				return err
 			}
 		}
