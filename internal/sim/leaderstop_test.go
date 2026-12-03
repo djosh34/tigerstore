@@ -2,23 +2,27 @@ package sim
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/mvcc"
+	"github.com/djosh34/tigerstore/internal/simfs"
 	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wal"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage checks
-// that the liveness rule excuses a call to a sound node that named as
+// that the liveness rule excuses a write to a sound node that named as
 // leader one that stopped on damage it found, and that ended in the
 // client's own timeout within its deadline: in flight at the stop
 // (client 5 of TestScenarios seed 99), or begun after it while the node
@@ -28,7 +32,8 @@ import (
 // check. A call begun after the node named another leader, one to a node
 // whose leader did not stop, one that ended before the stop, one that
 // ended otherwise, as by the server's own answer, one that ended past its
-// deadline, and one to another node, still fail.
+// deadline, one to another node, and a range, serializable or
+// linearizable, still fail (#1067's ruling).
 func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) {
 	s, err := newSim(DefaultConfig(1))
 	if err != nil {
@@ -72,6 +77,14 @@ func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) 
 		{"in flight at the stop, ended past its deadline of it", Record{Client: 1, Node: 1, Call: at, Return: at + 3*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"in flight at the stop, ended past its own deadline but within its deadline of the stop", Record{Client: 1, Node: 1, Call: at, Return: at + deadline + 10*Millisecond, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"begun in the span, ended past its deadline", Record{Client: 1, Node: 1, Call: stop.at + Millisecond, Return: stop.at + Millisecond + 2*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
+		// Only a write forwarded to the stopped leader is lost with it. A
+		// serializable range the node answers alone waits on no leader,
+		// and wl asks a new leader for a linearizable one's read index
+		// itself: a range that still times out is counted (#1067's
+		// ruling).
+		{"a write, in flight at the stop", withReq(timedOut(at), &pb.PutRequest{Key: []byte("k"), Value: []byte("v")}), 1, []leaderStop{stop}, true},
+		{"a serializable range, in flight at the stop", withReq(timedOut(at), &pb.RangeRequest{Key: []byte("k"), Serializable: true}), 1, []leaderStop{stop}, false},
+		{"a linearizable range, in flight at the stop", withReq(timedOut(at), &pb.RangeRequest{Key: []byte("k")}), 1, []leaderStop{stop}, false},
 	} {
 		for _, n := range s.nodes {
 			n.fenced, n.fences, n.damageStops, n.faultDowns, n.leaderStops = false, nil, nil, nil, nil
@@ -420,4 +433,131 @@ func TestALeaderStoppedOnDamageAtAReloadOpensTheSpans(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A leader whose process stops on a disk call's error the run injected,
+// as seed 1254's did ("write the log: simfs: input/output error"), opens
+// the same spans on the nodes that named it as a damage stop does: a
+// write they forwarded to it is lost with its process (#1065). Each of
+// the injected errors does: EIO, no space and a read-only file system.
+// It records no damage: neither a damage stop nor a span of being down
+// for a fault, which would excuse a refused dial to it (#1067's Astra
+// review). A stop of a follower no peer names opens no span, and neither
+// does the named leader's kill, a stop the run took and not an injected
+// fault.
+func TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans(t *testing.T) {
+	if simrun.Drive(t, 5058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		for k, fault := range []error{simfs.ErrIO, simfs.ErrNoSpace, simfs.ErrReadOnly} {
+			s := oneLeader(t, 5058+uint64(k))
+			leader, followers := leaderAndFollowers(s)
+			s.mu.Lock()
+			fp := followers[0].proc
+			s.mu.Unlock()
+			s.exited(fp, fmt.Errorf("write the log: %w", fault))
+			s.mu.Lock()
+			for _, n := range s.nodes {
+				if len(n.leaderStops) != 0 {
+					t.Errorf("%v: after follower %d stopped on an injected disk fault, node %d recorded %v, want none", fault, followers[0].id, n.id, n.leaderStops)
+				}
+			}
+			other := followers[1]
+			if other.proc == nil || other.proc.leader() != leader.id {
+				s.mu.Unlock()
+				t.Fatalf("%v: follower %d does not name leader %d", fault, other.id, leader.id)
+			}
+			term, p := other.proc.wl.turn.Term, leader.proc
+			at := s.now()
+			s.mu.Unlock()
+			s.exited(p, fmt.Errorf("write the log: %w", fault))
+			s.mu.Lock()
+			want := []leaderStop{{lead: leader.id, term: term, at: at, until: math.MaxInt64}}
+			if !slices.Equal(other.leaderStops, want) {
+				t.Errorf("%v: node %d named leader %d, which stopped on an injected disk fault at %d: its spans are %v, want %v", fault, other.id, leader.id, at, other.leaderStops, want)
+			}
+			if len(leader.damageStops) != 0 || len(leader.faultDowns) != 0 {
+				t.Errorf("%v: an injected disk fault recorded damage stops %v and down spans %v, want none", fault, leader.damageStops, leader.faultDowns)
+			}
+			s.mu.Unlock()
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
+// A process that has not recovered yet, stopped on an injected disk fault,
+// opens no span: the followers that still name its node name the process
+// before it, killed, whose stop opened none (#1067's Opus review).
+func TestAnUnrecoveredProcessesInjectedFaultOpensNoSpan(t *testing.T) {
+	if simrun.Drive(t, 7058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 7058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, followers := leaderAndFollowers(s)
+		s.mu.Lock()
+		s.kill(leader)
+		s.mu.Unlock()
+		if err := s.start(leader); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		p := leader.proc
+		named := followers[0].proc != nil && followers[0].proc.leader() == leader.id
+		recovered := p != nil && p.wl.recovered
+		s.mu.Unlock()
+		if p == nil || recovered || !named {
+			t.Fatalf("the restarted process: %v, recovered %v; follower %d names it %v; want a process not recovered, named", p != nil, recovered, followers[0].id, named)
+		}
+		s.exited(p, fmt.Errorf("write the log: %w", simfs.ErrIO))
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, n := range s.nodes {
+			if len(n.leaderStops) != 0 {
+				t.Errorf("after node %d's restarted process stopped on an injected disk fault before it recovered, node %d recorded %v, want none", leader.id, n.id, n.leaderStops)
+			}
+		}
+	})
+}
+
+// The named leader's kill, a stop the run took and not an injected fault,
+// opens no span on the nodes that named it (#1067's Astra review).
+func TestALeadersKillOpensNoSpan(t *testing.T) {
+	if simrun.Drive(t, 6058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 6058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, _ := leaderAndFollowers(s)
+		s.mu.Lock()
+		s.kill(leader)
+		s.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, n := range s.nodes {
+			if len(n.leaderStops) != 0 {
+				t.Errorf("after leader %d was killed, node %d recorded %v, want none", leader.id, n.id, n.leaderStops)
+			}
+		}
+	})
+}
+
+// withReq is r with request req.
+func withReq(r Record, req proto.Message) Record {
+	r.req = req
+	return r
 }

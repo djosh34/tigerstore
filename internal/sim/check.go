@@ -56,13 +56,14 @@ func (s *Sim) checkLive(res *Result) error {
 			// replaced the node since or not (#965, #989).
 			continue
 		}
-		if errors.Is(r.Err, errClientTimeout) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
-			// It went to a sound node that named as leader one that
-			// stopped on damage it found, and the client gave up on it at
-			// its own deadline: a write forwarded to that leader
-			// waits until the request timeout, as etcd's does (#1058). It
-			// stays ambiguous, so the history's check still allows it to
-			// have taken effect or not.
+		if errors.Is(r.Err, errClientTimeout) && !isRange(r) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
+			// It was a write that went to a sound node that named as
+			// leader one that stopped on an injected fault, damage it
+			// found or a disk call's error, and the client gave up on it
+			// at its own deadline: a write forwarded to that leader waits
+			// until the request timeout, as etcd's does (#1058, #1065).
+			// It stays ambiguous, so the history's check still allows it
+			// to have taken effect or not.
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -569,15 +570,22 @@ func (n *node) cutOffDuring(call, ret int64) bool {
 // damageStopped records that node n's process stopped on damage it
 // found, a value or record that does not check, while it ran or as it
 // started again from its log: the stop's time, and the start of its span
-// of being down for that fault.
-// Each other sound node whose running process named n as leader opens a
-// span of still naming it (leaderStops): a write it forwarded to n is
-// lost with n's process. The span depends only on what that node names,
-// not on whether, or when, n had stepped down. The lock is held.
+// of being down for that fault, and the spans of the nodes that named it
+// as leader (leaderStopped). The lock is held.
 func (s *Sim) damageStopped(n *node) {
 	now := s.now()
 	n.damageStops = append(n.damageStops, now)
 	n.downForFault(now)
+	s.leaderStopped(n, now)
+}
+
+// leaderStopped records that node n's process stopped at now on a fault
+// the run injected, damage it found or a disk call's error (#1065): each
+// other sound node whose running process named n as leader opens a span
+// of still naming it (leaderStops). A write it forwarded to n is lost
+// with n's process. The span depends only on what that node names, not
+// on whether, or when, n had stepped down. The lock is held.
+func (s *Sim) leaderStopped(n *node, now int64) {
 	for _, m := range s.nodes {
 		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id && !m.damaged() {
 			m.leaderStops = append(m.leaderStops, leaderStop{lead: n.id, term: m.proc.wl.turn.Term, at: now, until: math.MaxInt64})
@@ -586,12 +594,12 @@ func (s *Sim) damageStopped(n *node) {
 }
 
 // leaderStop is a span in which a node's process still named as leader,
-// at term, one that had stopped on damage it found: from the stop until
-// the node's first turn that named another leader or term, or none, or
-// its process stopped or started again. term is the durable term the
-// node's turn shows (wl.TurnState.Term), which may trail the leader it
-// names while an append waits in the log's stage, so a close can come
-// that much late or early.
+// at term, one that had stopped on an injected fault (leaderStopped):
+// from the stop until the node's first turn that named another leader or
+// term, or none, or its process stopped or started again. term is the
+// durable term the node's turn shows (wl.TurnState.Term), which may trail
+// the leader it names while an append waits in the log's stage, so a
+// close can come that much late or early.
 type leaderStop struct {
 	lead, term uint64
 	at, until  int64
@@ -610,12 +618,22 @@ func (n *node) leaderKnown(t int64, lead, term uint64) {
 
 // leaderStoppedFor reports whether a call from call to ret on node n
 // ended within the client's deadline of its own start, and went to n
-// while it named as leader one that stopped on damage: in flight at the
-// stop, or begun in the span it still named that leader after it.
+// while it named as leader one that stopped on an injected fault: in
+// flight at the stop, or begun in the span it still named that leader
+// after it.
 func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
 	return deadline > 0 && ret-call <= deadline && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
 		return call < w.at && w.at <= ret || w.at <= call && call < w.until
 	})
+}
+
+// isRange reports whether call r is a range, whose timeout is no write
+// forwarded to a leader that stopped: a node answers a serializable one
+// alone, and wl asks a new leader for a linearizable one's read index
+// itself (#1067's ruling).
+func isRange(r *Record) bool {
+	_, ok := r.req.(*pb.RangeRequest)
+	return ok
 }
 
 func isRejection(err error) bool {
