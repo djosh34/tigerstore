@@ -75,6 +75,9 @@ type node struct {
 	// its Raft would drop them (confBlocked): followers' proposals, and
 	// its own clients' requests.
 	confHold confHold
+	// promoteWaits are the promotions the leader holds until it has
+	// applied what was committed when each came (releasePromotions).
+	promoteWaits []heldPromote
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
 	// heldApplies are the applies testHoldApply holds, in order.
