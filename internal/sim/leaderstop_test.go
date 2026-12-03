@@ -76,11 +76,14 @@ func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) 
 		{"in flight at the stop, ended past its deadline of it", Record{Client: 1, Node: 1, Call: at, Return: at + 3*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"in flight at the stop, ended past its own deadline but within its deadline of the stop", Record{Client: 1, Node: 1, Call: at, Return: at + deadline + 10*Millisecond, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"begun in the span, ended past its deadline", Record{Client: 1, Node: 1, Call: stop.at + Millisecond, Return: stop.at + Millisecond + 2*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
-		// A serializable range the node answers alone waits on no leader;
-		// a linearizable one waits on its leader's read index, as a
-		// forwarded write does (#1067's Astra review).
+		// Only a write forwarded to the stopped leader is lost with it. A
+		// serializable range the node answers alone waits on no leader,
+		// and wl asks a new leader for a linearizable one's read index
+		// itself: a range that still times out is counted (#1067's
+		// ruling).
+		{"a write, in flight at the stop", withReq(timedOut(at), &pb.PutRequest{Key: []byte("k"), Value: []byte("v")}), 1, []leaderStop{stop}, true},
 		{"a serializable range, in flight at the stop", withReq(timedOut(at), &pb.RangeRequest{Key: []byte("k"), Serializable: true}), 1, []leaderStop{stop}, false},
-		{"a linearizable range, in flight at the stop", withReq(timedOut(at), &pb.RangeRequest{Key: []byte("k")}), 1, []leaderStop{stop}, true},
+		{"a linearizable range, in flight at the stop", withReq(timedOut(at), &pb.RangeRequest{Key: []byte("k")}), 1, []leaderStop{stop}, false},
 	} {
 		for _, n := range s.nodes {
 			n.fenced, n.fences, n.damageStops, n.faultDowns, n.leaderStops = false, nil, nil, nil, nil

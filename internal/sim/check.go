@@ -56,14 +56,14 @@ func (s *Sim) checkLive(res *Result) error {
 			// replaced the node since or not (#965, #989).
 			continue
 		}
-		if errors.Is(r.Err, errClientTimeout) && !servedLocally(r) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
-			// It went to a sound node that named as leader one that
-			// stopped on an injected fault, damage it found or a disk
-			// call's error, and the client gave up on it at its own
-			// deadline: a write forwarded to that leader waits until the
-			// request timeout, as etcd's does (#1058, #1065). It stays
-			// ambiguous, so the history's check still allows it to have
-			// taken effect or not.
+		if errors.Is(r.Err, errClientTimeout) && !isRange(r) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
+			// It was a write that went to a sound node that named as
+			// leader one that stopped on an injected fault, damage it
+			// found or a disk call's error, and the client gave up on it
+			// at its own deadline: a write forwarded to that leader waits
+			// until the request timeout, as etcd's does (#1058, #1065).
+			// It stays ambiguous, so the history's check still allows it
+			// to have taken effect or not.
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -627,12 +627,13 @@ func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
 	})
 }
 
-// servedLocally reports whether call r is one its node answers alone, a
-// serializable range, which waits on no leader: its timeout is no write
-// forwarded to a leader that stopped (#1067's Astra review).
-func servedLocally(r *Record) bool {
-	rr, ok := r.req.(*pb.RangeRequest)
-	return ok && rr.GetSerializable()
+// isRange reports whether call r is a range, whose timeout is no write
+// forwarded to a leader that stopped: a node answers a serializable one
+// alone, and wl asks a new leader for a linearizable one's read index
+// itself (#1067's ruling).
+func isRange(r *Record) bool {
+	_, ok := r.req.(*pb.RangeRequest)
+	return ok
 }
 
 func isRejection(err error) bool {
