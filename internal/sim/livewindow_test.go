@@ -160,3 +160,37 @@ func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) 
 		return res.Stats
 	}, nil)
 }
+
+// TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone is #1004's Opus
+// re-check: a follower fenced after the clients stopped moved the rule's
+// start 2 s (recovered) and the clients' stop with it, but the clients had
+// exited and called no more, so the rule lost 2 s of its calls. A node
+// that goes out after the clients stopped moves neither: every call the
+// rule counts came while it was in.
+func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
+		var stop, from, healAt, fencedAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			i := slices.IndexFunc(s.nodes, (*node).out)
+			if i < 0 || len(s.nodes[i].fences) == 0 {
+				return errors.New("no node was fenced: the test shows nothing")
+			}
+			fencedAt = s.nodes[i].fences[len(s.nodes[i].fences)-1]
+			stop, from, healAt = s.stopAt, s.liveFrom(), s.healAt
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fencedAt < healAt+cfg.Heal {
+			t.Fatalf("the node was fenced at %s, before the clients stopped at %s: the test shows nothing", seconds(fencedAt), seconds(healAt+cfg.Heal))
+		}
+		if from != healAt+cfg.LiveAfter || stop != healAt+cfg.Heal {
+			t.Fatalf("a node fenced at %s, after the clients stopped at %s: the rule starts at %s and the clients stop at %s, want %s and %s", seconds(fencedAt), seconds(healAt+cfg.Heal), seconds(from), seconds(stop), seconds(healAt+cfg.LiveAfter), seconds(healAt+cfg.Heal))
+		}
+		return res.Stats
+	}, nil)
+}

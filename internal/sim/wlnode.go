@@ -1024,6 +1024,7 @@ func (s *Sim) wlRefused(n *node, err error) bool {
 func (s *Sim) fence(n *node, why, detail string) {
 	n.fenced = true
 	n.fences = append(n.fences, s.now())
+	n.outAt = s.now()
 	n.downForFault(s.now())
 	n.why = why
 	s.stats.Fenced++

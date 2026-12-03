@@ -1006,7 +1006,9 @@ func (s *Sim) recovered() int64 {
 	// leader late and cost another election (seed 745672193 before #106). Recovery
 	// counts from the later of healing and the last such fsync.
 	t := max(s.healAt, s.grayHealedAt) + s.cfg.LiveAfter
-	if slices.ContainsFunc(s.nodes, (*node).out) {
+	// A node that went out after the clients stopped was in for every
+	// call the rule counts (#1004's Opus re-check).
+	if slices.ContainsFunc(s.nodes, func(n *node) bool { return n.out() && (n.outAt == 0 || n.outAt < s.stopAt) }) {
 		// With a node fenced, every election needs both others. One with
 		// the longer log and one with the higher term reject each other's
 		// pre-votes until the first learns the term from a rejection: one

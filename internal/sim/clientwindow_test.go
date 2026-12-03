@@ -211,12 +211,25 @@ func TestASlowClientLinkLeavesNoBacklogPastHealing(t *testing.T) {
 // TestHealingWakesAWriterTheOldWindowHeld is #1004's Astra review: a
 // write waiting for room in a link's window before healing goes on when
 // healing grows the window, with no read on the other end to make room.
+// It runs heal itself (#1004's Opus re-check), on a run whose nodes are
+// all fenced, so that healing starts none.
 func TestHealingWakesAWriterTheOldWindowHeld(t *testing.T) {
 	simrun.Bubble(t, func(t *testing.T) {
-		a := writer()
-		s := a.s
-		s.net = network{conns: map[*conn]bool{a: true, a.other: true}}
-		if n, err := a.Write(make([]byte, sendBuffer)); err != nil || n != sendBuffer {
+		s, err := newSim(CalmConfig(1004))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range s.nodes {
+			n.fenced = true
+		}
+		a, b := &conn{s: s, from: 0, to: 1}, &conn{s: s, from: 1, to: 0}
+		a.in, a.out = newPipe(), newPipe()
+		b.in, b.out, a.other, b.other = a.out, a.in, b, a
+		s.mu.Lock()
+		s.net.conns[a], s.net.conns[b] = true, true
+		full := s.sendBuffer()
+		s.mu.Unlock()
+		if n, err := a.Write(make([]byte, full)); err != nil || n != full {
 			t.Fatalf("filling the window: %d bytes, %v", n, err)
 		}
 		if err := a.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -233,12 +246,7 @@ func TestHealingWakesAWriterTheOldWindowHeld(t *testing.T) {
 			t.Fatalf("a write past the full window went on before healing: %v", err)
 		default:
 		}
-		s.mu.Lock()
-		wakes := s.markHealed()
-		s.mu.Unlock()
-		for _, w := range wakes {
-			wakeUp(w)
-		}
+		s.heal()
 		select {
 		case err := <-done:
 			if err != nil {

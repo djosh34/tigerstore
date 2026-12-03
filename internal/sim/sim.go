@@ -574,6 +574,9 @@ type node struct {
 	// inactive is a member not yet added, or a process stopped because
 	// it was removed. Cold recovery must still read that process's disk.
 	inactive bool
+	// outAt is when the node last went out for good, fenced or inactive
+	// on its removal, 0 if it never did while the run ran (recovered).
+	outAt int64
 	// rotted is set when the run flipped a bit of a value of entry
 	// rotEntry, in segment rotSeg, file rotFile, on the disk of this
 	// running node. It stays set even if recovery no longer names that
@@ -2300,6 +2303,7 @@ func (s *Sim) exited(p *proc, err error) {
 			w.stoppedAt, w.stoppedCommit = s.now(), n.hs.commit
 		}
 		n.inactive = true
+		n.outAt = s.now()
 		s.down(n)
 		s.outAfterHealing()
 	case injected(err):
@@ -2682,7 +2686,8 @@ func (s *Sim) lateStop() {
 	if s.healed && s.now() <= s.recovered() {
 		// The guaranteed disk fault fired after healing. The liveness
 		// rule starts once the node is back (check.go); the clients keep
-		// going for 3 s more than that, so the rule has calls to check.
+		// going under it for Heal less LiveAfter, at least 3 s
+		// (extendLiveness), so the rule has calls to check.
 		// Only a stop before the rule would have started counts, so the
 		// bound stays fixed:
 		// a node that keeps stopping later fails the rule. A run with a
@@ -2799,8 +2804,6 @@ func (s *Sim) checkRequestedQuorumLoss(atHealing bool) {
 	}
 }
 
-// heal ends the faults: every link comes up, half-open links and disk
-// stalls end, and every node that is down starts.
 // markHealed marks the run healed: every link's window grows
 // (conn.window), and the writers and pollers the old one held go on
 // (growWindows). It returns the writers' wakes, for the caller to close
@@ -2811,15 +2814,18 @@ func (s *Sim) markHealed() []chan struct{} {
 }
 
 // outAfterHealing extends the clients' run once a node went out for good
-// after healing, fenced or inactive on its removal: the rule's start
-// moves then (recovered), past what healing's extendLiveness saw (#1004's
-// reviews). The lock is held.
+// after healing, fenced or inactive on its removal, while they still run:
+// the rule's start moves then (recovered), past what healing's
+// extendLiveness saw. One that goes out after the clients stopped moves
+// neither (#1004's reviews). The lock is held.
 func (s *Sim) outAfterHealing() {
-	if s.healed {
+	if s.healed && s.now() < s.stopAt {
 		s.extendLiveness()
 	}
 }
 
+// heal ends the faults: every link comes up, half-open links and disk
+// stalls end, and every node that is down starts.
 func (s *Sim) heal() {
 	s.mu.Lock()
 	wakes := s.markHealed()
