@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -9,8 +10,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/mvcc"
 	"github.com/djosh34/tigerstore/internal/simrun"
+	"github.com/djosh34/tigerstore/internal/wal"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
@@ -378,6 +381,43 @@ func TestAStoppedLeadersRestartLeavesAFollowersSpanOpen(t *testing.T) {
 		}
 		if still == 0 {
 			t.Fatalf("no follower still named leader %d when it started again at %d", leader.id, leader.since)
+		}
+	})
+}
+
+// A leader whose start again from its log, after a snapshot install or a
+// failed fetch, finds the damage and ends the process takes the other
+// damage-stop path in exited: it opens the same spans on the nodes that
+// named it (#1062's combined re-check).
+func TestALeaderStoppedOnDamageAtAReloadOpensTheSpans(t *testing.T) {
+	if simrun.Drive(t, 4058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 4058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, followers := leaderAndFollowers(s)
+		terms := namedTerms(s)
+		s.mu.Lock()
+		leader.corrupted = true
+		p := leader.proc
+		s.mu.Unlock()
+		s.exited(p, errors.Join(core.ErrInstalled, wal.ErrCorrupt))
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if len(leader.damageStops) != 1 {
+			t.Fatalf("leader %d's start from its log found damage, and the damage stops are %v, want one", leader.id, leader.damageStops)
+		}
+		at := leader.damageStops[0]
+		for _, n := range followers {
+			want := []leaderStop{{lead: leader.id, term: terms[n], at: at, until: math.MaxInt64}}
+			if !slices.Equal(n.leaderStops, want) {
+				t.Errorf("node %d named leader %d, which stopped on damage at a reload at %d: its spans are %v, want %v", n.id, leader.id, at, n.leaderStops, want)
+			}
 		}
 	})
 }

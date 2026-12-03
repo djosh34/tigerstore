@@ -567,8 +567,9 @@ func (n *node) cutOffDuring(call, ret int64) bool {
 }
 
 // damageStopped records that node n's process stopped on damage it
-// found, at its fence or a value or record that does not check: the
-// stop's time, and the start of its span of being down for that fault.
+// found, a value or record that does not check, while it ran or as it
+// started again from its log: the stop's time, and the start of its span
+// of being down for that fault.
 // Each other sound node whose running process named n as leader opens a
 // span of still naming it (leaderStops): a write it forwarded to n is
 // lost with n's process. The span depends only on what that node names,
