@@ -552,6 +552,12 @@ type node struct {
 	// one was cut off by the fault, not refused by a sound node (checkLive,
 	// #965, #989).
 	fences, damageStops []int64
+	// leaderStops are the spans this node's process, sound, still named as
+	// leader one that had stopped on damage it found (damageStopped): a
+	// write it forwarded to that leader waits, as etcd's does, until the
+	// request timeout (7 s) drops it, past a client's own deadline
+	// (checkLive, #1058).
+	leaderStops []leaderStop
 	// faultDowns are the spans the node was down for a fault it met: from
 	// a damage stop or a fence until it, or its replacement, started
 	// again, the last open until then. Kept when an operator replaces it:
@@ -2259,8 +2265,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// end, it stays down, as an operator would replace its disk, and
 		// the checks at the end leave it out.
 		s.stats.RotStops++
-		n.damageStops = append(n.damageStops, s.now())
-		n.downForFault(s.now())
+		s.damageStopped(n)
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
 			s.crash(n)
@@ -2272,8 +2277,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// failed fetch, and recovery found the damage and ended the
 		// process, as a start on this disk refuses it. The restart
 		// fences it.
-		n.damageStops = append(n.damageStops, s.now())
-		n.downForFault(s.now())
+		s.damageStopped(n)
 		s.stopNode(n)
 	case s.cfg.Membership && (core.FailureOf(err) == core.Leave || errors.Is(err, wl.ErrRemoved)):
 		if w := &s.membership; n.id == w.id && errors.Is(err, wl.ErrRemoved) {
@@ -2615,6 +2619,7 @@ func (s *Sim) down(n *node) {
 		n.disk.Fault = nil
 	}
 	n.proc, n.duringInstall = nil, nil
+	n.leaderKnown(s.now(), 0, 0)
 	n.since = s.now()
 	if n.why == "" {
 		n.why = "the run took it down"
