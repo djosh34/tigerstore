@@ -824,7 +824,10 @@ type Sim struct {
 	// chunks where the run's records keep their older bytes (arena).
 	pages, chunks *keptPages
 	stats         Stats
-	uncached      atomic.Int64 // the reads Faults.Uncached sent off the loop
+	// slowReads, if set by a test, makes every read of one node's log
+	// segments wait until a time (file.ReadAt).
+	slowReads atomic.Pointer[slowReads]
+	uncached  atomic.Int64 // the reads Faults.Uncached sent off the loop
 	// snaps is how far the snapshot streams the nodes served got
 	// (progress).
 	snaps snapProgress
@@ -2948,3 +2951,10 @@ func (s *Sim) shutdown() error {
 
 // applied is the index p's node applied.
 func (p *proc) applied() uint64 { return p.wl.turn.Applied }
+
+// slowReads is a window in which node n's reads of its log segments wait
+// until until, as on a disk behind other writes (#1060).
+type slowReads struct {
+	n     *node
+	until time.Time
+}
