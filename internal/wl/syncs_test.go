@@ -217,8 +217,8 @@ func TestASkippedCommitSyncsWithinItsBound(t *testing.T) {
 	}
 	w.skippedAt = at.Add(-commitHold - time.Millisecond)
 	w.kick()
-	if !w.inflight || w.want.Load() != w.off {
-		t.Fatalf("a commit skipped past commitHold was not synced: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.off)
+	if !w.inflight || w.want.Load() != w.dataOff() {
+		t.Fatalf("a commit skipped past commitHold was not synced: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.dataOff())
 	}
 	if !w.skippedAt.IsZero() || w.stats.flushes != 1 {
 		t.Fatalf("after its sync: skipped at %v, flushes %d; want none left, 1", w.skippedAt, w.stats.flushes)
@@ -269,8 +269,8 @@ func TestADeferredSyncEndsWithWhatItWaitsFor(t *testing.T) {
 		t.Fatalf("the skipped commit's sync: in flight %v, deferred %v; want deferred", w.inflight, w.deferred)
 	}
 	w.markIdle(now)
-	if !w.inflight || w.want.Load() != w.off {
-		t.Fatalf("the idle mark did not take the skipped commit: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.off)
+	if !w.inflight || w.want.Load() != w.dataOff() {
+		t.Fatalf("the idle mark did not take the skipped commit: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.dataOff())
 	}
 	if w.deferred {
 		t.Fatalf("the idle mark's sync took the skipped commit, and the sync deferred for it stayed: the loop wakes at once for it (%v ago) until the mark's sync ends", time.Since(w.deferUntil()))
@@ -317,7 +317,7 @@ func TestAnAppendSyncsAHeldCommitAtOnce(t *testing.T) {
 	}
 	w.pending = append(w.pending, walJob{end: w.off, at: time.Now(), ents: true})
 	w.kick()
-	if !w.inflight || w.want.Load() != w.off {
-		t.Fatalf("an append after a held commit did not start the sync of both: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.off)
+	if !w.inflight || w.want.Load() != w.dataOff() {
+		t.Fatalf("an append after a held commit did not start the sync of both: in flight %v, the sync up to %d of %d", w.inflight, w.want.Load(), w.dataOff())
 	}
 }

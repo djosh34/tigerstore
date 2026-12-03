@@ -30,8 +30,41 @@ type peerOut struct {
 	peer uint64
 	beat bool // the connection of heartbeats and votes (beatMark)
 	// appSince is when the first append sent since the peer last
-	// answered one went out, zero while none waits (onBeats).
+	// answered one went out, or the last answer if appends sent before
+	// it are still unanswered (noteLanes); zero while none waits
+	// (onBeats).
 	appSince time.Time
+	// queued are the appends sent one after another and not answered
+	// yet (sendPeer).
+	queued queued
+	// took is how long the largest append the peer answered whole so far,
+	// of tookBytes bytes, took from leaving the buffer to its answer; 0
+	// until one was (peerOut.answered): how long held appends' bytes may
+	// still be on their way (onTheWay).
+	took      time.Duration
+	tookBytes uint64
+}
+
+// queued are appends sent to a peer, one after another at one term, and
+// not answered yet: the index before their first entry, their last
+// entry, where the last one's bytes end, counted as sock.written counts,
+// and whether each carried the batches it would name. apps are each
+// append's last entry and bytes, where an answer ends an append whole;
+// wrote is when their bytes all left the buffer, zero while some are in
+// it (peerOut.written).
+type queued struct {
+	term, prev, last, end uint64
+	wrote                 time.Time
+	carry                 bool
+	apps                  []sentApp
+}
+
+// sentApp is an append queued on a peer: its last entry, where its bytes
+// begin and end, counted as sock.written counts, and when they left the
+// buffer, zero while they are in it.
+type sentApp struct {
+	last, start, end uint64
+	wrote            time.Time
 }
 
 type peerIn struct {
@@ -175,7 +208,7 @@ func run(ctx context.Context, cfg Config) error {
 		ckptDir: filepath.Join(cfg.DataDir, "ckpt"), ckptLog: cmp.Or(cfg.CheckpointLog, ckptMin), ckptKeys: cfg.CheckpointChunkKeys, catchup: cmp.Or(cfg.CatchupEntries, storageWindow), confState: &pb.ConfState{},
 		self:   member{id: cfg.ID, name: cfg.Name, clientURLs: cfg.ClientURLs},
 		format: baseFormat, auth: newAuthStore(), tokens: map[string]*simpleToken{}, logins: map[handle]authLogin{},
-		oldPeerWire: cfg.oldPeerWire, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
+		oldPeerWire: cfg.oldPeerWire, sharePinned: cfg.tablesShare, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
 	}
 	if cfg.TraceLargePuts {
 		n.putTimings = &putTimings{pending: make(map[uint64][]*putTiming)}
@@ -222,12 +255,14 @@ func run(ctx context.Context, cfg Config) error {
 	// takes what the log holds after it; Raft then hands out the committed
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
-	n.storage.heldMax = n.sizes.held
+	n.storage.raftApplied = n.raftApplied
+	n.storage.heldMax = cmp.Or(cfg.HeldEntries, n.sizes.held)
+	n.st.slabCap = cfg.slabCap
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {
 		return err
 	}
-	if n.wal, err = openWALRing(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.storage.restore); err != nil {
+	if n.wal, err = openWALRun(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.run, n.storage.restore); err != nil {
 		return err
 	}
 	if r := n.wal.ring; r != nil {
@@ -271,6 +306,11 @@ func run(ctx context.Context, cfg Config) error {
 	// Every entry the log holds past the commit has its commit synced
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()
+	n.recoveredCommit = n.commit
+	n.storage.replayTo = n.recoveredLast
+	if err := n.seedBacklog(); err != nil {
+		return err
+	}
 	if planted.On("B23") && n.commit > n.applied {
 		n.plantedSkip = n.commit
 	}
@@ -291,6 +331,9 @@ func run(ctx context.Context, cfg Config) error {
 	n.shell = l
 	if testLoops != nil {
 		testLoops(n.id, l)
+	}
+	if testNodes != nil {
+		testNodes.Store(cfg.DataDir, n)
 	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
 	if l.epfd, err = n.sys.epollCreate(); err != nil {
@@ -324,6 +367,7 @@ func run(ctx context.Context, cfg Config) error {
 	}
 	n.extensive = cfg.ExtensiveMetrics
 	n.quota = cmp.Or(cfg.QuotaBackendBytes, defaultQuota)
+	n.linePinned = cfg.TablesLine
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
@@ -622,6 +666,11 @@ func (l *loop) handOver(h *handoff) {
 
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
+
+// testNodes, set only by tests, keeps each node a start makes by its data
+// directory, for the cluster tests' check of the members' states when
+// they stop (testCluster.stop).
+var testNodes *sync.Map
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
 // its context is done and, if it leads, it has no one to hand the
@@ -1102,6 +1151,11 @@ func (l *loop) run() error {
 	if n.id == 1 {
 		_ = n.rn.Campaign()
 	}
+	// A start past its replay, its checkpoint at its commit, applies
+	// nothing until a write: the tables it loaded are checked now.
+	n.checkTables()
+	// idle is whether the last wait found no event.
+	idle := false
 	for {
 		// Round up: a wait of less than a millisecond must not spin.
 		timeout := 0
@@ -1114,8 +1168,22 @@ func (l *loop) run() error {
 		if d := time.Until(wake); d > 0 && !n.syncReady() && !n.bigReady() && !n.bigWatchReady() {
 			timeout = int((d + time.Millisecond - 1) / time.Millisecond)
 		}
+		// Idle, the loop goes on with a compaction's trim, an arena move or
+		// a due history move, and looks for events again without waiting
+		// while it has more (#998, #1036, #1040).
+		if idle && timeout > 0 {
+			trimming := n.st.trimming
+			if n.st.idleTrim() {
+				timeout = 0
+			}
+			if trimming && !n.st.trimming {
+				// The trim's skip of the tables' check ended here.
+				n.checkTables()
+			}
+		}
 		l.watch.wait()
 		k, err := n.sys.epollWait(l.epfd, events, timeout)
+		idle = k == 0
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			return err
 		}
@@ -1212,8 +1280,11 @@ func (l *loop) run() error {
 		if n.wal.deferred {
 			n.wal.kick()
 		}
-		// The records this turn's reads built again go within the budget.
+		// The records this turn's reads built again go within the budget,
+		// a move of the key arena down goes on a step (stepArena), and a
+		// move of the history made due on an earlier turn runs (stepHist).
 		n.st.keepWithin()
+		n.stepMoves()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)
@@ -1321,6 +1392,9 @@ func (l *loop) flush() {
 		if err != nil {
 			l.closeSock(s.idx)
 			continue
+		}
+		if p, isPeer := n.socks[s.idx].(*peerOut); isPeer {
+			p.flushed(n.now)
 		}
 		noIn := false
 		if c, isClient := n.socks[s.idx].(*client); isClient {
@@ -1559,6 +1633,10 @@ type counters struct {
 	// of, and refusalsGot those a leader told this follower of
 	// (refusal.go).
 	propsDropped, refusalsSent, refusalsGot int
+	// shareRefusals and lagRefusals count the writes this node refused as
+	// too many requests for its writes in flight past its allowance, and
+	// for its applies lagging its commit (inflight.go).
+	shareRefusals, lagRefusals int
 	// appendsDropped counts the appends this follower dropped for want of
 	// room in its log, and appendsTrimmed those it kept only the first
 	// entries of (refusal.go).
@@ -1632,10 +1710,19 @@ func (l *loop) logStats() {
 		m.rss>>20, m.goTotal>>20, m.goLive>>20, m.goGoal>>20, m.keys>>20, m.hash>>20, m.hist>>20, m.arena>>20, m.slabTop>>20, m.slabUsed>>20, m.tree>>20, m.ch>>20,
 		m.sockOut>>20, m.sockIn>>20, m.held>>20, m.clientHeld>>20, l.n.clients, l.n.stats.clientsRefused, m.clientPartial>>20)
 	n := l.n
-	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d",
+	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d (unapplied %d, in the start's replay %d), read off the loop %d",
 		n.ring.stats.spans, n.rx.stats.spans, n.side.stats.spans, n.ring.stats.heap, n.rx.stats.heap, n.side.stats.heap,
-		n.storage.stats.letGo, n.storage.stats.reads)
+		n.storage.stats.letGo, n.storage.stats.reads, n.storage.stats.unappliedReads, n.storage.stats.replayReads, n.storage.stats.fetched)
 	l.logger.Printf("rings: sweeps %d; oldest held: %s / %s / %s", n.ring.stats.sweeps, n.ring.held(), n.rx.held(), n.side.held())
+	if line := n.tablesLine(); line != 0 && n.stats.shareRefusals+n.stats.lagRefusals > 0 {
+		// The tables' line and the writes in flight held to it (#1034,
+		// #1039): the writes refused as too many requests so far, once
+		// there are any. Logged every period, the line moved the
+		// simulator's trace pin, which takes the nodes' logs, with no
+		// write held back (#1039's ci).
+		l.logger.Printf("tables: %d MB of a line of %d MB; in flight %d KB of %d KB allowed, backlog %d pushes; refused as too many requests: in flight %d, apply lag %d",
+			n.st.tableBytes()>>20, line>>20, n.heldInFlight()>>10, n.inFlightAllowance()>>10, n.backlogPushes(), n.stats.shareRefusals, n.stats.lagRefusals)
+	}
 	if w := n.wal; w != nil && w.ring != nil {
 		// What the log's ring takes and refuses (#814): a follower that
 		// drops its leader's appends for want of room, with pledges that

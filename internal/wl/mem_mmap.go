@@ -3,6 +3,7 @@
 package wl
 
 import (
+	"errors"
 	"fmt"
 
 	"golang.org/x/sys/unix"
@@ -37,5 +38,14 @@ func unixMunmap(b []byte) error { return unix.Munmap(b) }
 var pageSize = unix.Getpagesize()
 
 // dropPages gives b's pages back to the system: they read as zeros, and
-// take memory again when written. b starts on a page.
-func dropPages(b []byte) { _ = unix.Madvise(b, unix.MADV_DONTNEED) }
+// take memory again when written. b starts on a page. It reports whether
+// the system took them: a locked page (--memory-mlock) refuses
+// MADV_DONTNEED, and is dropped with MADV_DONTNEED_LOCKED where the kernel
+// has it (Linux 5.18) (#1028's review).
+func dropPages(b []byte) bool {
+	err := unix.Madvise(b, unix.MADV_DONTNEED)
+	if errors.Is(err, unix.EINVAL) {
+		err = unix.Madvise(b, unix.MADV_DONTNEED_LOCKED)
+	}
+	return err == nil
+}

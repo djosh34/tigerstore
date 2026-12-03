@@ -110,6 +110,20 @@ type Config struct {
 	// checkpoint of its few keys is several writes, which a crash may
 	// keep only some of.
 	CheckpointChunkKeys int
+	// HeldEntries is the most of its entries' data Raft's storage holds,
+	// 0 for what the budget leaves it (sizes.held). The simulator sets it
+	// low in a run, so that a follower that lags is sent entries read back
+	// from the log (#704).
+	HeldEntries int64
+	// TablesLine is how much the store's tables may take before the node
+	// raises its NOSPACE alarm (#1034), 0 for a quarter of MemoryBudget.
+	// The simulator sets it lower: its tables are a few hundredths of a
+	// real node's, and refused at their own room before the quarter.
+	TablesLine int64
+	// tablesShare, if set, is a test's share of writes in flight in place
+	// of tablesMargin's (node.tablesShare): a smaller one, for floods of
+	// fewer clients under -race.
+	tablesShare int64
 	// oldPeerWire makes the node act on the wire as a release before the
 	// refusal frame (refusal.go), for a test's mixed cluster.
 	oldPeerWire bool
@@ -117,6 +131,9 @@ type Config struct {
 	// on, as ckptHold does for every node: a test's one node whose log
 	// fills.
 	holdCkpt *atomic.Bool
+	// slabCap, if set, caps the store's slab limit, for the test that
+	// measures the least slab a node makes progress with (slabMin).
+	slabCap int64
 }
 
 // Member is one member of the cluster.

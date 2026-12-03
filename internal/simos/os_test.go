@@ -1,9 +1,12 @@
 package simos
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"io/fs"
+	"math/rand/v2"
 	"net"
 	"slices"
 	"testing"
@@ -419,5 +422,42 @@ func TestASocketBehavesAsTheSystems(t *testing.T) {
 	other, _ := net.Pipe()
 	if _, err := a.ConnFD(other); err == nil {
 		t.Fatal("a connection of another network was taken")
+	}
+}
+
+// A seek to a file's end reads nothing: a misread the disk has due stays
+// due for the next read. Its size taken from a read, it consumed the
+// misread, and a start's read of a log segment after it read right: the
+// misread went unnoticed (#915).
+func TestASeekToTheEndKeepsAMisreadDue(t *testing.T) {
+	o := New()
+	disk := simfs.New()
+	n := o.NewNode("/data", disk, nil)
+	fd, err := n.Open("/data/f", unix.O_RDWR|unix.O_CREAT, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]byte, 3000)
+	for i := range want {
+		want[i] = byte(i)
+	}
+	if _, err := o.Pwrite(fd, want, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Fsync(fd); err != nil {
+		t.Fatal(err)
+	}
+	if !disk.Misread(rand.New(rand.NewPCG(1, 1)), "f") {
+		t.Fatal("no misread")
+	}
+	if size, err := o.Seek(fd, 0, io.SeekEnd); size != 3000 || err != nil {
+		t.Fatalf("a seek to the end: %d, %v", size, err)
+	}
+	got := make([]byte, 3000)
+	if _, err := o.Pread(fd, got, 0); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(got, want) || disk.Counts.Misreads != 1 {
+		t.Fatalf("the read after a seek to the end read right, %d misreads: the seek took the misread", disk.Counts.Misreads)
 	}
 }
