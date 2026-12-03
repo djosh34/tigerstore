@@ -2261,6 +2261,13 @@ func (s *Sim) restartLater(n *node, d int64) {
 func (s *Sim) exited(p *proc, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.exitedLocked(p, err)
+}
+
+// exitedLocked is exited with the lock held: a test that reads the nodes
+// and stops a process in one hold of the lock, so that no turn runs
+// between them, calls it (#1072).
+func (s *Sim) exitedLocked(p *proc, err error) {
 	// The process's last turn kept its store (wl.TurnState.State), which
 	// the end's comparison reads only of live processes: kept past the
 	// exit, every stopped node's store stayed on the heap, as its log
