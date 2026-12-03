@@ -556,10 +556,10 @@ type node struct {
 	// #965, #989).
 	fences, damageStops []int64
 	// leaderStops are the spans this node's process, sound, still named as
-	// leader one that had stopped on damage it found (damageStopped): a
-	// write it forwarded to that leader waits, as etcd's does, until the
-	// request timeout (7 s) drops it, past a client's own deadline
-	// (checkLive, #1058).
+	// leader one that had stopped on an injected fault, damage it found or
+	// a disk call's error (leaderStopped): a write it forwarded to that
+	// leader waits, as etcd's does, until the request timeout (7 s) drops
+	// it, past a client's own deadline (checkLive, #1058, #1065).
 	leaderStops []leaderStop
 	// faultDowns are the spans the node was down for a fault it met: from
 	// a damage stop or a fence until it, or its replacement, started
@@ -2308,6 +2308,9 @@ func (s *Sim) exited(p *proc, err error) {
 		n.disk.Fault = nil
 		// A short write that stopped the node made no NOSPACE to disarm.
 		n.shortArmed = false
+		// A write a follower forwarded to it, if it led, is lost with it
+		// (#1065).
+		s.leaderStopped(n, s.now())
 		if s.cfg.syncFaultExits || s.rng.IntN(2) == 0 {
 			// The process exits and starts again on a machine that keeps
 			// its page cache, where a failed sync left bytes that never

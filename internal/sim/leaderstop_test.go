@@ -2,6 +2,7 @@ package sim
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/mvcc"
+	"github.com/djosh34/tigerstore/internal/simfs"
 	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wal"
 	"github.com/djosh34/tigerstore/internal/wl"
@@ -418,6 +420,55 @@ func TestALeaderStoppedOnDamageAtAReloadOpensTheSpans(t *testing.T) {
 			if !slices.Equal(n.leaderStops, want) {
 				t.Errorf("node %d named leader %d, which stopped on damage at a reload at %d: its spans are %v, want %v", n.id, leader.id, at, n.leaderStops, want)
 			}
+		}
+	})
+}
+
+// A leader whose process stops on a disk call's error the run injected,
+// as seed 1254's did ("write the log: simfs: input/output error"), opens
+// the same spans on the nodes that named it as a damage stop does: a
+// write they forwarded to it is lost with its process (#1065). It records
+// no damage. A follower's own such stop opens none.
+func TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans(t *testing.T) {
+	if simrun.Drive(t, 5058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 5058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, followers := leaderAndFollowers(s)
+		s.mu.Lock()
+		fp := followers[0].proc
+		s.mu.Unlock()
+		s.exited(fp, fmt.Errorf("write the log: %w", simfs.ErrIO))
+		s.mu.Lock()
+		for _, n := range s.nodes {
+			if len(n.leaderStops) != 0 {
+				s.mu.Unlock()
+				t.Fatalf("after follower %d stopped on an injected disk fault, node %d recorded %v, want none", followers[0].id, n.id, n.leaderStops)
+			}
+		}
+		other := followers[1]
+		if other.proc == nil || other.proc.leader() != leader.id {
+			s.mu.Unlock()
+			t.Fatalf("follower %d does not name leader %d", other.id, leader.id)
+		}
+		term, p := other.proc.wl.turn.Term, leader.proc
+		at := s.now()
+		s.mu.Unlock()
+		s.exited(p, fmt.Errorf("write the log: %w", simfs.ErrIO))
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		want := []leaderStop{{lead: leader.id, term: term, at: at, until: math.MaxInt64}}
+		if !slices.Equal(other.leaderStops, want) {
+			t.Errorf("node %d named leader %d, which stopped on an injected disk fault at %d: its spans are %v, want %v", other.id, leader.id, at, other.leaderStops, want)
+		}
+		if len(leader.damageStops) != 0 {
+			t.Errorf("an injected disk fault recorded damage stops %v, want none", leader.damageStops)
 		}
 	})
 }
