@@ -36,11 +36,14 @@ type heldProp struct {
 	at time.Time
 }
 
-// heldMember is a client's request of a change, held since at.
+// heldMember is a client's request of a change that came at at. waited
+// says it is a promotion that waited for the leader's applies already
+// (memberRequestOf).
 type heldMember struct {
-	h   handle
-	msg []byte
-	at  time.Time
+	h      handle
+	msg    []byte
+	at     time.Time
+	waited bool
 }
 
 func (h *confHold) waiting() bool { return len(h.props) > 0 || len(h.reqs) > 0 }
@@ -112,7 +115,7 @@ func (n *node) releaseConfChanges() error {
 		r := h.reqs[0]
 		h.reqs = h.reqs[1:]
 		if c, s := n.clientOf(r.h); c != nil {
-			if err := n.memberRequest(c, s, r.msg); err != nil {
+			if err := n.memberRequestOf(c, s, r.msg, r.at, r.waited); err != nil {
 				return err
 			}
 		}

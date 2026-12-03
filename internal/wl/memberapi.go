@@ -53,16 +53,14 @@ const learnerReady = 0.9
 // memberRequest takes a MemberAdd, MemberRemove, MemberUpdate or
 // MemberPromote.
 func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
-	return n.memberRequestOf(c, s, msg, nil)
+	return n.memberRequestOf(c, s, msg, n.now, false)
 }
 
-// memberRequestOf takes a membership change, or again the promotion held
-// that the leader has applied for (releasePromotions).
-func (n *node) memberRequestOf(c *client, s *stream, msg []byte, held *heldPromote) error {
-	at := n.now
-	if held != nil {
-		at = held.at
-	}
+// memberRequestOf takes a membership change that came at at, again if it
+// was held (releasePromotions, releaseConfChanges). A promotion that
+// waited for the leader's applies once (waited) does not wait again: as
+// etcd's isLearnerReady, it waits for what was committed when it came.
+func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, waited bool) error {
 	var id uint64
 	var urls []string
 	learner := false
@@ -120,7 +118,7 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, held *heldPromo
 		// As etcd's isLearnerReady, the leader first applies what was
 		// committed when the promotion came, a learner's add a follower
 		// answered among it, then runs the whole check (#974's ruling).
-		if st := n.rn.BasicStatus(); held == nil && st.RaftState == raft.StateLeader && n.applied < st.GetCommit() {
+		if st := n.rn.BasicStatus(); !waited && st.RaftState == raft.StateLeader && n.applied < st.GetCommit() {
 			n.promoteWaits = append(n.promoteWaits, heldPromote{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, commit: st.GetCommit()})
 			if f := testPromoteHeld.Load(); f != nil {
 				(*f)(n)
@@ -144,7 +142,7 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, held *heldPromo
 		return nil
 	}
 	if n.confBlocked() {
-		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: n.now})
+		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, waited: waited})
 		return nil
 	}
 	n.confHold.stepped = n.leading()
@@ -444,7 +442,7 @@ func (n *node) releasePromotions() error {
 			continue
 		}
 		if c, s := n.clientOf(w.h); c != nil {
-			if err := n.memberRequestOf(c, s, w.msg, w); err != nil {
+			if err := n.memberRequestOf(c, s, w.msg, w.at, true); err != nil {
 				return err
 			}
 		}
