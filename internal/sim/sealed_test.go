@@ -32,9 +32,8 @@ func wlSegBytes() int64 {
 }
 
 // ringDisk is a disk whose log, from offset 0, holds b: whole segments, as
-// a formatted ring's are, zeros past b, and with ring, the ring's meta
-// file.
-func ringDisk(t *testing.T, b []byte, ring bool) *simfs.Disk {
+// a formatted ring's are, zeros past b.
+func ringDisk(t *testing.T, b []byte) *simfs.Disk {
 	t.Helper()
 	seg := wlSegBytes()
 	d := simfs.New()
@@ -52,21 +51,6 @@ func ringDisk(t *testing.T, b []byte, ring bool) *simfs.Disk {
 			t.Fatal(err)
 		}
 		if _, err := f.Write(whole); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Sync(); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if ring {
-		f, err := d.Create(wlRingMeta)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.Write([]byte("ring")); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Sync(); err != nil {
@@ -129,7 +113,7 @@ func TestDamageGoesOnlyWhereAMarkClaims(t *testing.T) {
 
 	t.Run("no mark past the checkpoint's offset", func(t *testing.T) {
 		b, _ := log(0, 32, false)
-		d := ringDisk(t, b, true)
+		d := ringDisk(t, b)
 		recs := records(d)
 		if len(recs) != 32 {
 			t.Fatalf("the log holds %d records, want 32", len(recs))
@@ -137,14 +121,14 @@ func TestDamageGoesOnlyWhereAMarkClaims(t *testing.T) {
 		if segs := wlSealed(d, ptr); len(segs) != 0 {
 			t.Errorf("a log whose records past the checkpoint's offset no mark claims, all of the last sync: damage may go in %v, want nowhere", segs)
 		}
-		if got := wlFlippable(d, recs); got != 0 {
+		if got := wlFlippable(recs); got != 0 {
 			t.Errorf("a log whose records past the checkpoint's offset no mark claims: %d of them may be flipped, want none (#1074's Astra review)", got)
 		}
 	})
 
 	t.Run("a mark that claims part of the log", func(t *testing.T) {
 		b, claims := log(20, 12, true)
-		d := ringDisk(t, b, true)
+		d := ringDisk(t, b)
 		// The segments after the first the start reads, segment 0, that end
 		// at or before the claim (#1074's Astra review).
 		var want []string
@@ -157,19 +141,8 @@ func TestDamageGoesOnlyWhereAMarkClaims(t *testing.T) {
 		if segs := wlSealed(d, ptr); !slices.Equal(segs, want) {
 			t.Errorf("a mark claims the log to %d: damage may go in %v, want %v", claims, segs, want)
 		}
-		if got := wlFlippable(d, records(d)); got != 20 {
+		if got := wlFlippable(records(d)); got != 20 {
 			t.Errorf("a mark claims the 20 records before it: %d may be flipped, want 20", got)
-		}
-	})
-
-	t.Run("a log without a ring", func(t *testing.T) {
-		b, _ := log(0, 32, false)
-		d := ringDisk(t, b, false)
-		if segs := wlSealed(d, ptr); len(segs) == 0 {
-			t.Error("a log without a ring and without marks: damage may go nowhere, want two segments before the end of its records")
-		}
-		if got := wlFlippable(d, records(d)); got != 31 {
-			t.Errorf("a log without a ring and without marks: %d records may be flipped, want all but the last, 31", got)
 		}
 	})
 }

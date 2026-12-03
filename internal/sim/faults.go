@@ -390,7 +390,7 @@ func (s *Sim) flipWLRecord(n *node) bool {
 	if len(recs) < 2 {
 		return false
 	}
-	pick := wlFlippable(d, recs)
+	pick := wlFlippable(recs)
 	if pick == 0 {
 		return false
 	}
@@ -413,21 +413,15 @@ func (s *Sim) flipWLRecord(n *node) bool {
 
 // wlFlippable is how many of recs, a wl node's log's records from where
 // its start reads, from the first on, flipWLRecord may flip: a start must
-// refuse each when flipped. A ring's log finds damage to a record only
-// once a later sync's mark claims it durable: before that, it reads as a
-// crash's torn last sync (wl's logring.go). An idle log syncs a mark alone
-// at its next tick, so the records no mark claims are those of the last
-// sync until then, and with no mark among recs, all of them are: none
-// (#1074's Astra review, as wlSealed). In a log without a ring, all but
-// the last.
-func wlFlippable(d *simfs.Disk, recs []wl.Record) int {
-	if !slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }) {
-		if d.DurableBytes(wlRingMeta) != nil {
-			return 0
-		}
-		return max(len(recs)-1, 0)
+// refuse each when flipped, as each lies wholly before what a sync's mark
+// claims (wlClaimed), and none with no mark among recs (#1074's Astra
+// review). An idle log syncs a mark alone at its next tick, so the records
+// no mark claims are those of the last sync until then.
+func wlFlippable(recs []wl.Record) int {
+	claimed, ok := wlClaimed(recs)
+	if !ok {
+		return 0
 	}
-	claimed := slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims
 	pick := 0
 	for pick < len(recs) && recs[pick].Off+recs[pick].Len <= claimed {
 		pick++
@@ -517,15 +511,15 @@ func (k damageKind) String() string {
 // whether n had what the kind needs. The lock is held.
 func (s *Sim) damage(n *node, kind damageKind) bool { return s.damageWL(n, kind) }
 
-// damageWL is damage for a wl node (Config.wl), whose log is wal/*.seg
-// and whose checkpoint is the one ckpt/CURRENT names. A start reads the
-// log from the pointer's first segment on, and refuses a record that does
-// not check where a later segment holds data (internal/wl/wal.go's head),
-// so damage to the log goes only in a segment the start reads, after the
-// first, with data two segments on: no record it damages reaches the last
-// segment with data, where damage can look like a torn write. A damaged
-// last record is main's alone, whose term and vote have copies outside
-// the log. The lock is held.
+// damageWL is damage for a wl node (Config.wl), whose log is a ring of
+// wal/*.seg and whose checkpoint is the one ckpt/CURRENT names. A start
+// reads the log from the pointer's first segment on, and refuses a record
+// that does not check where a later sync's mark claims the log durable
+// past it; else it reads as a crash's torn last sync, and the log ends
+// there (wl's logring.go). So damage to the log goes only in a segment the
+// start reads, after the first, that a mark claims whole (wlSealed). A
+// damaged last record is main's alone, whose term and vote have copies
+// outside the log. The lock is held.
 func (s *Sim) damageWL(n *node, kind damageKind) bool {
 	d := n.disk
 	ptr, err := wlPointer(d)
@@ -566,10 +560,6 @@ func (s *Sim) damageWL(n *node, kind damageKind) bool {
 	return damaged
 }
 
-// wlRingMeta is the meta file of a wl node's log ring on its disk (wl's
-// logring.go, ringMeta): its presence says the log is a ring.
-const wlRingMeta = "wal/RING"
-
 // wlPointerFile is a wl node's checkpoint pointer on its disk.
 const wlPointerFile = "ckpt/CURRENT"
 
@@ -586,34 +576,38 @@ func wlPointer(d *simfs.Disk) (wl.Pointer, error) {
 	return wl.ReadPointer(b)
 }
 
+// wlClaimed is the furthest place a sync's mark among recs, a wl node's
+// log's records from where its start reads, claims the log durable, and
+// whether one does. Every simulated node's log is a ring (Sim.ringSize):
+// a start finds damage to a record only once a later sync's mark claims
+// it, and before that reads it as a crash's torn last sync (wl's
+// logring.go). A mark claims only the log before its own offset, so with
+// none among recs, every one of them is the last sync's, which no damage
+// may go in (#1071). wlSealed and wlFlippable damage only what it claims
+// (#1074's Opus review).
+func wlClaimed(recs []wl.Record) (int64, bool) {
+	if !slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }) {
+		return 0, false
+	}
+	return slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims, true
+}
+
 // wlSealed are the segments of a wl node's log after the first a start
 // reads (ptr's) whose every byte is a record a start must find damaged if
-// it is: in a ring's log, below the furthest place a sync's mark claims
-// durable (records past it read as a torn last sync when damaged, wl's
-// logring.go), and none if no mark lies past where the start reads from,
-// as a mark claims only the log before it: every record there is the last
-// sync's (#1071); in a log without a ring, two segments before the end of
-// its records. Where files have bytes says nothing in a ring: its segments
-// are formatted whole and made two ahead, and damage past the log's end,
-// which no start reads, failed seed 3231 of TestEachFaultTakesEffect and
-// planted's control of B04a (#751's CI).
+// it is: wholly before the furthest place a sync's mark claims durable
+// (wlClaimed), none with no mark past where the start reads from. Where
+// files have bytes says nothing in a ring: its segments are formatted
+// whole and made two ahead, and damage past the log's end, which no start
+// reads, failed seed 3231 of TestEachFaultTakesEffect and planted's
+// control of B04a (#751's CI).
 func wlSealed(d *simfs.Disk, ptr wl.Pointer) []string {
 	seg := func(k int64) []byte { return d.DurableBytes(wlSegment(k)) }
-	recs := wl.Records(seg, ptr.LogFrom)
-	if len(recs) == 0 {
+	claimed, ok := wlClaimed(wl.Records(seg, ptr.LogFrom))
+	if !ok {
 		return nil
 	}
-	last := recs[len(recs)-1]
-	end, _ := wl.SegmentPlace(last.Off + last.Len)
-	end -= 2
-	switch marked := slices.ContainsFunc(recs, func(r wl.Record) bool { return r.Kind == wl.KindSynced }); {
-	case marked:
-		claimed := slices.MaxFunc(recs, func(a, b wl.Record) int { return cmp.Compare(a.Claims, b.Claims) }).Claims
-		end, _ = wl.SegmentPlace(claimed)
-		end--
-	case d.DurableBytes(wlRingMeta) != nil:
-		return nil
-	}
+	end, _ := wl.SegmentPlace(claimed)
+	end--
 	var segs []string
 	for k := ptr.FirstSegment + 1; k <= end; k++ {
 		if len(seg(k)) > 0 {
