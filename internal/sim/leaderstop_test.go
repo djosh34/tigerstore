@@ -174,18 +174,34 @@ func TestANodesLeaderStopSpanClosesWhenItsProcessStops(t *testing.T) {
 			t.Fatalf("follower %d stopped on damage at %d, and its damage stops are %v", st.n.id, st.at, got)
 		}
 		st.wantSpans(t, func(*node) []leaderStop { return nil })
-		// The crash comes in the hold of the lock that stops the leader,
-		// while the span is open: a turn after it could close it first
-		// (#1073's Astra review).
+		// A witness is frozen in the hold of the lock that stops the
+		// leader, so that no turn of its own closes its span (#1073's Astra
+		// review), and crashed 100 ms later: the crash, not a turn, closes
+		// the span then, at the crash's time, not the stop's (#1073's Opus
+		// review).
 		var other *node
-		var crashedAt int64
 		lst := stopNamed(t, s, theLeader(t, s), rot, mvcc.ErrBadValue, func(st *stopped) {
-			other, crashedAt = st.knew[0], s.now()
-			s.crash(other)
+			other = st.knew[0]
+			other.frozen = true
+			s.wakeNode(other)
 		})
+		defer func() {
+			s.mu.Lock()
+			other.frozen = false
+			s.wakeNode(other)
+			s.mu.Unlock()
+		}()
+		time.Sleep(100 * time.Millisecond)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if got, want := other.leaderStops, lst.spans[other]; !slices.Equal(got, want) {
+			t.Fatalf("the frozen node %d's spans moved from %v to %v before its crash: the test shows nothing", other.id, want, got)
+		}
+		crashedAt := s.now()
+		s.crash(other)
 		want := []leaderStop{{lead: lst.n.id, term: lst.terms[other], at: lst.at, until: crashedAt}}
-		if got := lst.spans[other]; !slices.Equal(got, want) {
-			t.Errorf("node %d crashed at %d as its leader %d stopped on damage at %d: its spans are %v, want %v", other.id, crashedAt, lst.n.id, lst.at, got, want)
+		if !slices.Equal(other.leaderStops, want) {
+			t.Errorf("node %d crashed at %d, 100 ms after its leader %d stopped on damage at %d: its spans are %v, want %v", other.id, crashedAt, lst.n.id, lst.at, other.leaderStops, want)
 		}
 	})
 }
@@ -439,11 +455,20 @@ func TestAStoppedLeadersRestartLeavesAFollowersSpanOpen(t *testing.T) {
 		if err := s.start(leader); err != nil {
 			t.Fatal(err)
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if leader.proc == nil || leader.proc == st.p {
-			t.Fatalf("leader %d did not start a new process: the test shows nothing", leader.id)
+		// The check waits for the new process's first turn, which must not
+		// close the follower's span either (#1073's Opus review).
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			s.mu.Lock()
+			p := leader.proc
+			if p != nil && p != st.p && p.wl.turn.Term != 0 {
+				break
+			}
+			s.mu.Unlock()
+			if time.Now().After(deadline) {
+				t.Fatalf("leader %d's new process ran no turn within 10 s: the test shows nothing", leader.id)
+			}
 		}
+		defer s.mu.Unlock()
 		if witness.proc == nil || witness.proc.leader() != leader.id || witness.proc.wl.turn.Term != st.terms[witness] {
 			t.Fatalf("the frozen node %d no longer names leader %d at term %d: the test shows nothing", witness.id, leader.id, st.terms[witness])
 		}
@@ -495,27 +520,36 @@ func TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans(t *testing.T) {
 	}
 	simrun.Bubble(t, func(t *testing.T) {
 		for k, fault := range []error{simfs.ErrIO, simfs.ErrNoSpace, simfs.ErrReadOnly} {
-			s := oneLeader(t, 5058+uint64(k))
-			fst := stopNamed(t, s, anUnnamedFollower(t, s), nil, fmt.Errorf("write the log: %w", fault), nil)
-			for m, got := range fst.spans {
-				if len(got) != 0 {
-					t.Errorf("%v: after follower %d stopped on an injected disk fault, node %d recorded %v, want none", fault, fst.n.id, m.id, got)
-				}
-			}
-			st := stopNamed(t, s, theLeader(t, s), nil, fmt.Errorf("write the log: %w", fault), nil)
-			st.wantSpans(t, func(n *node) []leaderStop {
-				return []leaderStop{{lead: st.n.id, term: st.terms[n], at: st.at, until: math.MaxInt64}}
-			})
-			s.mu.Lock()
-			if len(st.n.damageStops) != 0 || len(st.n.faultDowns) != 0 {
-				t.Errorf("%v: an injected disk fault recorded damage stops %v and down spans %v, want none", fault, st.n.damageStops, st.n.faultDowns)
-			}
-			s.mu.Unlock()
-			if err := s.shutdown(); err != nil {
-				t.Error(err)
-			}
+			injectedStop(t, oneLeader(t, 5058+uint64(k)), fault)
 		}
 	})
+}
+
+// injectedStop is one fault of TestALeaderStoppedOnAnInjectedDiskFaultOpensTheSpans,
+// on its own run, which it shuts down whatever the test finds (#1073's
+// Opus review).
+func injectedStop(t *testing.T, s *Sim, fault error) {
+	t.Helper()
+	defer func() {
+		if err := s.shutdown(); err != nil {
+			t.Error(err)
+		}
+	}()
+	fst := stopNamed(t, s, anUnnamedFollower(t, s), nil, fmt.Errorf("write the log: %w", fault), nil)
+	for m, got := range fst.spans {
+		if len(got) != 0 {
+			t.Errorf("%v: after follower %d stopped on an injected disk fault, node %d recorded %v, want none", fault, fst.n.id, m.id, got)
+		}
+	}
+	st := stopNamed(t, s, theLeader(t, s), nil, fmt.Errorf("write the log: %w", fault), nil)
+	st.wantSpans(t, func(n *node) []leaderStop {
+		return []leaderStop{{lead: st.n.id, term: st.terms[n], at: st.at, until: math.MaxInt64}}
+	})
+	s.mu.Lock()
+	if len(st.n.damageStops) != 0 || len(st.n.faultDowns) != 0 {
+		t.Errorf("%v: an injected disk fault recorded damage stops %v and down spans %v, want none", fault, st.n.damageStops, st.n.faultDowns)
+	}
+	s.mu.Unlock()
 }
 
 // A process that has not recovered yet, stopped on an injected disk fault,
@@ -533,7 +567,12 @@ func TestAnUnrecoveredProcessesInjectedFaultOpensNoSpan(t *testing.T) {
 			}
 		}()
 		s.mu.Lock()
-		leader := s.nodes[s.leaderIdx()]
+		i := s.leaderIdx()
+		if i < 0 {
+			s.mu.Unlock()
+			t.Fatal("no leader to kill")
+		}
+		leader := s.nodes[i]
 		s.kill(leader)
 		ran := leader.ran
 		s.mu.Unlock()
@@ -606,7 +645,12 @@ func TestALeadersKillOpensNoSpan(t *testing.T) {
 			}
 		}()
 		s.mu.Lock()
-		leader := s.nodes[s.leaderIdx()]
+		i := s.leaderIdx()
+		if i < 0 {
+			s.mu.Unlock()
+			t.Fatal("no leader to kill")
+		}
+		leader := s.nodes[i]
 		if !slices.ContainsFunc(s.nodes, func(n *node) bool { return n != leader && n.proc != nil && n.proc.leader() == leader.id }) {
 			s.mu.Unlock()
 			t.Fatalf("no node named leader %d at its kill: the test shows nothing", leader.id)
