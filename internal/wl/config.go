@@ -110,6 +110,11 @@ type Config struct {
 	// checkpoint of its few keys is several writes, which a crash may
 	// keep only some of.
 	CheckpointChunkKeys int
+	// HeldEntries is the most of its entries' data Raft's storage holds,
+	// 0 for what the budget leaves it (sizes.held). The simulator sets it
+	// low in a run, so that a follower that lags is sent entries read back
+	// from the log (#704).
+	HeldEntries int64
 	// TablesLine is how much the store's tables may take before the node
 	// raises its NOSPACE alarm (#1034), 0 for a quarter of MemoryBudget.
 	// The simulator sets it lower: its tables are a few hundredths of a

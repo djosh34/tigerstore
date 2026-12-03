@@ -77,6 +77,28 @@ import (
 // heartbeats keep their own connection until those are answered
 // (noteLanes). With holds off and the lane cleared at any answer, as
 // before, the run gives the pin before.
+// #976 changed both (trace 03c1b3f70a59076d, history d05b88ea2be64af2
+// before): Raft's let-go entries are read with a read that must not
+// wait, and one the fork asks for finds its record out of the page cache
+// (Faults.Uncached): Entries answers short, and the record is read off
+// the loop (#704, #1060). The node log's stats line also counts the
+// entries read off the loop. With the entries read on the loop as
+// before, the history is the one before; with that and the stats line's
+// old wording, the run gives the pin before.
+// #976's Astra review changed the trace (cfc48a737073e52f before; the
+// history is unchanged): the stats line counts the entries past Raft's
+// applied index read back on the loop, those of the start's replay
+// apart. With the line's old wording, the run gives the pin before.
+// #1060's ruling on the fault cases changed the trace (0a3609ad35f55088
+// before; the history is unchanged): the start's replay runs to the last
+// entry the start recovered, not its commit, and the stats line counts
+// the reads past that commit with it. With the replay to the commit, the
+// run gives the pin before.
+// #976's Opus review changed both (trace 99f8746598f6b54c, history
+// 52ebe365766549cf before): Raft taking a fetched entry lets it go at
+// once, not at the next fetch, so the fork's leader reads one again where
+// it kept it before. With a taken entry kept until the next fetch, the run
+// gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -90,7 +112,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 03c1b3f70a59076d history d05b88ea2be64af2"
+			const want = "seed 1000: trace 14a961e2eda59c88 history 0ca44babd4388cae"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

@@ -217,6 +217,9 @@ type Config struct {
 	// wl checkpoint writes in one write (wl.Config.CheckpointChunkKeys).
 	ckptCrash     bool
 	ckptChunkKeys int
+	// heldEntries, if set, is the most of their data a wl node's Raft
+	// storage holds of its entries (wl.Config.HeldEntries).
+	heldEntries int64
 	// tablesLine, if set, is how much a wl node's tables take before it
 	// raises NOSPACE (wl.Config.TablesLine): the simulator's tables are
 	// refused at their own room before a quarter of any budget (#1034).
@@ -821,7 +824,10 @@ type Sim struct {
 	// chunks where the run's records keep their older bytes (arena).
 	pages, chunks *keptPages
 	stats         Stats
-	uncached      atomic.Int64 // the reads Faults.Uncached sent off the loop
+	// slowReads, if set by a test, holds every read of one node's log
+	// segments until the test lets them go (file.ReadAt).
+	slowReads atomic.Pointer[slowReads]
+	uncached  atomic.Int64 // the reads Faults.Uncached sent off the loop
 	// snaps is how far the snapshot streams the nodes served got
 	// (progress).
 	snaps snapProgress
@@ -964,8 +970,12 @@ type Stats struct {
 	// SlowWatchers counts the watch clients that turned slow.
 	SlowWatchers int
 	// Uncached counts the wl nodes' reads that found their bytes out of
-	// the page cache (Faults.Uncached).
-	Uncached int
+	// the page cache (Faults.Uncached), and UncachedEntries the entries
+	// a leader read off its loop so for a follower's append.
+	// UnappliedEntryReads counts the entries past Raft's applied index
+	// wl nodes read back from the log on their loops, but for a start's
+	// replay, which ReplayEntryReads counts (#1060's rulings).
+	Uncached, UncachedEntries, UnappliedEntryReads, ReplayEntryReads int
 	// Replaced counts the nodes fenced for good that an operator replaced,
 	// and QuorumLostAt is when a majority of the voters was fenced for
 	// good (Config.LoseQuorum), or the last fence for good of a run that
@@ -2944,3 +2954,11 @@ func (s *Sim) shutdown() error {
 
 // applied is the index p's node applied.
 func (p *proc) applied() uint64 { return p.wl.turn.Applied }
+
+// slowReads holds node n's reads of its log segments until release is
+// closed, as a disk behind other writes does (#1060); held counts them.
+type slowReads struct {
+	n       *node
+	held    atomic.Int64
+	release chan struct{}
+}

@@ -211,7 +211,7 @@ func (n *node) sweepRings(now time.Time) {
 	n.ring.sweep(free)
 	n.rx.sweep(free)
 	n.side.sweep(free)
-	n.storage.trim(n.applied, n.wal.stable)
+	n.storage.trim(n.applied, n.wal.stable, now)
 }
 
 func (n *node) spanFree(s *span, now time.Time) bool {

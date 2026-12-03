@@ -1199,13 +1199,23 @@ func (w *wal) read(p []byte, off int64) error {
 		return fmt.Errorf("read %d bytes of the log at %d, past its end %d", len(p), off, w.off)
 	}
 	if off >= w.durableEnd() {
-		for got := 0; got < len(p); {
-			pos := (off + int64(got)) & (w.stageLen - 1)
-			got += copy(p[got:], w.stage[pos:])
-		}
+		w.readStage(p, off)
 		return nil
 	}
 	return w.readDurable(p, off)
+}
+
+// stageReadHook, set only by a test, runs between readNoWait's choice of
+// the stage and its copy, where the helper may move durableEnd on.
+var stageReadHook func(*wal)
+
+// readStage copies the log's bytes at off from the stage, which holds
+// them from durableEnd on, and until the loop writes over them.
+func (w *wal) readStage(p []byte, off int64) {
+	for got := 0; got < len(p); {
+		pos := (off + int64(got)) & (w.stageLen - 1)
+		got += copy(p[got:], w.stage[pos:])
+	}
 }
 
 // errLogCut is a read of a segment a cut retired, not a damaged value.
@@ -1219,8 +1229,22 @@ var errAway = errors.New("the value is not in memory")
 // readNoWait is read of the bytes in the stage or the page cache: it
 // fails with errAway where it would wait for the disk.
 func (w *wal) readNoWait(p []byte, off int64) error {
-	if len(p) == 0 || off >= w.durableEnd() {
-		return w.read(p, off)
+	if len(p) == 0 {
+		return nil
+	}
+	if off+int64(len(p)) > w.off || off < 0 {
+		return fmt.Errorf("read %d bytes of the log at %d, past its end %d", len(p), off, w.off)
+	}
+	if off >= w.durableEnd() {
+		// Decided once: read checks durableEnd again, and the helper may
+		// move it past off in between, where read would wait on the disk
+		// (#976's Astra review). The stage keeps the bytes until the loop,
+		// which reads them now, writes over them.
+		if stageReadHook != nil {
+			stageReadHook(w)
+		}
+		w.readStage(p, off)
+		return nil
 	}
 	return w.readSegments(p, off, func(fd int, p []byte, off int64) (int, error) {
 		n, err := sysPreadNoWait(fd, p, off)
