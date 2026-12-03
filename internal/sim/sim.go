@@ -2311,7 +2311,8 @@ func (s *Sim) exited(p *proc, err error) {
 		// A write a peer forwarded to the process it named as leader is lost
 		// with it, whatever that process's role by now (#1065). A process
 		// that had not recovered yet is one no peer named: those that name
-		// its node name the process before it, whose stop opened no span
+		// its node name the process before it, whose own stop opened their
+		// spans if it was one that does, and none if it was a kill
 		// (#1067's Opus review).
 		if p.wl.recovered {
 			s.leaderStopped(n, s.now())

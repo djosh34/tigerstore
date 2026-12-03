@@ -22,7 +22,7 @@ import (
 )
 
 // TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage checks
-// that the liveness rule excuses a call to a sound node that named as
+// that the liveness rule excuses a write to a sound node that named as
 // leader one that stopped on damage it found, and that ended in the
 // client's own timeout within its deadline: in flight at the stop
 // (client 5 of TestScenarios seed 99), or begun after it while the node
@@ -32,7 +32,8 @@ import (
 // check. A call begun after the node named another leader, one to a node
 // whose leader did not stop, one that ended before the stop, one that
 // ended otherwise, as by the server's own answer, one that ended past its
-// deadline, and one to another node, still fail.
+// deadline, one to another node, and a range, serializable or
+// linearizable, still fail (#1067's ruling).
 func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) {
 	s, err := newSim(DefaultConfig(1))
 	if err != nil {
