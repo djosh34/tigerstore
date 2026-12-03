@@ -257,6 +257,15 @@ func (s *logStorage) makeRoom(now time.Time) {
 // is kept or under way, so that the fetch always moves. The rest stay
 // unread until Raft asks again: a fetch never lets go of an entry Raft
 // has yet to take for one it would read instead (#976's review).
+//
+// When the share holds one follower's fetch alone, followers are served
+// in turn: one that takes its entries notes and fetches its next in the
+// same ask, before another's, which waits until the first has caught up
+// and asks no more. That delays the other and never starves it (#1060's
+// ruling on #976's re-check). A real node's share is at least 1 MiB, a
+// quarter of its held entries, where fetches of 1 KiB to 64 KiB entries
+// fit several at once: it takes turns only with entries near the share's
+// size.
 func (s *logStorage) reserveAway(now time.Time) []fetchWant {
 	s.makeRoom(now)
 	slices.Sort(s.away)
@@ -555,9 +564,20 @@ func (s *logStorage) letGo(ent *pb.Entry) {
 
 // trim lets go of the oldest entries while the storage holds more than
 // heldMax of their data, those fetched too, as long as they are applied
-// and their appends' responses are stepped: up to applied, and with their
-// data before stable in the log.
-func (s *logStorage) trim(applied uint64, stable int64) {
+// and their appends' responses are stepped: up to applied, and Raft's own
+// applied index, and with their data before stable in the log. First it
+// lets go of the fetched entries Raft did not take within fetchedKeep of
+// now (makeRoom): left to the next fetch, they stayed on a leader that
+// fetched no more (#976's re-check).
+func (s *logStorage) trim(applied uint64, stable int64, now time.Time) {
+	s.makeRoom(now)
+	if s.raftApplied != nil {
+		// The node's applied index runs ahead of Raft's while an apply
+		// waits for its commit's sync or a removal of the node's own: let
+		// go of past Raft's, an entry was read back on the leader's loop,
+		// as Entries answers short only up to Raft's (#976's re-check).
+		applied = min(applied, s.raftApplied())
+	}
 	for i := max(s.trimmed, s.snapIndex+1); i <= s.lastIndex() && s.held+s.fetchedBytes+s.fetchingBytes > s.heldMax; i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		if i > applied || e.off+int64(e.n) > stable {

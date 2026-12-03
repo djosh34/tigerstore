@@ -166,7 +166,7 @@ func TestEntriesOutOfThePageCacheAreNotedAndKeptWithinBounds(t *testing.T) {
 	}
 	// trim counts what fetches read under way: 7 to 10 hold 3400 bytes,
 	// within heldMax, but not with the 900.
-	s.trim(10, 1<<62)
+	s.trim(10, 1<<62, t0)
 	if s.held+s.fetchedBytes+s.fetchingBytes > s.heldMax || s.ents[6].ent != nil {
 		t.Fatalf("trim kept %d bytes held, %d fetched and %d fetching, against heldMax %d", s.held, s.fetchedBytes, s.fetchingBytes, s.heldMax)
 	}
@@ -366,10 +366,11 @@ func TestACampaignWhileAnApplyWaitsReadsTheUnappliedEntriesInFull(t *testing.T) 
 	}
 	n := &node{rn: rn, storage: s, applied: 9}
 	s.raftApplied = n.raftApplied
-	s.heldMax = 0
-	s.trim(n.applied, 1<<62)
-	if s.ents[7].ent != nil {
-		t.Fatal("trim kept entry 9")
+	// Let go past Raft's applied index, as the ring lets go of a follower's
+	// entries once durable, and a start of its log's (trim no longer does,
+	// #976's re-check; TestTrimKeepsEntriesPastRaftsApplied).
+	for _, e := range ents {
+		s.letGo(e)
 	}
 	// On a short answer Raft panics here, and the test fails with it.
 	if err := rn.Campaign(); err != nil {
@@ -496,15 +497,19 @@ func TestAnEmptyEntriesSendsNoSnapshot(t *testing.T) {
 
 // Two followers that lag on disjoint ranges, asking in turn, each with a
 // fetch done before the other asks, both get their entries: a fetch
-// never lets go of entries Raft has yet to take for its own. With the
-// share holding one range, a fetch that made room by the oldest let each
-// one's entries go for the other's, and 48 asks delivered none (#976's
-// Astra review). The page cache holds none of the records, as on a file
-// system that refuses RWF_NOWAIT.
+// never lets go of entries Raft has yet to take for its own. Here the
+// share holds one follower's fetch, not both: a fetch that made room by
+// the oldest let each one's entries go for the other's, and 48 asks
+// delivered none (#976's Astra review). Now the second follower's fetch
+// waits while the first's entries are kept, and as the first takes each
+// and fetches its next in the same ask, the second is served once the
+// first has caught up and asks no more (#976's re-check). The page cache
+// holds none of the records, as on a file system that refuses
+// RWF_NOWAIT.
 func TestTwoFollowersAskingInTurnBothGetTheirEntries(t *testing.T) {
 	l := &awayLog{memLog: &memLog{}}
 	s := newLogStorage(l)
-	s.heldMax = 8000 // a share of 2000: one range of two entries
+	s.heldMax = 6000 // a share of 1500: one fetch of one entry, not two
 	var ents []*pb.Entry
 	for i := uint64(1); i <= 40; i++ {
 		ents = append(ents, testEntry(i, 1, strings.Repeat("y", 1000)))
@@ -530,20 +535,43 @@ func TestTwoFollowersAskingInTurnBothGetTheirEntries(t *testing.T) {
 	}
 	next := [2]uint64{2, 20} // each follower's next entry
 	asks := 0
-	for ; asks < 48 && (next[0] < 10 || next[1] < 28); asks++ {
+	want := [2]uint64{10, 28}
+	caughtUp, secondServed := -1, -1 // the asks at which the first caught up, and the second got an entry
+	// The asks count the turns of a follower that asks no more: 96 hold
+	// both, in turn.
+	for ; asks < 96 && (next[0] < want[0] || next[1] < want[1]); asks++ {
 		f := asks % 2
+		if next[f] >= want[f] {
+			continue // caught up: it asks no more
+		}
 		got, err := s.Entries(next[f], next[f]+2, 1<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
 		next[f] += uint64(len(got))
+		if f == 0 && next[0] >= want[0] && caughtUp < 0 {
+			caughtUp = asks
+		}
+		if f == 1 && len(got) > 0 && secondServed < 0 {
+			secondServed = asks
+		}
 		fetch()
+		if asks == 1 && (s.fetched[2] == nil || s.fetched[20] != nil) {
+			// The share holds the first follower's entry, which it has yet
+			// to take: the second's fetch waits, and it stays.
+			t.Fatalf("after the second follower's ask, fetched %v; want the first's 2 alone", s.fetchedOrder)
+		}
 		now = now.Add(tickEvery)
 	}
-	if next[0] < 10 || next[1] < 28 {
+	if next[0] < want[0] || next[1] < want[1] {
 		t.Fatalf("after %d asks in turn, the followers got to %d and %d, want 10 and 28", asks, next[0], next[1])
 	}
-	t.Logf("both followers got 8 entries each in %d asks", asks)
+	// In turn: the second is served once the first has caught up, which
+	// delays it and does not starve it (#1060's ruling).
+	if secondServed < caughtUp {
+		t.Fatalf("the second follower got its first entry at ask %d, before the first caught up at %d; want in turn", secondServed, caughtUp)
+	}
+	t.Logf("both followers got 8 entries each in %d asks: the first caught up at ask %d, the second got its first at %d", asks, caughtUp, secondServed)
 }
 
 // A read that must not wait, of bytes the stage holds, copies them from
@@ -661,5 +689,34 @@ func TestAFetchReservesNothingPastAnEntryThatDoesNotFit(t *testing.T) {
 	s.away = []uint64{3, 2}
 	if ws := s.reserveAway(now); len(ws) != 0 || s.fetchingBytes != 0 {
 		t.Fatalf("with 2 past the share, a fetch reserved %d entries, %d bytes; want none", len(ws), s.fetchingBytes)
+	}
+}
+
+// trim lets go of no entry past Raft's own applied index, though the
+// node's runs ahead of it while an apply waits: Entries answers short
+// only up to Raft's, and a leader read one it let go back on its loop
+// (#976's re-check). It lets go of the fetched entries Raft did not take
+// within fetchedKeep too, which waited for a next fetch before.
+func TestTrimKeepsEntriesPastRaftsApplied(t *testing.T) {
+	l := &awayLog{memLog: &memLog{}}
+	s := newLogStorage(l)
+	var ents []*pb.Entry
+	for i := uint64(1); i <= 9; i++ {
+		ents = append(ents, testEntry(i, 1, strings.Repeat("t", 100)))
+	}
+	storeEntries(t, s, l.memLog, ents...)
+	s.raftApplied = func() uint64 { return 5 }
+	s.heldMax = 0
+	t0 := time.Unix(1000, 0)
+	s.trim(9, 1<<62, t0) // the node applied to 9, Raft to 5
+	for i, e := range s.ents {
+		if let := e.ent == nil; let != (i+1 <= 5) {
+			t.Fatalf("after a trim with the node at 9 and Raft at 5, entry %d let go: %v", i+1, let)
+		}
+	}
+	s.keepFetched([]*pb.Entry{testEntry(3, 1, "x")}, t0)
+	s.trim(9, 1<<62, t0.Add(fetchedKeep))
+	if len(s.fetched) != 0 || s.fetchedBytes != 0 {
+		t.Fatalf("a trim at fetchedKeep left fetched %v, %d bytes", s.fetchedOrder, s.fetchedBytes)
 	}
 }

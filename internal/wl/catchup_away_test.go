@@ -185,6 +185,9 @@ func TestALaggingFollowerCatchesUpOnLetGoEntriesOutOfThePageCache(t *testing.T) 
 	perNode.Range(func(k, v any) bool { counts = append(counts, fmt.Sprintf("%s: %s", k, v)); return true })
 	slices.Sort(counts)
 	t.Logf("entries past Raft's applied index read back on a loop, the most of any node's stats lines outside a start's replay: %d (last lines: %v)", mostUnapplied.Load(), counts)
+	if len(counts) != 3 {
+		t.Errorf("stats lines with the counts from %d nodes, want 3: %v", len(counts), counts)
+	}
 	if k := mostUnapplied.Load(); k != 0 {
 		t.Errorf("a node read %d entries past Raft's applied index back on its loop outside its start's replay, want 0 (#1060's rulings)", k)
 	}
