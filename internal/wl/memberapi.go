@@ -29,13 +29,15 @@ type memberReq struct {
 	at   time.Time
 }
 
-// heldPromote is a client's promotion the leader holds, since at, until it
-// has applied to commit, its commit index when the promotion came.
+// heldPromote is a client's promotion that came at at, which the leader
+// holds until it has applied to commit, its commit index then, or which
+// waits for a leader (leaderless) since the node's Raft stepped down.
 type heldPromote struct {
-	h      handle
-	msg    []byte
-	at     time.Time
-	commit uint64
+	h          handle
+	msg        []byte
+	at         time.Time
+	commit     uint64
+	leaderless bool
 }
 
 var (
@@ -44,7 +46,13 @@ var (
 	errLearnerNotReady  = requestErr(codeFailedPrecondition, "etcdserver: can only promote a learner member which is in sync with leader")
 	errNotLeader        = requestErr(codeFailedPrecondition, "etcdserver: not leader")
 	errLearner          = requestErr(codeFailedPrecondition, "etcdserver: rpc not supported for learner")
+	// errTimeoutWaitApplied is etcd's ErrTimeoutWaitAppliedIndex.
+	errTimeoutWaitApplied = &requestError{code: codeUnavailable, msg: "etcdserver: request timed out, waiting for the applied index took too long"}
 )
+
+// applyTimeout is how long the leader waits for its applies before it
+// checks a promotion: etcd's (isLearnerReady's waitAppliedIndex).
+const applyTimeout = time.Second
 
 // learnerReady is how far a learner's log must have come, of the
 // leader's, before it is promoted: etcd's 90%.
@@ -430,14 +438,19 @@ func (n *node) expireMemberRequests() {
 
 // releasePromotions runs again each promotion held once the leader has
 // applied to the commit index it waited for, or once its Raft no longer
-// leads: the whole check, the leadership first.
+// leads and knows the leader: the whole check, the leadership first. A
+// node whose Raft knows no leader, as in an election, keeps it until one
+// is known, as etcd's PromoteMember waits for a leader to forward it to
+// (waitLeader, #974's ruling).
 func (n *node) releasePromotions() error {
 	waits := n.promoteWaits
 	n.promoteWaits = nil
-	leads := n.rn.BasicStatus().RaftState == raft.StateLeader
+	st := n.rn.BasicStatus()
+	leads := st.RaftState == raft.StateLeader
 	for i := range waits {
 		w := &waits[i]
-		if leads && n.applied < w.commit {
+		w.leaderless = !leads && st.Lead == 0
+		if leads && n.applied < w.commit || w.leaderless {
 			n.promoteWaits = append(n.promoteWaits, *w)
 			continue
 		}
@@ -450,13 +463,23 @@ func (n *node) releasePromotions() error {
 	return nil
 }
 
-// expirePromotions answers the promotions held for requestTimeout as a
-// change that timed out.
+// expirePromotions answers the promotions held too long, both counted
+// from when each came: one held for the leader's applies after
+// applyTimeout with etcd's answer, which etcd's leader counts as a failed
+// promotion, and one waiting for a leader after requestTimeout, as a
+// request that timed out (#974's ruling).
 func (n *node) expirePromotions() {
 	k := 0
 	for _, w := range n.promoteWaits {
-		if n.now.Sub(w.at) >= requestTimeout {
+		switch waited := n.now.Sub(w.at); {
+		case w.leaderless && waited >= requestTimeout:
 			n.replyErrorH(w.h, codeUnavailable, msgTimeout)
+			continue
+		case !w.leaderless && waited >= applyTimeout:
+			if n.prom != nil {
+				n.prom.LearnerPromoteFailures.WithLabelValues(errTimeoutWaitApplied.msg).Inc()
+			}
+			n.replyErrorH(w.h, errTimeoutWaitApplied.code, errTimeoutWaitApplied.msg)
 			continue
 		}
 		n.promoteWaits[k] = w

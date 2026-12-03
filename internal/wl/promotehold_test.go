@@ -2,15 +2,22 @@ package wl
 
 import (
 	"context"
+	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 	"google.golang.org/protobuf/proto"
+
+	etcdmetrics "github.com/djosh34/tigerstore/internal/metrics"
 )
 
 // promoteShell records the leaders a node forwards promotions to.
@@ -31,8 +38,10 @@ func (sh *promoteShell) logf(string, ...any) {}
 // shell that records where it forwards a promotion.
 func promoteNode(t *testing.T) (n *node, c *client, s *stream, msg []byte, sh *promoteShell) {
 	t.Helper()
-	c, s = flowClient(t)
-	n = c.node
+	n, _ = testNode(t)
+	c = newClient(&handoff{fd: -1, plain: true}, n)
+	c.takeBufs()
+	s = c.newStream(1, kMemberPromote)
 	st, err := newStore()
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +49,6 @@ func promoteNode(t *testing.T) (n *node, c *client, s *stream, msg []byte, sh *p
 	n.st, n.now = st, time.Now()
 	c.idx, c.gen = 0, 1
 	n.socks, n.gens = []any{c}, []uint16{1}
-	s.kind = kMemberPromote
 	for id := uint64(1); id <= 3; id++ {
 		n.members = append(n.members, member{id: id, name: "node", peerURLs: []string{"https://127.0.0.1:" + strconv.FormatUint(id, 10) + "380"}})
 	}
@@ -175,5 +183,144 @@ func TestAPromotionThroughTheConfHoldIsNotHeldAgain(t *testing.T) {
 		if !r.at.Equal(arrived) {
 			t.Errorf("the promotion proposed waits from %v, want from its arrival %v", r.at, arrived)
 		}
+	}
+}
+
+// sentMessages takes what waits to be sent to client c, as its socket
+// would, and returns the grpc-message of each header block that has one.
+func sentMessages(t *testing.T, c *client) []string {
+	t.Helper()
+	c.seal()
+	fr := http2.NewFramer(nil, &readOnly{c.out[c.ow:]})
+	fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
+	var msgs []string
+	for {
+		f, err := fr.ReadFrame()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("a frame sent to the client: %v", err)
+		}
+		if mh, ok := f.(*http2.MetaHeadersFrame); ok {
+			if m := grpcMessage(mh); m != "" {
+				msgs = append(msgs, m)
+			}
+		}
+	}
+	c.out, c.ow = c.out[:0], 0
+	return msgs
+}
+
+// etcdApplyTimeout is etcd's applyTimeout, its wait for its applies before
+// it checks a promotion, and etcdTimeoutWaitApplied what it answers then
+// (ErrTimeoutWaitAppliedIndex).
+const (
+	etcdApplyTimeout       = time.Second
+	etcdTimeoutWaitApplied = "etcdserver: request timed out, waiting for the applied index took too long"
+)
+
+// heldForApplies is promoteNode with its promotion held since now for the
+// leader's applies.
+func heldForApplies(t *testing.T) (*node, *client) {
+	t.Helper()
+	n, c, s, msg, _ := promoteNode(t)
+	n.promoteWaits = []heldPromote{{h: mkHandle(c, s.id), msg: msg, at: n.now, commit: n.applied + 100}}
+	return n, c
+}
+
+// TestAPromotionHeldForTheLeadersAppliesTimesOutAfterASecond is #974's
+// ruling on its Opus review: as etcd's isLearnerReady, the leader waits
+// 1 s for its applies (applyTimeout), not a request's timeout.
+func TestAPromotionHeldForTheLeadersAppliesTimesOutAfterASecond(t *testing.T) {
+	n, _ := heldForApplies(t)
+	n.now = n.now.Add(etcdApplyTimeout - time.Millisecond)
+	n.expirePromotions()
+	if len(n.promoteWaits) != 1 {
+		t.Fatal("a promotion held for the leader's applies timed out before etcd's 1 s")
+	}
+	n.now = n.now.Add(time.Millisecond)
+	n.expirePromotions()
+	if len(n.promoteWaits) != 0 {
+		t.Fatal("a promotion held for the leader's applies for etcd's 1 s still waits")
+	}
+}
+
+// TestAPromotionHeldForTheLeadersAppliesTimesOutAsEtcds is #974's ruling
+// on its Opus review: the timeout's answer is etcd's
+// ErrTimeoutWaitAppliedIndex.
+func TestAPromotionHeldForTheLeadersAppliesTimesOutAsEtcds(t *testing.T) {
+	n, c := heldForApplies(t)
+	n.now = n.now.Add(requestTimeout)
+	n.expirePromotions()
+	if got := sentMessages(t, c); !slices.Equal(got, []string{etcdTimeoutWaitApplied}) {
+		t.Fatalf("a promotion that timed out waiting for the leader's applies was answered %q, want %q", got, etcdTimeoutWaitApplied)
+	}
+}
+
+// TestAPromotionsApplyTimeoutCountsAsAFailure is #974's ruling on its
+// Opus review: as etcd's PromoteMember, the leader counts the timeout in
+// learner_promote_failures, by its message.
+func TestAPromotionsApplyTimeoutCountsAsAFailure(t *testing.T) {
+	n, _ := heldForApplies(t)
+	set, err := etcdmetrics.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.prom = set
+	n.now = n.now.Add(requestTimeout)
+	n.expirePromotions()
+	if got := testutil.ToFloat64(set.LearnerPromoteFailures.WithLabelValues(etcdTimeoutWaitApplied)); got != 1 {
+		t.Fatalf("learner_promote_failures{Reason=%q} is %v after a promotion timed out waiting for the leader's applies, want 1", etcdTimeoutWaitApplied, got)
+	}
+}
+
+// TestAHeldPromotionWaitsForALeader is #974's ruling on its Opus review: a
+// promotion held when the node's Raft steps down for an election, and
+// knows no leader yet, stays held, as etcd's PromoteMember waits for a
+// leader (waitLeader). It goes to the leader once one is known, or times
+// out a request's timeout after it came.
+func TestAHeldPromotionWaitsForALeader(t *testing.T) {
+	n, c, s, msg, sh := promoteNode(t)
+	n.rn = newTestRawNode(t) // a follower that knows no leader
+	n.lead = n.id
+	arrived := n.now
+	n.promoteWaits = []heldPromote{{h: mkHandle(c, s.id), msg: msg, at: arrived, commit: n.applied + 100}}
+	if err := n.releasePromotions(); err != nil {
+		t.Fatal(err)
+	}
+	if got := sentMessages(t, c); len(n.promoteWaits) != 1 || len(sh.leads) != 0 || len(got) != 0 {
+		t.Fatalf("a promotion held on node 1, whose Raft knows no leader: held %d, forwarded to %v, answered %q; want it held", len(n.promoteWaits), sh.leads, got)
+	}
+	n.now = arrived.Add(etcdApplyTimeout)
+	n.expirePromotions()
+	if len(n.promoteWaits) != 1 {
+		t.Fatal("a promotion waiting for a leader timed out at the leader's apply timeout")
+	}
+	if err := n.rn.Step(&pb.Message{Type: pb.MsgHeartbeat.Enum(), From: new(uint64(2)), To: new(uint64(1)), Term: new(uint64(2))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.releasePromotions(); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.promoteWaits) != 0 || !slices.Equal(sh.leads, []uint64{2}) {
+		t.Fatalf("once node 1's Raft knows leader 2: held %d, forwarded to %v; want none held, forwarded to [2]", len(n.promoteWaits), sh.leads)
+	}
+
+	// Another, whose leader never comes.
+	n.rn = newTestRawNode(t)
+	n.promoteWaits = []heldPromote{{h: mkHandle(c, s.id), msg: msg, at: arrived, commit: n.applied + 100}}
+	if err := n.releasePromotions(); err != nil {
+		t.Fatal(err)
+	}
+	n.now = arrived.Add(requestTimeout - time.Millisecond)
+	n.expirePromotions()
+	if len(n.promoteWaits) != 1 {
+		t.Fatal("a promotion waiting for a leader timed out before a request's timeout")
+	}
+	n.now = arrived.Add(requestTimeout)
+	n.expirePromotions()
+	if got := sentMessages(t, c); len(n.promoteWaits) != 0 || !slices.Equal(got, []string{msgTimeout}) {
+		t.Fatalf("a promotion that waited a request's timeout for a leader: held %d, answered %q; want it answered %q", len(n.promoteWaits), got, msgTimeout)
 	}
 }
