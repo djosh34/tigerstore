@@ -164,7 +164,9 @@ func TestLivenessExcusesAClientv3CallOnlyIfItsDialWasRefused(t *testing.T) {
 // span of being down for that fault, from the fence until the new member
 // started. Filled by hand, the rule's tests stayed green with the
 // replacement dropping them or a start not closing the span (#978's
-// Astra review).
+// Astra review). The same holds for a span of naming a leader that
+// stopped on damage: the process's end closes it, and the replacement
+// keeps it (#1062's Opus review).
 func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
 	if simrun.Drive(t, 978) {
 		return
@@ -189,6 +191,10 @@ func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		s.mu.Lock()
 		n := s.nodes[2]
+		// An open span of naming a leader that stopped on damage (#1058):
+		// the kill closes it, and the replacement keeps it.
+		named := leaderStop{lead: s.nodes[0].id, term: 2, at: s.now() - Second, until: math.MaxInt64}
+		n.leaderStops = []leaderStop{named}
 		s.kill(n)
 		s.fence(n, "fenced by the test", "fenced by the test")
 		fencedAt := s.now()
@@ -204,6 +210,10 @@ func TestAFenceAndAReplacementRecordTheDownSpan(t *testing.T) {
 		}
 		if len(n.faultDowns) != 1 || n.faultDowns[0] != [2]int64{fencedAt, n.since} {
 			t.Fatalf("after the replacement started at %d, the down spans are %v, want [[%d %d]]", n.since, n.faultDowns, fencedAt, n.since)
+		}
+		named.until = fencedAt
+		if !slices.Equal(n.leaderStops, []leaderStop{named}) {
+			t.Fatalf("after the kill at %d and the replacement, the spans of naming a stopped leader are %v, want [%v]", fencedAt, n.leaderStops, named)
 		}
 	})
 }

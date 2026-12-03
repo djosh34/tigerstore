@@ -137,6 +137,8 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	}
 	p.wl = &wlProc{conn: conn}
 	n.proc, n.since, n.why = p, s.now(), ""
+	// A backstop: every end of a process goes through down, which
+	// closes its spans of naming a stopped leader already.
 	n.leaderKnown(s.now(), 0, 0)
 	n.upAgain(s.now())
 	ran := make(chan struct{})

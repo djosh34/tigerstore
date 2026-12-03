@@ -87,7 +87,7 @@ func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) 
 // A leader that stops on damage it found opens, on each other node whose
 // process named it as leader, a span of still naming it, what the
 // liveness rule reads (#1058). The span closes at the node's first turn
-// that names another leader or none.
+// that names another leader or term, or none.
 func TestALeadersDamageStopOpensASpanUntilTheNodeNamesAnother(t *testing.T) {
 	if simrun.Drive(t, 1058) {
 		return
@@ -335,4 +335,49 @@ func TestANodesSpansCloseOnAnotherLeaderOrTerm(t *testing.T) {
 			t.Errorf("%s: the spans are %v, want %v", c.name, n.leaderStops, want)
 		}
 	}
+}
+
+// The stopped leader's own restart leaves open the span of a follower
+// that still names it: only the follower's own turn, or its process's
+// stop or start, closes it (#1058's ruling, #1062's Opus review).
+func TestAStoppedLeadersRestartLeavesAFollowersSpanOpen(t *testing.T) {
+	if simrun.Drive(t, 3058) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		s := oneLeader(t, 3058)
+		defer func() {
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		leader, followers := leaderAndFollowers(s)
+		terms := namedTerms(s)
+		stoppedAt := damageStop(t, s, leader)
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+			s.mu.Lock()
+			if leader.proc != nil {
+				break
+			}
+			s.mu.Unlock()
+			if time.Now().After(deadline) {
+				t.Fatal("the stopped leader did not start again within 10 s")
+			}
+		}
+		defer s.mu.Unlock()
+		still := 0
+		for _, n := range followers {
+			if n.proc == nil || n.proc.leader() != leader.id || n.proc.wl.turn.Term != terms[n] {
+				continue
+			}
+			still++
+			want := []leaderStop{{lead: leader.id, term: terms[n], at: stoppedAt, until: math.MaxInt64}}
+			if !slices.Equal(n.leaderStops, want) {
+				t.Errorf("node %d still names leader %d at term %d after its restart at %d, and its spans are %v, want %v", n.id, leader.id, terms[n], leader.since, n.leaderStops, want)
+			}
+		}
+		if still == 0 {
+			t.Fatalf("no follower still named leader %d when it started again at %d", leader.id, leader.since)
+		}
+	})
 }

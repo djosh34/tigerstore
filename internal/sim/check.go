@@ -571,8 +571,8 @@ func (n *node) cutOffDuring(call, ret int64) bool {
 // stop's time, and the start of its span of being down for that fault.
 // Each other sound node whose running process named n as leader opens a
 // span of still naming it (leaderStops): a write it forwarded to n is
-// lost with n's process, whether n still led when it stopped or had
-// stepped down in the turn that found the damage. The lock is held.
+// lost with n's process. The span depends only on what that node names,
+// not on whether, or when, n had stepped down. The lock is held.
 func (s *Sim) damageStopped(n *node) {
 	now := s.now()
 	n.damageStops = append(n.damageStops, now)
@@ -587,7 +587,10 @@ func (s *Sim) damageStopped(n *node) {
 // leaderStop is a span in which a node's process still named as leader,
 // at term, one that had stopped on damage it found: from the stop until
 // the node's first turn that named another leader or term, or none, or
-// its process stopped or started again.
+// its process stopped or started again. term is the durable term the
+// node's turn shows (wl.TurnState.Term), which may trail the leader it
+// names while an append waits in the log's stage, so a close can come
+// that much late or early.
 type leaderStop struct {
 	lead, term uint64
 	at, until  int64
