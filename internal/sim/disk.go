@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/simfs"
@@ -252,11 +251,10 @@ func (f *file) Size() (n int64, err error) {
 
 func (f *file) ReadAt(p []byte, off int64) (n int, err error) {
 	if w := f.d.s.slowReads.Load(); w != nil && w.n == f.d.p.n && isSegment(f.name) {
-		// A test's slow disk: the read waits, off the lock, until the
-		// window ends (slowReads).
-		if d := time.Until(w.until); d > 0 {
-			time.Sleep(d)
-		}
+		// A test's slow disk: the read waits, off the lock, until the test
+		// lets it go (slowReads).
+		w.held.Add(1)
+		<-w.release
 	}
 	err = f.d.call(simfs.OpRead, f.name, func() (err error) {
 		n, err = f.f.ReadAt(p, off)

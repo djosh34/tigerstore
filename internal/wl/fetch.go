@@ -2,13 +2,9 @@ package wl
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"math"
-	"slices"
 	"time"
-
-	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // Values read off the loop (#704). The history's values, and the records
@@ -239,60 +235,23 @@ func (n *node) dropFetched() {
 }
 
 // fetchEntries reads off the loop the records of the let-go entries Raft
-// asked for that the page cache lacks (logStorage.Entries, #704), but for
-// those a fetch under way reads already. The loop keeps those that still
-// name the same record when they come; Raft takes them at the follower's
-// next answer, a heartbeat's at most.
+// asked for that the page cache lacks (logStorage.Entries, #704), within
+// the bytes the storage reserves for them (reserveAway). The loop checks
+// and keeps those that still name the same record when they come; Raft
+// takes them at its next ask.
 func (n *node) fetchEntries() error {
 	s := n.storage
-	type want struct {
-		i    uint64
-		e    storedEnt
-		rec  []byte
-		read error
-	}
-	var ws []want
-	for _, i := range s.away {
-		if i > s.snapIndex && i <= s.lastIndex() && !s.fetching[i] {
-			if s.fetching == nil {
-				s.fetching = map[uint64]bool{}
-			}
-			s.fetching[i] = true
-			ws = append(ws, want{i: i, e: s.ents[i-s.snapIndex-1]})
-		}
-	}
-	s.away = s.away[:0]
+	ws := s.reserveAway(n.now)
 	if len(ws) == 0 {
 		return nil
 	}
-	slices.SortFunc(ws, func(a, b want) int { return cmp.Compare(a.i, b.i) })
 	w := n.wal
 	work := func() func() error {
 		for k := range ws {
 			ws[k].rec = make([]byte, walEntHdr+int(ws[k].e.n))
 			ws[k].read = w.readDurable(ws[k].rec, ws[k].e.off-walEntHdr)
 		}
-		return func() error {
-			var kept []*pb.Entry
-			for _, f := range ws {
-				delete(s.fetching, f.i)
-				if f.i <= s.snapIndex || f.i > s.lastIndex() {
-					// Let go of with the log cut, or a snapshot installed.
-					continue
-				}
-				// A record that will not read back, or does not check, stops
-				// the node, as read on the loop it did.
-				if f.read != nil {
-					return fmt.Errorf("read entry %d back from the log: %w", f.i, f.read)
-				}
-				if err := s.checkEntry(f.i, &f.e, f.rec); err != nil {
-					return err
-				}
-				kept = append(kept, &pb.Entry{Index: new(f.i), Term: new(f.e.term), Type: f.e.typ.Enum(), Data: f.rec[walEntHdr:]})
-			}
-			s.keepFetched(kept)
-			return nil
-		}
+		return func() error { return s.finishFetch(ws, n.now) }
 	}
 	if n.shell == nil {
 		return work()()

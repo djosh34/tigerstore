@@ -603,6 +603,8 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 		}
 	}
 	s.stats.UncachedEntries += int(st.EntriesFetched - p.wl.turn.EntriesFetched)
+	s.stats.UnappliedEntryReads += int(st.EntriesReadUnapplied - p.wl.turn.EntriesReadUnapplied)
+	s.stats.ReplayEntryReads += int(st.EntriesReadReplay - p.wl.turn.EntriesReadReplay)
 	p.wl.turn = st
 	if k := len(n.installs) - 1; k >= 0 {
 		if w := &n.installs[k]; w.installed != 0 && w.caughtUp == 0 && st.Applied >= w.target {

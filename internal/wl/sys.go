@@ -165,6 +165,10 @@ type TurnState struct {
 	// EntriesFetched counts the entries Raft asked for, out of the page
 	// cache, that the node read off its loop (#704).
 	EntriesFetched uint64
+	// EntriesReadUnapplied counts the entries past Raft's applied index
+	// read back from the log on the loop, but for the start's replay,
+	// which EntriesReadReplay counts (#1060's rulings).
+	EntriesReadUnapplied, EntriesReadReplay uint64
 	// State is the store's state hash (store.stateHash), as of the turn's
 	// end: the store the node holds then, the one a snapshot installed
 	// included. It reads the store, so it is called only while the node

@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -48,9 +50,10 @@ type logStorage struct {
 
 	// away are the let-go entries Raft asked for whose records the page
 	// cache lacks; the loop reads them off it (node.fetchEntries), those
-	// in fetching under way. fetched are the entries read, kept for
-	// Raft's next ask: fetchedBytes of their data, within fetchedMax, and
-	// counted in what trim keeps within heldMax (#704).
+	// in fetching under way, fetchingBytes of data reserved for them.
+	// fetched are the entries read, kept for Raft's next ask: fetchedBytes
+	// of their data. The two stay within fetchedMax together, and trim
+	// counts both in what it keeps within heldMax (#704, #976's review).
 	// raftApplied is Raft's own applied index (node.raftApplied), nil for
 	// none. Only entries up to it are read with noWait: Raft reads those
 	// but for a follower's append, which takes a short answer. Its scan of
@@ -65,9 +68,21 @@ type logStorage struct {
 		index uint64
 		known bool
 	}
-	away         []uint64
-	fetching     map[uint64]bool
-	fetched      map[uint64]*pb.Entry
+	away          []uint64
+	fetching      map[uint64]bool
+	fetchingBytes int64
+	// served are the entries a fetch reads that Raft got meanwhile, read
+	// back on the loop from the page cache, which the fetch's own read may
+	// have filled: the fetch does not keep them (finishFetch). Kept, Raft
+	// past them never took them, and they held the share an election
+	// timeout, a fetch at a time (#976's catch-up measurement).
+	served map[uint64]bool
+	// replayTo is the last entry the start recovered from its log
+	// (node.recoveredLast): the start let go of the log's entries before
+	// it applied them, and the applies up to it replay the log, those
+	// committed after the start too (#1060's ruling on the fault cases).
+	replayTo     uint64
+	fetched      map[uint64]*fetchedEnt
 	fetchedOrder []uint64
 	fetchedBytes int64
 
@@ -86,9 +101,29 @@ type storedEnt struct {
 	n    uint32
 }
 
+// storageStats: letGo entries' data let go; reads, entries read back
+// from the log on the loop, of them past Raft's applied index, which a
+// read that must not wait cannot answer, replayReads those the start's
+// replay applies and unappliedReads the others (#1060's rulings);
+// fetched, entries read back off the loop.
 type storageStats struct {
-	letGo, reads, fetched uint64
+	letGo, reads, replayReads, unappliedReads, fetched uint64
 }
+
+// fetchedEnt is an entry read off the loop, kept for Raft's next ask:
+// when it came, and whether Raft took it since.
+type fetchedEnt struct {
+	ent   *pb.Entry
+	at    time.Time
+	taken bool
+}
+
+// fetchedKeep is how long an entry read off the loop is kept for Raft, if
+// it does not take it: an election timeout. A follower that lags asks
+// again at each answer, a heartbeat's at the latest, one tick; one that
+// has not answered within an election timeout is one the leader no
+// longer hears from, and the share goes to others (#976's review).
+const fetchedKeep = electionTicks * tickEvery
 
 var _ raft.Storage = (*logStorage)(nil)
 
@@ -186,47 +221,126 @@ func (s *logStorage) noWaitIndex() uint64 {
 	return s.noWaitTo.index
 }
 
-// fetchedMax is the most of the entries' data that fetched keeps: a
-// quarter of heldMax.
+// fetchedMax is the most of the entries' data that fetched keeps and
+// fetches under way read, together: a quarter of heldMax.
 func (s *logStorage) fetchedMax() int64 { return s.heldMax / 4 }
 
-// keepFetched keeps ents, a fetch's entries read off the loop in index
-// order, for Raft's next ask, within fetchedMax: the entries of earlier
-// fetches go first, and past it those of ents Raft needs last, the first
-// kept always. Raft takes them in order: a fetch that kept its last ones
-// instead read its first again at each ask, for good.
-func (s *logStorage) keepFetched(ents []*pb.Entry) {
-	var size int64
-	for _, e := range ents {
-		size += int64(len(e.GetData()))
+// fetchWant is a let-go entry a fetch reads off the loop.
+type fetchWant struct {
+	i    uint64
+	e    storedEnt
+	rec  []byte
+	read error
+}
+
+// makeRoom lets go of the fetched entries Raft took, and of those it did
+// not take within fetchedKeep of now.
+func (s *logStorage) makeRoom(now time.Time) {
+	k := 0
+	for _, i := range s.fetchedOrder {
+		f := s.fetched[i]
+		if f == nil {
+			continue
+		}
+		if f.taken || now.Sub(f.at) >= fetchedKeep {
+			s.forgetFetched(i)
+			continue
+		}
+		s.fetchedOrder[k] = i
+		k++
 	}
-	for len(s.fetchedOrder) > 0 && s.fetchedBytes+size > s.fetchedMax() {
-		s.forgetFetched(s.fetchedOrder[0])
-		s.fetchedOrder = s.fetchedOrder[1:]
+	s.fetchedOrder = s.fetchedOrder[:k]
+}
+
+// reserveAway takes the noted entries a fetch is to read, in index order,
+// and reserves their data's bytes within fetchedMax, with those kept and
+// those other fetches read. One entry goes whatever its size if nothing
+// is kept or under way, so that the fetch always moves. The rest stay
+// unread until Raft asks again: a fetch never lets go of an entry Raft
+// has yet to take for one it would read instead (#976's review).
+func (s *logStorage) reserveAway(now time.Time) []fetchWant {
+	s.makeRoom(now)
+	slices.Sort(s.away)
+	var ws []fetchWant
+	for _, i := range s.away {
+		if i <= s.snapIndex || i > s.lastIndex() || s.fetching[i] || s.fetched[i] != nil {
+			continue
+		}
+		e := s.ents[i-s.snapIndex-1]
+		if e.ent != nil {
+			continue
+		}
+		used := s.fetchedBytes + s.fetchingBytes
+		if used > 0 && used+int64(e.n) > s.fetchedMax() {
+			continue
+		}
+		if s.fetching == nil {
+			s.fetching = map[uint64]bool{}
+		}
+		s.fetching[i] = true
+		s.fetchingBytes += int64(e.n)
+		ws = append(ws, fetchWant{i: i, e: e})
 	}
+	s.away = s.away[:0]
+	return ws
+}
+
+// finishFetch takes a fetch's records back on the loop: it frees their
+// reservations, checks each record, and keeps those that still name the
+// same entry for Raft. A record that would not read back, or does not
+// check, stops the node, as read on the loop it did.
+func (s *logStorage) finishFetch(ws []fetchWant, now time.Time) error {
+	served := make([]bool, len(ws))
+	for k, f := range ws {
+		delete(s.fetching, f.i)
+		s.fetchingBytes -= int64(f.e.n)
+		served[k] = s.served[f.i]
+		delete(s.served, f.i)
+	}
+	var kept []*pb.Entry
+	for k, f := range ws {
+		if f.read == nil {
+			s.stats.fetched++
+		}
+		if f.i <= s.snapIndex || f.i > s.lastIndex() || served[k] {
+			// Let go of with the log cut, or a snapshot installed; or Raft
+			// got it meanwhile, read and checked on the loop.
+			continue
+		}
+		if f.read != nil {
+			return fmt.Errorf("read entry %d back from the log: %w", f.i, f.read)
+		}
+		if err := s.checkEntry(f.i, &f.e, f.rec); err != nil {
+			return err
+		}
+		kept = append(kept, &pb.Entry{Index: new(f.i), Term: new(f.e.term), Type: f.e.typ.Enum(), Data: f.rec[walEntHdr:]})
+	}
+	s.keepFetched(kept, now)
+	return nil
+}
+
+// keepFetched keeps ents, a fetch's entries read off the loop, for
+// Raft's next ask, from now: their bytes were reserved (reserveAway).
+func (s *logStorage) keepFetched(ents []*pb.Entry, now time.Time) {
 	if s.fetched == nil {
-		s.fetched = map[uint64]*pb.Entry{}
+		s.fetched = map[uint64]*fetchedEnt{}
 	}
-	for k, e := range ents {
+	for _, e := range ents {
 		i := e.GetIndex()
 		if s.fetched[i] != nil {
 			continue
 		}
-		if k > 0 && s.fetchedBytes+int64(len(e.GetData())) > s.fetchedMax() {
-			return
-		}
-		s.fetched[i] = e
+		s.fetched[i] = &fetchedEnt{ent: e, at: now}
 		s.fetchedOrder = append(s.fetchedOrder, i)
 		s.fetchedBytes += int64(len(e.GetData()))
-		s.stats.fetched++
 	}
 }
 
 // forgetFetched lets go of fetched entry i, if kept.
 func (s *logStorage) forgetFetched(i uint64) {
-	if ent, ok := s.fetched[i]; ok {
+	if f, ok := s.fetched[i]; ok {
 		delete(s.fetched, i)
-		s.fetchedBytes -= int64(len(ent.GetData()))
+		s.fetchedBytes -= int64(len(f.ent.GetData()))
 	}
 }
 
@@ -256,8 +370,9 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 	if e.ent != nil {
 		return e.ent, nil
 	}
-	if ent := s.fetched[i]; ent != nil {
-		return ent, nil
+	if f := s.fetched[i]; f != nil {
+		f.taken = true
+		return f.ent, nil
 	}
 	ent := &pb.Entry{Index: new(i), Term: new(e.term), Type: e.typ.Enum()}
 	if e.n > 0 {
@@ -269,6 +384,15 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		if r, ok := s.log.(noWaitReader); ok && i <= s.noWaitIndex() {
 			read = r.readNoWait
 		}
+		switch {
+		case i <= s.noWaitIndex():
+		case i <= s.replayTo:
+			// Past Raft's applied index, read on the loop whatever it
+			// waits: the start's replay (#1060's rulings count these).
+			s.stats.replayReads++
+		default:
+			s.stats.unappliedReads++
+		}
 		if err := read(rec, e.off-walEntHdr); errors.Is(err, errAway) {
 			return nil, err
 		} else if err != nil {
@@ -279,6 +403,12 @@ func (s *logStorage) entry(i uint64, e *storedEnt) (*pb.Entry, error) {
 		}
 		ent.Data = rec[walEntHdr:]
 		s.stats.reads++
+		if s.fetching[i] {
+			if s.served == nil {
+				s.served = map[uint64]bool{}
+			}
+			s.served[i] = true
+		}
 	}
 	return ent, nil
 }
@@ -312,6 +442,8 @@ func (s *logStorage) applySnapshot(meta *pb.SnapshotMetadata, name string) {
 	s.held = 0
 	s.trimmed = 0
 	s.away = s.away[:0]
+	// Not clear: gosim's maps panic on clearing a nil one.
+	s.served = nil
 	s.forgetFetchedFrom(0, false)
 }
 
@@ -417,7 +549,7 @@ func (s *logStorage) letGo(ent *pb.Entry) {
 // and their appends' responses are stepped: up to applied, and with their
 // data before stable in the log.
 func (s *logStorage) trim(applied uint64, stable int64) {
-	for i := max(s.trimmed, s.snapIndex+1); i <= s.lastIndex() && s.held+s.fetchedBytes > s.heldMax; i++ {
+	for i := max(s.trimmed, s.snapIndex+1); i <= s.lastIndex() && s.held+s.fetchedBytes+s.fetchingBytes > s.heldMax; i++ {
 		e := &s.ents[i-s.snapIndex-1]
 		if i > applied || e.off+int64(e.n) > stable {
 			return

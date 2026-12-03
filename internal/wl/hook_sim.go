@@ -135,7 +135,7 @@ func (n *node) simTurn() {
 		Lead: n.lead, Term: n.term, Commit: n.commit, Applied: n.applied,
 		First: first, Format: n.format, Rev: n.st.rev, Watchers: watchers, Silent: n.silent, ArenaMoves: n.st.arenaMoves, HistMoves: n.st.histMoves,
 		Members: n.sys.sim.members, Removed: n.sys.sim.removed, State: n.st.stateHash,
-		EntriesFetched: n.storage.stats.fetched,
+		EntriesFetched: n.storage.stats.fetched, EntriesReadUnapplied: n.storage.stats.unappliedReads, EntriesReadReplay: n.storage.stats.replayReads,
 	}, n.simLogValues)
 }
 

@@ -824,8 +824,8 @@ type Sim struct {
 	// chunks where the run's records keep their older bytes (arena).
 	pages, chunks *keptPages
 	stats         Stats
-	// slowReads, if set by a test, makes every read of one node's log
-	// segments wait until a time (file.ReadAt).
+	// slowReads, if set by a test, holds every read of one node's log
+	// segments until the test lets them go (file.ReadAt).
 	slowReads atomic.Pointer[slowReads]
 	uncached  atomic.Int64 // the reads Faults.Uncached sent off the loop
 	// snaps is how far the snapshot streams the nodes served got
@@ -972,7 +972,10 @@ type Stats struct {
 	// Uncached counts the wl nodes' reads that found their bytes out of
 	// the page cache (Faults.Uncached), and UncachedEntries the entries
 	// a leader read off its loop so for a follower's append.
-	Uncached, UncachedEntries int
+	// UnappliedEntryReads counts the entries past Raft's applied index
+	// wl nodes read back from the log on their loops, but for a start's
+	// replay, which ReplayEntryReads counts (#1060's rulings).
+	Uncached, UncachedEntries, UnappliedEntryReads, ReplayEntryReads int
 	// Replaced counts the nodes fenced for good that an operator replaced,
 	// and QuorumLostAt is when a majority of the voters was fenced for
 	// good (Config.LoseQuorum), or the last fence for good of a run that
@@ -2952,9 +2955,10 @@ func (s *Sim) shutdown() error {
 // applied is the index p's node applied.
 func (p *proc) applied() uint64 { return p.wl.turn.Applied }
 
-// slowReads is a window in which node n's reads of its log segments wait
-// until until, as on a disk behind other writes (#1060).
+// slowReads holds node n's reads of its log segments until release is
+// closed, as a disk behind other writes does (#1060); held counts them.
 type slowReads struct {
-	n     *node
-	until time.Time
+	n       *node
+	held    atomic.Int64
+	release chan struct{}
 }
