@@ -2308,8 +2308,8 @@ func (s *Sim) exited(p *proc, err error) {
 		n.disk.Fault = nil
 		// A short write that stopped the node made no NOSPACE to disarm.
 		n.shortArmed = false
-		// A write a follower forwarded to it, if it led, is lost with it
-		// (#1065).
+		// A write a peer forwarded to the process it named as leader is lost
+		// with it, whatever that process's role by now (#1065).
 		s.leaderStopped(n, s.now())
 		if s.cfg.syncFaultExits || s.rng.IntN(2) == 0 {
 			// The process exits and starts again on a machine that keeps

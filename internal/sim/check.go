@@ -56,7 +56,7 @@ func (s *Sim) checkLive(res *Result) error {
 			// replaced the node since or not (#965, #989).
 			continue
 		}
-		if errors.Is(r.Err, errClientTimeout) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
+		if errors.Is(r.Err, errClientTimeout) && !servedLocally(r) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
 			// It went to a sound node that named as leader one that
 			// stopped on an injected fault, damage it found or a disk
 			// call's error, and the client gave up on it at its own
@@ -627,6 +627,14 @@ func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
 	return deadline > 0 && ret-call <= deadline && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
 		return call < w.at && w.at <= ret || w.at <= call && call < w.until
 	})
+}
+
+// servedLocally reports whether call r is one its node answers alone, a
+// serializable range, which waits on no leader: its timeout is no write
+// forwarded to a leader that stopped (#1067's Astra review).
+func servedLocally(r *Record) bool {
+	rr, ok := r.req.(*pb.RangeRequest)
+	return ok && rr.GetSerializable()
 }
 
 func isRejection(err error) bool {
