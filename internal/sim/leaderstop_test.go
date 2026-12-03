@@ -11,6 +11,7 @@ import (
 
 	"github.com/djosh34/tigerstore/internal/mvcc"
 	"github.com/djosh34/tigerstore/internal/simrun"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage checks
@@ -66,6 +67,7 @@ func TestLivenessExcusesATimeoutOnANodeWhoseLeaderStoppedOnDamage(t *testing.T) 
 		{"another node's leader stopped", timedOut(at), 2, []leaderStop{stop}, false},
 		{"the server answered it", Record{Client: 1, Node: 1, Call: at, Return: at + 100*Millisecond, Err: answer, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"in flight at the stop, ended past its deadline of it", Record{Client: 1, Node: 1, Call: at, Return: at + 3*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
+		{"in flight at the stop, ended past its own deadline but within its deadline of the stop", Record{Client: 1, Node: 1, Call: at, Return: at + deadline + 10*Millisecond, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 		{"begun in the span, ended past its deadline", Record{Client: 1, Node: 1, Call: stop.at + Millisecond, Return: stop.at + Millisecond + 2*deadline, Err: errClientTimeout, Ambiguous: true}, 1, []leaderStop{stop}, false},
 	} {
 		for _, n := range s.nodes {
@@ -98,12 +100,13 @@ func TestALeadersDamageStopOpensASpanUntilTheNodeNamesAnother(t *testing.T) {
 			}
 		}()
 		leader, knew := leaderAndFollowers(s)
+		terms := namedTerms(s)
 		stoppedAt := damageStop(t, s, leader)
 		s.mu.Lock()
 		for _, n := range s.nodes {
 			var want []leaderStop
 			if slices.Contains(knew, n) {
-				want = []leaderStop{{lead: leader.id, at: stoppedAt, until: math.MaxInt64}}
+				want = []leaderStop{{lead: leader.id, term: terms[n], at: stoppedAt, until: math.MaxInt64}}
 			}
 			if !slices.Equal(n.leaderStops, want) {
 				t.Errorf("after leader %d stopped on damage at %d, node %d recorded %v, want %v", leader.id, stoppedAt, n.id, n.leaderStops, want)
@@ -167,13 +170,14 @@ func TestANodesLeaderStopSpanClosesWhenItsProcessStops(t *testing.T) {
 			t.Fatalf("follower %d does not name leader %d before its stop", other.id, leader.id)
 		}
 		s.mu.Unlock()
+		terms := namedTerms(s)
 		stoppedAt := damageStop(t, s, leader)
 		time.Sleep(100 * time.Millisecond)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		crashedAt := s.now()
 		s.crash(other)
-		want := []leaderStop{{lead: leader.id, at: stoppedAt, until: crashedAt}}
+		want := []leaderStop{{lead: leader.id, term: terms[other], at: stoppedAt, until: crashedAt}}
 		if !slices.Equal(other.leaderStops, want) {
 			t.Errorf("node %d crashed at %d after its leader %d stopped on damage at %d: its spans are %v, want %v", other.id, crashedAt, leader.id, stoppedAt, other.leaderStops, want)
 		}
@@ -242,4 +246,93 @@ func damageStop(t *testing.T, s *Sim, n *node) int64 {
 		t.Fatalf("node %d's process stopped on a value that does not check, and no damage stop was recorded", n.id)
 	}
 	return n.damageStops[len(n.damageStops)-1]
+}
+
+// namedTerms returns the term each running node's last turn showed.
+func namedTerms(s *Sim) map[*node]uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	terms := map[*node]uint64{}
+	for _, n := range s.nodes {
+		if n.proc != nil && n.proc.wl != nil {
+			terms[n] = n.proc.wl.turn.Term
+		}
+	}
+	return terms
+}
+
+// A damage stop opens a span only on each other sound node whose running
+// process named the stopped node as leader, at the term it named, whether
+// the stopping process still led or had stepped down in its last turn
+// (#1062's Astra review). A node that named another leader, one whose
+// disk is damaged, and one with no process open none.
+func TestADamageStopOpensSpansOnlyOnSoundNodesNamingIt(t *testing.T) {
+	cfg := DefaultConfig(1)
+	cfg.Nodes = 5
+	s, err := newSim(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := func(n *node, lead, term uint64) {
+		n.proc = &proc{n: n, wl: &wlProc{turn: wl.TurnState{Lead: lead, Term: term}}}
+	}
+	stopped, sound, other, damaged, down := s.nodes[0], s.nodes[1], s.nodes[2], s.nodes[3], s.nodes[4]
+	// The stopping process had stepped down: its last turn named node 3.
+	named(stopped, other.id, 5)
+	named(sound, stopped.id, 4)
+	named(other, other.id, 5)
+	named(damaged, stopped.id, 4)
+	damaged.rotDamaged = true
+	down.proc = nil
+	s.mu.Lock()
+	s.damageStopped(stopped)
+	s.mu.Unlock()
+	at := stopped.damageStops[0]
+	for _, c := range []struct {
+		n    *node
+		want []leaderStop
+	}{
+		{stopped, nil},
+		{sound, []leaderStop{{lead: stopped.id, term: 4, at: at, until: math.MaxInt64}}},
+		{other, nil},
+		{damaged, nil},
+		{down, nil},
+	} {
+		if !slices.Equal(c.n.leaderStops, c.want) {
+			t.Errorf("node %d: the spans are %v, want %v", c.n.id, c.n.leaderStops, c.want)
+		}
+	}
+}
+
+// A node's turn closes every open span of naming a stopped leader once it
+// names another leader or term, or none, and its process's stop or start
+// closes them too; a turn that names the same leader at the same term
+// keeps them open (#1062's Astra review: the stopped node can start
+// again and lead at a later term while a follower still names it).
+func TestANodesSpansCloseOnAnotherLeaderOrTerm(t *testing.T) {
+	open := func(lead, term uint64, at int64) leaderStop {
+		return leaderStop{lead: lead, term: term, at: at, until: math.MaxInt64}
+	}
+	closed := leaderStop{lead: 1, term: 3, at: 10, until: 20}
+	for _, c := range []struct {
+		name       string
+		lead, term uint64
+		closes     bool
+	}{
+		{"the same leader at the same term", 1, 4, false},
+		{"the same leader at a later term", 1, 5, true},
+		{"another leader", 2, 4, true},
+		{"no leader", 0, 4, true},
+		{"its process stopped or started", 0, 0, true},
+	} {
+		n := &node{leaderStops: []leaderStop{closed, open(1, 4, 30), open(1, 4, 40)}}
+		n.leaderKnown(50, c.lead, c.term)
+		want := []leaderStop{closed, open(1, 4, 30), open(1, 4, 40)}
+		if c.closes {
+			want[1].until, want[2].until = 50, 50
+		}
+		if !slices.Equal(n.leaderStops, want) {
+			t.Errorf("%s: the spans are %v, want %v", c.name, n.leaderStops, want)
+		}
+	}
 }

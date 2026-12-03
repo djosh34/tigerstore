@@ -58,8 +58,8 @@ func (s *Sim) checkLive(res *Result) error {
 		}
 		if errors.Is(r.Err, errClientTimeout) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
 			// It went to a sound node that named as leader one that
-			// stopped on damage it found, and the client gave up on it
-			// within its own deadline: a write forwarded to that leader
+			// stopped on damage it found, and the client gave up on it at
+			// its own deadline: a write forwarded to that leader
 			// waits until the request timeout, as etcd's does (#1058). It
 			// stays ambiguous, so the history's check still allows it to
 			// have taken effect or not.
@@ -569,53 +569,48 @@ func (n *node) cutOffDuring(call, ret int64) bool {
 // damageStopped records that node n's process stopped on damage it
 // found, at its fence or a value or record that does not check: the
 // stop's time, and the start of its span of being down for that fault.
-// If p, the process that stopped, led then, as its last turn showed, each
-// other node whose running process named it as leader opens a span of
-// still naming it (leaderStops). The lock is held.
-func (s *Sim) damageStopped(n *node, p *proc) {
+// Each other sound node whose running process named n as leader opens a
+// span of still naming it (leaderStops): a write it forwarded to n is
+// lost with n's process, whether n still led when it stopped or had
+// stepped down in the turn that found the damage. The lock is held.
+func (s *Sim) damageStopped(n *node) {
 	now := s.now()
 	n.damageStops = append(n.damageStops, now)
 	n.downForFault(now)
-	if p.wl == nil || p.leader() != n.id {
-		return
-	}
 	for _, m := range s.nodes {
-		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id {
-			m.leaderStops = append(m.leaderStops, leaderStop{lead: n.id, at: now, until: math.MaxInt64})
+		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id && !m.damaged() {
+			m.leaderStops = append(m.leaderStops, leaderStop{lead: n.id, term: m.proc.wl.turn.Term, at: now, until: math.MaxInt64})
 		}
 	}
 }
 
-// leaderStop is a span in which a node's process still named as leader
-// one that had stopped on damage it found: from the stop until the
-// node's first turn that named another leader or none, or its process
-// stopped or started again.
+// leaderStop is a span in which a node's process still named as leader,
+// at term, one that had stopped on damage it found: from the stop until
+// the node's first turn that named another leader or term, or none, or
+// its process stopped or started again.
 type leaderStop struct {
-	lead      uint64
-	at, until int64
+	lead, term uint64
+	at, until  int64
 }
 
-// leaderKnown closes node n's open span of naming a stopped leader at t,
-// once its turn names lead instead, or its process stopped or started
-// (lead 0). The lock is held.
-func (n *node) leaderKnown(t int64, lead uint64) {
-	if k := len(n.leaderStops); k > 0 {
-		if w := &n.leaderStops[k-1]; w.until == math.MaxInt64 && w.lead != lead {
+// leaderKnown closes node n's open spans of naming a stopped leader at t,
+// once its turn names lead at term instead, or its process stopped or
+// started (lead and term 0). The lock is held.
+func (n *node) leaderKnown(t int64, lead, term uint64) {
+	for i := range n.leaderStops {
+		if w := &n.leaderStops[i]; w.until == math.MaxInt64 && (w.lead != lead || w.term != term) {
 			w.until = t
 		}
 	}
 }
 
 // leaderStoppedFor reports whether a call from call to ret on node n
-// went to it while it named as leader one that stopped on damage: in
-// flight at the stop, or begun in the span it still named that leader
-// after it, and ended within deadline of the stop or its own start, by
-// the client's own timeout, not one that came later.
+// ended within the client's deadline of its own start, and went to n
+// while it named as leader one that stopped on damage: in flight at the
+// stop, or begun in the span it still named that leader after it.
 func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
-	return deadline > 0 && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
-		inFlight := call < w.at && w.at <= ret && ret-w.at <= deadline
-		begun := w.at <= call && call < w.until && ret-call <= deadline
-		return inFlight || begun
+	return deadline > 0 && ret-call <= deadline && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
+		return call < w.at && w.at <= ret || w.at <= call && call < w.until
 	})
 }
 
