@@ -140,14 +140,14 @@ func readWatchStream(t *testing.T, conn net.Conn, r *watchReader, more func() bo
 
 // A revision whose events pass one message goes out in pieces (#728,
 // ruled: as etcd sends it, within the budget). Here a DeleteRange with
-// prev_kv over 384 values of 1 MiB, four times the node's budget and
+// prev_kv over 384 values of 1 MiB, more than three times the node's budget and
 // taken out of memory and the page cache, is watched with prev_kv, with
 // fragment and without. The watch without gets every event and value
 // before it in one response, as etcd sends it; the other gets them in
 // etcd's fragments; and the clients' send buffers and the fetches stay
 // within their bounds throughout.
 func TestALargeRevisionsEventsGoOutInPieces(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
@@ -247,7 +247,7 @@ func TestALargeRevisionsEventsGoOutInPieces(t *testing.T) {
 // One put of 1 MiB over a value of 1 MiB, watched with prev_kv as
 // kube-apiserver watches, is an event of 2 MiB, past one message's room:
 // it comes whole, in one response, its value before with it (#728). At
-// 96 MiB the read half does not take two requests of 1 MiB with a
+// a small budget the read half does not take two requests of 1 MiB with a
 // client's buffers; at 256 MiB it does.
 func TestAnEventPastOneMessageComesWhole(t *testing.T) {
 	loopOf := watchLoops(t)
@@ -292,7 +292,7 @@ func TestAnEventPastOneMessageComesWhole(t *testing.T) {
 // reads nothing until both responses are under way. Each response comes
 // whole, every event with its value before, one watch's after the other's.
 func TestTwoLargeWatchResponsesOnOneStreamComeWhole(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])

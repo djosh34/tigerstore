@@ -3,12 +3,16 @@ package wl
 import (
 	"bytes"
 	"math"
+	"slices"
 )
 
 // MaxRequestBytes is etcd's default --max-request-bytes, and the most wl
 // takes: its buffers, batches, peer frames and checkpoints are sized for
 // it.
 const MaxRequestBytes = 1536 << 10
+
+// MaxTxnOpsCeiling is the most --max-txn-ops wl takes (#968's review).
+const MaxTxnOpsCeiling = 1024
 
 // Requests are checked as they come in, before they are proposed, as
 // etcd's server checks them: a request the apply would reject never
@@ -227,11 +231,14 @@ func checkBranch(msg []byte, branch, maxOps int) error {
 // intervals is etcd's checkIntervals for a Txn's branch: no key is put
 // twice, nor put and deleted, in the branch and the Txns nested in it,
 // but for a key a nested Txn puts in both of its branches, of which only
-// one runs. A branch with no nested Txn, a Kubernetes write's, is checked
-// pair by pair without allocating; one with nested Txns takes etcd's
-// steps (nestedIntervals).
+// one runs. A small branch with no nested Txn, a Kubernetes write's, is
+// checked pair by pair without allocating. A larger one takes the puts
+// sorted and the deletes in an index (delIndex), and one with nested
+// Txns etcd's steps (nestedIntervals), in O(n log n): pair by pair, a
+// Txn of 10000 puts held the loop for about 1.8 s once --max-txn-ops
+// let one in (#968's review; the check came with #689).
 func intervals(msg []byte, branch int) error {
-	nested := false
+	nested, ops := false, 0
 	for m := msg; len(m) > 0; {
 		num, _, _, p, rest, err := field(m)
 		if err != nil {
@@ -239,6 +246,7 @@ func intervals(msg []byte, branch int) error {
 		}
 		m = rest
 		if num == branch {
+			ops++
 			if onum, _, _, _, _, err := field(p); err == nil && onum == 4 {
 				nested = true
 			}
@@ -247,6 +255,9 @@ func intervals(msg []byte, branch int) error {
 	if nested {
 		_, _, err := nestedIntervals(msg, branch)
 		return err
+	}
+	if ops > intervalsPairs {
+		return flatIntervals(msg, branch)
 	}
 	// Each put against the other puts and the deletes of the branch.
 	i := -1
@@ -308,10 +319,56 @@ func intervals(msg []byte, branch int) error {
 	return nil
 }
 
+// intervalsPairs is the most operations a branch with no nested Txn has
+// for intervals to check it pair by pair; the tests lower it.
+var intervalsPairs = 16
+
+// flatIntervals checks a branch with no nested Txn: its puts sorted, for
+// a key put twice, and each against the index of its deletes.
+func flatIntervals(msg []byte, branch int) error {
+	var keys [][]byte
+	var dels delIndex
+	for m := msg; len(m) > 0; {
+		num, _, _, p, rest, err := field(m)
+		if err != nil {
+			return badRequest(err)
+		}
+		m = rest
+		if num != branch {
+			continue
+		}
+		onum, _, _, op, _, err := field(p)
+		if err != nil {
+			continue
+		}
+		switch onum {
+		case 2:
+			var r putReq
+			if err := parsePut(op, &r); err != nil {
+				return badRequest(err)
+			}
+			keys = append(keys, r.key)
+		case 3:
+			var d delReq
+			if err := parseDel(op, &d); err != nil {
+				return badRequest(err)
+			}
+			dels.add(d.key, d.end)
+		}
+	}
+	slices.SortFunc(keys, bytes.Compare)
+	for i, k := range keys {
+		if i > 0 && bytes.Equal(keys[i-1], k) || dels.has(k) {
+			return invalid(msgDuplicateKey)
+		}
+	}
+	return nil
+}
+
 // nestedIntervals is etcd's checkIntervals itself, for a branch with
-// nested Txns: it returns the keys the branch puts and the ranges it
-// deletes.
-func nestedIntervals(msg []byte, branch int) (map[string]bool, [][2][]byte, error) {
+// nested Txns: it returns the keys the branch puts and the deletes it
+// takes.
+func nestedIntervals(msg []byte, branch int) (map[string]bool, *delIndex, error) {
 	type op struct {
 		kind int
 		body []byte
@@ -332,22 +389,14 @@ func nestedIntervals(msg []byte, branch int) (map[string]bool, [][2][]byte, erro
 		}
 		ops = append(ops, op{onum, body})
 	}
-	var dels [][2][]byte
-	deleted := func(k string) bool {
-		for _, d := range dels {
-			if overlaps([]byte(k), d[0], d[1]) {
-				return true
-			}
-		}
-		return false
-	}
+	dels := &delIndex{}
 	for _, o := range ops {
 		if o.kind == 3 {
 			var r delReq
 			if err := parseDel(o.body, &r); err != nil {
 				return nil, nil, badRequest(err)
 			}
-			dels = append(dels, [2][]byte{r.key, r.end})
+			dels.add(r.key, r.end)
 		}
 	}
 	puts := map[string]bool{}
@@ -364,18 +413,19 @@ func nestedIntervals(msg []byte, branch int) (map[string]bool, [][2][]byte, erro
 			return nil, nil, err
 		}
 		for k := range putsThen {
-			if puts[k] || deleted(k) {
+			if puts[k] || dels.has([]byte(k)) {
 				return nil, nil, invalid(msgDuplicateKey)
 			}
 			puts[k] = true
 		}
 		for k := range putsElse {
-			if (puts[k] && !putsThen[k]) || deleted(k) {
+			if (puts[k] && !putsThen[k]) || dels.has([]byte(k)) {
 				return nil, nil, invalid(msgDuplicateKey)
 			}
 			puts[k] = true
 		}
-		dels = append(append(dels, delsThen...), delsElse...)
+		dels.union(delsThen)
+		dels.union(delsElse)
 	}
 	for _, o := range ops {
 		if o.kind != 2 {
@@ -386,12 +436,70 @@ func nestedIntervals(msg []byte, branch int) (map[string]bool, [][2][]byte, erro
 			return nil, nil, badRequest(err)
 		}
 		k := string(r.key)
-		if puts[k] || deleted(k) {
+		if puts[k] || dels.has(r.key) {
 			return nil, nil, invalid(msgDuplicateKey)
 		}
 		puts[k] = true
 	}
 	return puts, dels, nil
+}
+
+// delIndex is the deletes a branch takes, as overlaps tests a put's key
+// against them: the single keys (a delete with no end) in a set, and the
+// ranges merged into disjoint spans sorted by start, which a key falls in
+// by a binary search. A range whose end is not past its start holds no
+// key, as overlaps finds it.
+type delIndex struct {
+	points map[string]bool
+	spans  [][2][]byte
+}
+
+func (x *delIndex) add(start, end []byte) {
+	if len(end) == 0 {
+		if x.points == nil {
+			x.points = map[string]bool{}
+		}
+		x.points[string(start)] = true
+		return
+	}
+	if bytes.Compare(start, end) >= 0 {
+		return
+	}
+	// The spans from the first that ends at or past start, while they
+	// start at or before end, merge with it: touching spans merge too.
+	i, _ := slices.BinarySearchFunc(x.spans, start, func(s [2][]byte, k []byte) int { return bytes.Compare(s[1], k) })
+	lo, hi, j := start, end, i
+	for ; j < len(x.spans) && bytes.Compare(x.spans[j][0], hi) <= 0; j++ {
+		if bytes.Compare(x.spans[j][0], lo) < 0 {
+			lo = x.spans[j][0]
+		}
+		if bytes.Compare(x.spans[j][1], hi) > 0 {
+			hi = x.spans[j][1]
+		}
+	}
+	x.spans = slices.Replace(x.spans, i, j, [2][]byte{lo, hi})
+}
+
+func (x *delIndex) union(o *delIndex) {
+	for k := range o.points {
+		x.add([]byte(k), nil)
+	}
+	for _, s := range o.spans {
+		x.add(s[0], s[1])
+	}
+}
+
+// has reports whether key falls in a delete of the index.
+func (x *delIndex) has(key []byte) bool {
+	if x.points[string(key)] {
+		return true
+	}
+	// The first span that ends past key.
+	i, found := slices.BinarySearchFunc(x.spans, key, func(s [2][]byte, k []byte) int { return bytes.Compare(s[1], k) })
+	if found {
+		i++
+	}
+	return i < len(x.spans) && bytes.Compare(x.spans[i][0], key) <= 0
 }
 
 // overlaps is etcd's checkIntervals' test of a put's key against a

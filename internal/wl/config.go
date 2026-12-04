@@ -90,9 +90,14 @@ type Config struct {
 	MaxStreams uint32
 	// MaxRequestBytes is etcd's --max-request-bytes, at most
 	// wl.MaxRequestBytes, 1.5 MiB; 0 for etcd's default, which is that.
-	// MaxTxnOps is --max-txn-ops; 0 for etcd's default, 128.
+	// MaxTxnOps is --max-txn-ops, at most MaxTxnOpsCeiling, 1024; 0 for
+	// etcd's default, 128.
 	MaxRequestBytes int
 	MaxTxnOps       int
+	// RequestLimitsSet takes MaxRequestBytes and MaxTxnOps as they are, 0
+	// included, as etcd takes its flags: cmd/tigerstore sets it. Unset, 0
+	// is etcd's default.
+	RequestLimitsSet bool
 	// ProgressNotify is etcd's --experimental-watch-progress-notify-interval.
 	ProgressNotify time.Duration
 	TokenTTL       time.Duration
@@ -115,6 +120,20 @@ type Config struct {
 	// checkpoint of its few keys is several writes, which a crash may
 	// keep only some of.
 	CheckpointChunkKeys int
+	// HeldEntries is the most of its entries' data Raft's storage holds,
+	// 0 for what the budget leaves it (sizes.held). The simulator sets it
+	// low in a run, so that a follower that lags is sent entries read back
+	// from the log (#704).
+	HeldEntries int64
+	// TablesLine is how much the store's tables may take before the node
+	// raises its NOSPACE alarm (#1034), 0 for a quarter of MemoryBudget.
+	// The simulator sets it lower: its tables are a few hundredths of a
+	// real node's, and refused at their own room before the quarter.
+	TablesLine int64
+	// tablesShare, if set, is a test's share of writes in flight in place
+	// of tablesMargin's (node.tablesShare): a smaller one, for floods of
+	// fewer clients under -race.
+	tablesShare int64
 	// oldPeerWire makes the node act on the wire as a release before the
 	// refusal frame (refusal.go), for a test's mixed cluster.
 	oldPeerWire bool
@@ -122,6 +141,9 @@ type Config struct {
 	// on, as ckptHold does for every node: a test's one node whose log
 	// fills.
 	holdCkpt *atomic.Bool
+	// slabCap, if set, caps the store's slab limit, for the test that
+	// measures the least slab a node makes progress with (slabMin).
+	slabCap int64
 }
 
 // Member is one member of the cluster.
@@ -176,8 +198,8 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: no logger", errConfig)
 	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > MaxRequestBytes:
 		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, MaxRequestBytes)
-	case c.MaxTxnOps < 0:
-		return fmt.Errorf("%w: a Txn limit of %d operations", errConfig, c.MaxTxnOps)
+	case c.MaxTxnOps < 0 || c.MaxTxnOps > MaxTxnOpsCeiling:
+		return fmt.Errorf("%w: a Txn limit of %d operations: wl takes up to %d", errConfig, c.MaxTxnOps, MaxTxnOpsCeiling)
 	}
 	for _, m := range c.Members {
 		if err := CheckMemberID(m.ID); err != nil {

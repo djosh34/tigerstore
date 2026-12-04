@@ -60,6 +60,9 @@ var retiredKeys = []string{"unsafe-window-bytes", "unsafe-checkpoint-bytes"}
 // and checkpoints are sized for requests of that size at most (#947).
 var errMaxRequestBytes = errors.New("--max-request-bytes is too large")
 
+// errMaxTxnOps refuses a --max-txn-ops above wl.MaxTxnOpsCeiling.
+var errMaxTxnOps = errors.New("--max-txn-ops is too large")
+
 // config is a command line's configuration.
 type config struct {
 	ec           embed.Config
@@ -175,6 +178,9 @@ func (c *config) parse(args []string, stdout io.Writer) error {
 	}
 	if err == nil && c.ec.MaxRequestBytes > wl.MaxRequestBytes {
 		err = fmt.Errorf("%w: %d bytes; tigerstore takes requests of up to %d bytes, etcd's default", errMaxRequestBytes, c.ec.MaxRequestBytes, wl.MaxRequestBytes)
+	}
+	if err == nil && c.ec.MaxTxnOps > wl.MaxTxnOpsCeiling {
+		err = fmt.Errorf("%w: %d operations; tigerstore takes Txns of up to %d operations", errMaxTxnOps, c.ec.MaxTxnOps, wl.MaxTxnOpsCeiling)
 	}
 	c.ec.V2Deprecation = cconfig.V2DeprDefault
 	if c.ec.WarningUnaryRequestDuration == 0 {

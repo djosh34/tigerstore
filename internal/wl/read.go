@@ -336,7 +336,7 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		for _, kv := range chunk {
 			size += sizeBytesField(2, len(kv))
 		}
-		limit = nextChunk(limit, size, maxRequestBytes)
+		limit = nextChunk(limit, size, n.requestBytes())
 		limit = min(limit, total-sent)
 	}
 	n.stats.replies++

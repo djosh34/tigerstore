@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"math"
 	"sync/atomic"
 	"time"
 
@@ -58,8 +57,11 @@ type node struct {
 	// IDs it no longer holds. self is this node's name and client URLs,
 	// which it publishes at publishAt; seed are the members it was told
 	// of, which it dials until it has a list.
-	members   []member
-	removed   map[uint64]bool
+	members []member
+	removed map[uint64]bool
+	// notices are the pages of removed the notices to removed members
+	// take (noticeBytes).
+	notices   noticePages
 	self      member
 	publishAt time.Time
 	seed      []member
@@ -76,10 +78,13 @@ type node struct {
 	// its Raft would drop them (confBlocked): followers' proposals, and
 	// its own clients' requests.
 	confHold confHold
+	// promoteWaits are the promotions the leader holds until it has
+	// applied what was committed when each came (releasePromotions).
+	promoteWaits []heldPromote
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
 	// heldApplies are the applies testHoldApply holds, in order.
-	heldApplies []*pb.Message
+	heldApplies []heldApply
 	// rm removes files off the loop's thread.
 	rm *remover
 	// stopErr stops the loop at its next turn: the node was removed.
@@ -211,6 +216,18 @@ type node struct {
 	fwdSeq     uint64
 	// proposed are the batches proposed and not yet timed out, in order.
 	proposed []proposal
+	// capHeld is the tables' growth held for the writes admitted and not
+	// yet applied or failed (keycap.go), and capKeys their new keys:
+	// capBatch for the open batch's, capHolds for each batch proposed, in
+	// order.
+	capHeld    int64
+	capKeys    int64
+	capPushes  int64
+	capCreates int64
+	capDirs    int64
+	capExtra   int64
+	capBatch   capHold
+	capHolds   []capHold
 
 	// confState is the membership as of the applied index.
 	confState *pb.ConfState
@@ -261,6 +278,13 @@ type node struct {
 	// corrupt say whether one of those types is raised.
 	alarms           []alarm
 	noSpace, corrupt bool
+	// ahead are the NOSPACE alarms raised ahead whose entries this node
+	// applied (tablesalarm.go).
+	ahead []aheadAlarm
+	// seedLineAt is seedLine's line for the bootstrap's members and the
+	// followers seedLineOf holds, zero for none found yet.
+	seedLineAt int64
+	seedLineOf [2]int
 	// quota is --quota-backend-bytes, -1 for none; noSpaceAsked is the
 	// applied index when the node last proposed its NOSPACE alarm.
 	quota        int64
@@ -271,8 +295,11 @@ type node struct {
 	// maxStreams is --max-concurrent-streams (Config.MaxStreams).
 	maxStreams uint32
 	// maxRequest is --max-request-bytes and maxTxnOps --max-txn-ops
-	// (Config.MaxRequestBytes, MaxTxnOps).
+	// (Config.MaxRequestBytes, MaxTxnOps), taken as they are with
+	// limitsSet, 0 included; without it, 0 is etcd's default
+	// (requestBytes, txnOps).
 	maxRequest, maxTxnOps int
+	limitsSet             bool
 	// progressEvery is --experimental-watch-progress-notify-interval,
 	// and progressAt when the next notifications go.
 	progressEvery time.Duration
@@ -324,6 +351,16 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
+	// linePinned is Config.TablesLine, 0 for the quarter (tablesLine).
+	linePinned int64
+	// backlog are the entries appended and not yet applied whose batches
+	// hold puts, in order, and backlogPuts their puts (inflight.go).
+	backlog     []backlogEnt
+	backlogPuts int64
+	backlogSure int64
+	// recoveredCommit is the commit index the start recovered: the
+	// applies up to it replay the log (checkTables).
+	recoveredCommit uint64
 	// notDurable are Raft's applies that wait for the durable commit, in
 	// order (waitsForDurable).
 	notDurable []heldApply
@@ -346,6 +383,8 @@ type node struct {
 	appendPledged  int64
 	appendLast     uint64
 	appendLastTerm uint64
+	// sharePinned is Config.tablesShare, 0 for tablesShare's own.
+	sharePinned int64
 	// oldPeerWire makes the node act as a release before the refusal frame
 	// on the wire (refusal.go): a test's mixed cluster.
 	oldPeerWire bool
@@ -525,9 +564,29 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.lagRefuses(kTxn, msg) {
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals)
+			return nil
+		}
 		if !n.quotaLeft(kTxn, msg) {
 			n.refuseNoSpace(c, s)
 			return nil
+		}
+		h, refuse := n.keyCapRefuses(kTxn, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
+		if n.tablesFull(&h) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h) {
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals)
+			return nil
+		}
+		if f := testAdmit.Load(); f != nil {
+			(*f)(n, kTxn, msg)
 		}
 		if n.ringRefuses(c, s, msg) {
 			return nil
@@ -535,6 +594,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(kTxn, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addTxn(mkHandle(c, s.id), s, msg)
+		n.holdCap(h)
 	case kPut, kDel, kCompact, kLeaseGrant, kLeaseRevoke:
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
@@ -543,8 +603,25 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.lagRefuses(s.kind, msg) {
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals)
+			return nil
+		}
 		if !n.quotaLeft(s.kind, msg) {
 			n.refuseNoSpace(c, s)
+			return nil
+		}
+		h, refuse := n.keyCapRefuses(s.kind, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
+		if n.tablesFull(&h) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h) {
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {
@@ -556,6 +633,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(s.kind, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addOp(mkHandle(c, s.id), s.kind, msg)
+		n.holdCap(h)
 	case kLeaseKeepAlive:
 		n.leaseKeepAlive(c, s, msg)
 	case kLeaseTTL:
@@ -606,21 +684,6 @@ func rawWrite(kind uint8) bool {
 		return true
 	}
 	return false
-}
-
-// rawLimit is the most a raw write of kind may be. etcd checks a member
-// change against no request limit, only gRPC's: here the log's ring alone
-// bounds one, at half of it, so that no change outgrows the ring (#946).
-// The rest are checked as etcd checks them, against --max-request-bytes.
-func (n *node) rawLimit(kind uint8) int {
-	switch kind {
-	case kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
-		if w := n.wal; w != nil && w.ring != nil {
-			return int(w.ring.segs * w.ring.segSize / 2)
-		}
-		return math.MaxInt
-	}
-	return n.requestLimit()
 }
 
 // reject answers a request that its check rejected.

@@ -29,9 +29,45 @@ type peerOut struct {
 	sock
 	peer uint64
 	beat bool // the connection of heartbeats and votes (beatMark)
+	// noticed is set once the removal notice it read counted
+	// (removalNotice), while the IDs it carries come in.
+	noticed bool
 	// appSince is when the first append sent since the peer last
-	// answered one went out, zero while none waits (onBeats).
+	// answered one went out, or the last answer if appends sent before
+	// it are still unanswered (noteLanes); zero while none waits
+	// (onBeats).
 	appSince time.Time
+	// queued are the appends sent one after another and not answered
+	// yet (sendPeer).
+	queued queued
+	// took is how long the largest append the peer answered whole so far,
+	// of tookBytes bytes, took from leaving the buffer to its answer; 0
+	// until one was (peerOut.answered): how long held appends' bytes may
+	// still be on their way (onTheWay).
+	took      time.Duration
+	tookBytes uint64
+}
+
+// queued are appends sent to a peer, one after another at one term, and
+// not answered yet: the index before their first entry, their last
+// entry, where the last one's bytes end, counted as sock.written counts,
+// and whether each carried the batches it would name. apps are each
+// append's last entry and bytes, where an answer ends an append whole;
+// wrote is when their bytes all left the buffer, zero while some are in
+// it (peerOut.written).
+type queued struct {
+	term, prev, last, end uint64
+	wrote                 time.Time
+	carry                 bool
+	apps                  []sentApp
+}
+
+// sentApp is an append queued on a peer: its last entry, where its bytes
+// begin and end, counted as sock.written counts, and when they left the
+// buffer, zero while they are in it.
+type sentApp struct {
+	last, start, end uint64
+	wrote            time.Time
 }
 
 type peerIn struct {
@@ -60,8 +96,12 @@ type loop struct {
 	// waitScratch is serveWaiting's.
 	waitScratch []*client
 
-	// ctx is done once the node stops: it ends the goroutines the node
-	// started (goes), which the stop then waits for (#819).
+	// stop is Run's context: once it is done the node stops, after a
+	// leader's leave. ctx is done once the loop stopped, or Run returned
+	// for another reason: it ends the goroutines the node started (goes),
+	// which shut then waits for (#819). Until then they serve, through a
+	// leave too (#942).
+	stop   context.Context
 	ctx    context.Context
 	cancel context.CancelFunc
 	goes   sync.WaitGroup
@@ -134,7 +174,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err := cfg.check(); err != nil {
 		return err
 	}
-	// A node that fails stops its goroutines as one that is stopped does.
+	// What the start runs ends when Run returns, failed or stopped.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sys, err := newSysEnv(&cfg)
@@ -175,7 +215,7 @@ func run(ctx context.Context, cfg Config) error {
 		ckptDir: filepath.Join(cfg.DataDir, "ckpt"), ckptLog: cmp.Or(cfg.CheckpointLog, ckptMin), ckptKeys: cfg.CheckpointChunkKeys, catchup: cmp.Or(cfg.CatchupEntries, storageWindow), confState: &pb.ConfState{},
 		self:   member{id: cfg.ID, name: cfg.Name, clientURLs: cfg.ClientURLs},
 		format: baseFormat, auth: newAuthStore(), tokens: map[string]*simpleToken{}, logins: map[handle]authLogin{},
-		oldPeerWire: cfg.oldPeerWire, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
+		oldPeerWire: cfg.oldPeerWire, sharePinned: cfg.tablesShare, holdCkpt: cfg.holdCkpt, peerUnchecked: cfg.PeerClientTLS != nil && cfg.PeerClientTLS.InsecureSkipVerify,
 	}
 	if cfg.TraceLargePuts {
 		n.putTimings = &putTimings{pending: make(map[uint64][]*putTiming)}
@@ -222,12 +262,14 @@ func run(ctx context.Context, cfg Config) error {
 	// takes what the log holds after it; Raft then hands out the committed
 	// entries again, and the apply builds the rest of the store from them.
 	n.storage = newLogStorage(nil)
-	n.storage.heldMax = n.sizes.held
+	n.storage.raftApplied = n.raftApplied
+	n.storage.heldMax = cmp.Or(cfg.HeldEntries, n.sizes.held)
+	n.st.slabCap = cfg.slabCap
 	from, err := n.loadWithinBudget(cfg.MemoryBudget, n.sizes.mapped())
 	if err != nil {
 		return err
 	}
-	if n.wal, err = openWALRing(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.storage.restore); err != nil {
+	if n.wal, err = openWALRun(n.sys, filepath.Join(cfg.DataDir, "wal"), n.sizes.stage, logRing(&cfg), n.ckptCut, from, n.run, n.storage.restore); err != nil {
 		return err
 	}
 	if r := n.wal.ring; r != nil {
@@ -271,6 +313,12 @@ func run(ctx context.Context, cfg Config) error {
 	// Every entry the log holds past the commit has its commit synced
 	// (mustSyncCommit): the start did not read their kinds.
 	n.recoveredLast = n.storage.lastIndex()
+	n.recoveredCommit = n.commit
+	n.storage.replayTo = n.recoveredLast
+	if err := n.seedBacklog(); err != nil {
+		return err
+	}
+	n.storage.confsApplied(n.applied)
 	if planted.On("B23") && n.commit > n.applied {
 		n.plantedSkip = n.commit
 	}
@@ -292,6 +340,9 @@ func run(ctx context.Context, cfg Config) error {
 	if testLoops != nil {
 		testLoops(n.id, l)
 	}
+	if testNodes != nil {
+		testNodes.Store(cfg.DataDir, n)
+	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
 	if l.epfd, err = n.sys.epollCreate(); err != nil {
 		return err
@@ -305,7 +356,9 @@ func run(ctx context.Context, cfg Config) error {
 	if err := n.sys.epollCtl(l.epfd, unix.EPOLL_CTL_ADD, n.wal.wakeFD, unix.EPOLLIN, evFsync); err != nil {
 		return err
 	}
-	l.ctx, l.cancel = ctx, cancel
+	l.stop = ctx
+	l.ctx, l.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	defer l.cancel()
 	// The node's own client dials a TLS client listener, or a plain one
 	// when the node has none.
 	selfLn := slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners)[0]
@@ -324,8 +377,9 @@ func run(ctx context.Context, cfg Config) error {
 	}
 	n.extensive = cfg.ExtensiveMetrics
 	n.quota = cmp.Or(cfg.QuotaBackendBytes, defaultQuota)
+	n.linePinned = cfg.TablesLine
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
-	n.maxRequest, n.maxTxnOps = cmp.Or(cfg.MaxRequestBytes, maxRequestBytes), cmp.Or(cfg.MaxTxnOps, maxTxnOps)
+	n.maxRequest, n.maxTxnOps, n.limitsSet = cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
 		n.maxStreams = cfg.MaxStreams
@@ -350,10 +404,13 @@ func run(ctx context.Context, cfg Config) error {
 	up = true
 	defer l.shut(slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners, cfg.PeerListeners)...)
 	l.goes.Go(func() {
-		<-ctx.Done()
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.wake()
+		select {
+		case <-ctx.Done():
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			l.wake()
+		case <-l.ctx.Done():
+		}
 	})
 	for _, ln := range cfg.ClientListeners {
 		l.goes.Go(func() { l.accept(ln, cliTLS, kindClient, logger) })
@@ -624,8 +681,13 @@ func (l *loop) handOver(h *handoff) {
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
 
+// testNodes, set only by tests, keeps each node a start makes by its data
+// directory, for the cluster tests' check of the members' states when
+// they stop (testCluster.stop).
+var testNodes *sync.Map
+
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
-// its context is done and, if it leads, it has no one to hand the
+// Run's context (stop) is done and, if it leads, it has no one to hand the
 // leadership to (leave). The wake is read before the stop is looked at. A
 // cancel writes its wake after its context is done, so either the read
 // takes it and the check sees the cancel, or it comes after the read and
@@ -634,7 +696,7 @@ var testLoops func(id uint64, l *loop)
 func (l *loop) wakeStops() bool {
 	var b [8]byte
 	_, _ = sysRead(l.hoFD, b[:])
-	if l.ctx.Err() != nil && l.leaveBy.IsZero() && !l.leave() {
+	if l.stop.Err() != nil && l.leaveBy.IsZero() && !l.leave() {
 		return true
 	}
 	if f := testAfterStopCheck.Load(); f != nil {
@@ -873,8 +935,7 @@ func (l *loop) takeHandoffs() {
 			// sender counts it as itself, not as the member it dialed.
 			if !n.mayPeer(h.peer) || h.to != n.id {
 				if n.removed[h.peer] {
-					notice := binary.LittleEndian.AppendUint64(nil, removedNotice)
-					h.pre.put(binary.LittleEndian.AppendUint64(notice, n.id))
+					n.putNotice(h.pre, h.peer)
 					_, _ = h.pre.flush()
 				} else {
 					l.logger.Printf("refused a peer connection from %x meant for member %x", h.peer, h.to)
@@ -1061,16 +1122,7 @@ func (l *loop) input(idx int, hup bool) {
 		case *peerIn:
 			err = n.peerFrames(v)
 		case *peerOut:
-			// Nothing comes back on an outgoing peer connection but the
-			// notice that this node was removed, which names the member
-			// that sent it.
-			if s.pw-s.pr < 16 {
-				break
-			}
-			if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
-				n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
-			}
-			s.pr = s.pw
+			n.noticeIn(v)
 		}
 	}
 	if err != nil {
@@ -1103,6 +1155,11 @@ func (l *loop) run() error {
 	if n.id == 1 {
 		_ = n.rn.Campaign()
 	}
+	// A start past its replay, its checkpoint at its commit, applies
+	// nothing until a write: the tables it loaded are checked now.
+	n.checkTables()
+	// idle is whether the last wait found no event.
+	idle := false
 	for {
 		// Round up: a wait of less than a millisecond must not spin.
 		timeout := 0
@@ -1115,8 +1172,22 @@ func (l *loop) run() error {
 		if d := time.Until(wake); d > 0 && !n.syncReady() && !n.bigReady() && !n.bigWatchReady() {
 			timeout = int((d + time.Millisecond - 1) / time.Millisecond)
 		}
+		// Idle, the loop goes on with a compaction's trim, an arena move or
+		// a due history move, and looks for events again without waiting
+		// while it has more (#998, #1036, #1040).
+		if idle && timeout > 0 {
+			trimming := n.st.trimming
+			if n.st.idleTrim() {
+				timeout = 0
+			}
+			if trimming && !n.st.trimming {
+				// The trim's skip of the tables' check ended here.
+				n.checkTables()
+			}
+		}
 		l.watch.wait()
 		k, err := n.sys.epollWait(l.epfd, events, timeout)
+		idle = k == 0
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			return err
 		}
@@ -1129,9 +1200,9 @@ func (l *loop) run() error {
 			return n.stopErr
 		}
 		// A leave also ends once the connection to the peer it hands the
-		// leadership to is gone. Its dials ended with the stop, so it never
-		// comes back: as for a process the simulator kills, whose network
-		// it cuts, and whose restart waits for this Run (#937's ci).
+		// leadership to is gone, without waiting for a dial again: as for
+		// a process the simulator kills, whose network it cuts, and whose
+		// restart waits for this Run (#937's ci).
 		if !l.leaveBy.IsZero() && (n.lead != 0 && n.lead != n.id || n.now.After(l.leaveBy) || n.peersOut[l.leaveTo] == nil) {
 			return errStopped
 		}
@@ -1187,6 +1258,7 @@ func (l *loop) run() error {
 			n.expireProposals()
 			n.expireMemberRequests()
 			n.expireHeldConfChanges()
+			n.expirePromotions()
 			n.checkMoves()
 			n.autoCompact()
 			n.publish()
@@ -1213,8 +1285,11 @@ func (l *loop) run() error {
 		if n.wal.deferred {
 			n.wal.kick()
 		}
-		// The records this turn's reads built again go within the budget.
+		// The records this turn's reads built again go within the budget,
+		// a move of the key arena down goes on a step (stepArena), and a
+		// move of the history made due on an earlier turn runs (stepHist).
 		n.st.keepWithin()
+		n.stepMoves()
 		tickEnd := time.Now()
 		n.proposeBatch(n.now)
 		n.askReads(l.tick)
@@ -1229,6 +1304,11 @@ func (l *loop) run() error {
 		n.confHold.stepped = false
 		if n.confHold.waiting() {
 			if err := n.releaseConfChanges(); err != nil {
+				return err
+			}
+		}
+		if len(n.promoteWaits) > 0 {
+			if err := n.releasePromotions(); err != nil {
 				return err
 			}
 		}
@@ -1322,6 +1402,9 @@ func (l *loop) flush() {
 		if err != nil {
 			l.closeSock(s.idx)
 			continue
+		}
+		if p, isPeer := n.socks[s.idx].(*peerOut); isPeer {
+			p.flushed(n.now)
 		}
 		noIn := false
 		if c, isClient := n.socks[s.idx].(*client); isClient {
@@ -1560,6 +1643,10 @@ type counters struct {
 	// of, and refusalsGot those a leader told this follower of
 	// (refusal.go).
 	propsDropped, refusalsSent, refusalsGot int
+	// shareRefusals and lagRefusals count the writes this node refused as
+	// too many requests for its writes in flight past its allowance, and
+	// for its applies lagging its commit (inflight.go).
+	shareRefusals, lagRefusals int
 	// appendsDropped counts the appends this follower dropped for want of
 	// room in its log, and appendsTrimmed those it kept only the first
 	// entries of (refusal.go).
@@ -1633,10 +1720,19 @@ func (l *loop) logStats() {
 		m.rss>>20, m.goTotal>>20, m.goLive>>20, m.goGoal>>20, m.keys>>20, m.hash>>20, m.hist>>20, m.arena>>20, m.slabTop>>20, m.slabUsed>>20, m.tree>>20, m.ch>>20,
 		m.sockOut>>20, m.sockIn>>20, m.held>>20, m.clientHeld>>20, l.n.clients, l.n.stats.clientsRefused, m.clientPartial>>20)
 	n := l.n
-	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d",
+	l.logger.Printf("rings: spans %d/%d/%d, on the heap %d/%d/%d; storage let go %d, read back %d (unapplied %d, in the start's replay %d), read off the loop %d",
 		n.ring.stats.spans, n.rx.stats.spans, n.side.stats.spans, n.ring.stats.heap, n.rx.stats.heap, n.side.stats.heap,
-		n.storage.stats.letGo, n.storage.stats.reads)
+		n.storage.stats.letGo, n.storage.stats.reads, n.storage.stats.unappliedReads, n.storage.stats.replayReads, n.storage.stats.fetched)
 	l.logger.Printf("rings: sweeps %d; oldest held: %s / %s / %s", n.ring.stats.sweeps, n.ring.held(), n.rx.held(), n.side.held())
+	if line := n.tablesLine(); line != 0 && n.stats.shareRefusals+n.stats.lagRefusals > 0 {
+		// The tables' line and the writes in flight held to it (#1034,
+		// #1039): the writes refused as too many requests so far, once
+		// there are any. Logged every period, the line moved the
+		// simulator's trace pin, which takes the nodes' logs, with no
+		// write held back (#1039's ci).
+		l.logger.Printf("tables: %d MB of a line of %d MB; in flight %d KB of %d KB allowed, backlog %d pushes; refused as too many requests: in flight %d, apply lag %d",
+			n.st.tableBytes()>>20, line>>20, n.heldInFlight()>>10, n.inFlightAllowance()>>10, n.backlogPushes(), n.stats.shareRefusals, n.stats.lagRefusals)
+	}
 	if w := n.wal; w != nil && w.ring != nil {
 		// What the log's ring takes and refuses (#814): a follower that
 		// drops its leader's appends for want of room, with pledges that

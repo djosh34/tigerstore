@@ -1011,16 +1011,21 @@ func unknownMethod(path string) string {
 }
 
 // inflate is a compressed message of s inflated, to at most limit bytes,
-// or grpc-go's error for one it cannot inflate.
-func inflate(s *stream, msg []byte, limit int) ([]byte, string) {
+// or grpc-go's status for one it cannot inflate: ResourceExhausted for
+// one that inflates past limit, as grpc-go's decompress answers it, else
+// Internal.
+func inflate(s *stream, msg []byte, limit int) ([]byte, int, string) {
 	if !s.gzip {
-		return nil, "grpc: compressed flag set with identity or empty encoding"
+		return nil, codeInternal, "grpc: compressed flag set with identity or empty encoding"
 	}
 	out, err := gunzip(msg, limit)
-	if err != nil {
-		return out, "grpc: failed to decompress the received message: " + err.Error()
+	if errors.Is(err, errInflatedTooLarge) {
+		return out, codeResourceExhausted, fmt.Sprintf("grpc: received message after decompression larger than max %d", limit)
 	}
-	return out, ""
+	if err != nil {
+		return out, codeInternal, "grpc: failed to decompress the received message: " + err.Error()
+	}
+	return out, 0, ""
 }
 
 // gunzip inflates a gzip message, at most limit bytes: a request's size
@@ -1037,10 +1042,15 @@ func gunzip(b []byte, limit int) ([]byte, error) {
 	if len(out) > limit {
 		// Retain the bounded prefix only until the caller logs its size:
 		// a compressed large put may be refused before full decoding.
-		return out, errors.New("the message is larger than the server takes")
+		return out, errInflatedTooLarge
 	}
 	return out, nil
 }
+
+// errInflatedTooLarge is a gzip'd message that inflates past the limit,
+// which grpc-go, as etcd's server runs it, refuses as ResourceExhausted
+// (#968's review).
+var errInflatedTooLarge = errors.New("the message is larger than the server takes")
 
 // grpcOverhead is what etcd's gRPC server takes over --max-request-bytes.
 const grpcOverhead = 512 << 10
@@ -1166,12 +1176,13 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		}
 		if p[0] != 0 {
 			var bad string
-			if msg, bad = inflate(s, msg, n.msgLimit()); bad != "" {
+			var code int
+			if msg, code, bad = inflate(s, msg, n.msgLimit()); bad != "" {
 				if n.putTimings != nil {
 					n.tracePutDecoded(s, l, msg, false)
 					n.tracePutEvent(n.putTimingOf(s), "decode_refused", -1)
 				}
-				n.replyError(c, s.id, codeInternal, bad)
+				n.replyError(c, s.id, code, bad)
 				return nil
 			}
 		}

@@ -1192,6 +1192,13 @@ func faultCases() []faultCase {
 			func(c *Config) { c.netemKinds = []netemKind{k} }, func(st Stats) int { return st.Netem[k] },
 		})
 	}
+	// A follower held down lags, and its leader sends it entries it let
+	// go of, out of the page cache: they are read off the loop (#704).
+	// Its storage holds 1 KiB of entries, and keeps 1000 applied ones for
+	// followers that lag, so that the follower is sent entries, not a
+	// checkpoint. Last, so that the cases before it keep their seeds.
+	held := func(c *Config) { c.heldEntries, c.Catchup = 1<<10, 1000 }
+	cases = append(cases, faultCase{"entry out of the page cache", Faults{Uncached: true, HoldDown: true}, held, func(st Stats) int { return st.UncachedEntries }})
 	return cases
 }
 
