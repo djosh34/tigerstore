@@ -169,3 +169,54 @@ func TestAMemberChangeIsBoundedByTheRing(t *testing.T) {
 		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past half the ring of 128 KiB: %v; want %v", err, rpctypes.ErrRequestTooLarge)
 	}
 }
+
+// TestACertClientIsSizedWithTheAuthRevision is #952's item 5: with auth
+// off and --client-cert-auth, etcd's AuthInfoFromTLS puts the client
+// certificate's name in a write's header with the auth store's revision,
+// whatever it reached, not 1. wl counted 1. With the revision past 127, two
+// bytes, a put whose request is the limit exactly is taken, and one a byte
+// larger refused.
+func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	// Each role added is an auth change: the revision passes 127.
+	for i := range 130 {
+		if _, err := c.RoleAdd(ctx, fmt.Sprintf("r%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := c.AuthStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Enabled || st.AuthRevision < 128 {
+		t.Fatalf("auth on %v at revision %d; want it off past 127", st.Enabled, st.AuthRevision)
+	}
+	limit := int(ringMinSegs * segSize / 2)
+	id := uint64(math.MaxUint64) // etcd's longest request ID, 10 bytes
+	sized := func(key string, value int) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header: &etcdpb.RequestHeader{ID: id, Username: "node", AuthRevision: st.AuthRevision}, // the test certificate's name
+			Put:    &etcdpb.PutRequest{Key: []byte(key), Value: make([]byte, value)},
+		})
+	}
+	key, v := "", 0
+	for k := 1; k <= 4 && key == ""; k++ {
+		for v = limit - 512; v < limit && sized(strings.Repeat("k", k), v) < limit; v++ {
+		}
+		if sized(strings.Repeat("k", k), v) == limit {
+			key = strings.Repeat("k", k)
+		}
+	}
+	if key == "" {
+		t.Fatalf("no key and value make the request %d bytes", limit)
+	}
+	if _, err := c.Put(ctx, key, string(make([]byte, v))); err != nil {
+		t.Errorf("a put of %d bytes as etcd replicates it, the limit, at auth revision %d: %v", limit, st.AuthRevision, err)
+	}
+	if _, err := c.Put(ctx, key, string(make([]byte, v+1))); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a put of %d bytes as etcd replicates it, past the limit of %d, at auth revision %d: %v; want %v", sized(key, v+1), limit, st.AuthRevision, err, rpctypes.ErrRequestTooLarge)
+	}
+}
