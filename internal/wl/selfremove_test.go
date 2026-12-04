@@ -48,11 +48,14 @@ func TestRemovingLeaderWaitsForSurvivingCommitKnowledge(t *testing.T) {
 	if err := n.storageApply(m); err != nil {
 		t.Fatal(err)
 	}
-	if n.selfRemoval.apply != m || n.selfRemoval.index != 10 || n.selfRemoval.offset != 1 || n.applied != 9 || n.memberAt(n.id) < 0 {
-		t.Fatal("the barrier copied, applied, or lost its already-owned prefix")
+	// The fence keeps the parsed change and its index, and none of the
+	// apply's entries (#992's review).
+	if n.selfRemoval.apply == nil || len(n.selfRemoval.apply.GetEntries()) != 0 || n.selfRemoval.index != 10 || n.selfRemoval.change.GetNodeId() != n.id || n.applied != 9 || n.memberAt(n.id) < 0 {
+		t.Fatal("the barrier kept its apply's entries, applied the removal, or lost it")
 	}
+	fence := n.selfRemoval.apply
 	later := &pb.Message{Entries: []*pb.Entry{{Index: new(uint64(11))}}}
-	if err := n.storageApply(later); err != nil || n.applied != 9 || n.selfRemoval.apply != m {
+	if err := n.storageApply(later); err != nil || n.applied != 9 || n.selfRemoval.apply != fence {
 		t.Fatal("later work passed or replaced the removal prefix")
 	}
 	seq := n.selfRemoval.seq
