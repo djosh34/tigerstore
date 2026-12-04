@@ -83,16 +83,21 @@ func (n *node) fenced() bool {
 }
 
 // fencedPastAChange reports whether the node's removal is fenced and its
-// log holds a change of members after it: the node sends no vote then
-// (sendPeer). It keeps taking appends from a leader of the old voters, so
-// its log may hold a later change (C2) and entries after it, and a member
-// that has not applied the removal yet, as an old leader that restarted
-// slowly, grants it the vote, its log being as new: led by the node, the
-// two commit under the old voters while C2's voters commit without them
-// (#992's review). With no change past the removal, as in seed 6 (#950),
-// it campaigns: every majority of the old voters meets every majority of
-// the voters without it, and a member with a later change it lacks
-// refuses it the vote.
+// log holds a change of members after it: the node sends no Raft message
+// then (sendPeer), its own campaign's nor any answer. It keeps taking
+// appends from a leader of the old voters, so its log may hold a later
+// change (C2) and entries after it. A member that has not applied the
+// removal yet, as an old leader that restarted slowly, grants it the vote,
+// its log being as new, or wins with its vote and commits with its acks:
+// either way two leaders commit, one under the old voters with the node,
+// the other under C2's voters without them (#992's review and re-check).
+// Its grant before C2 reached it can elect such a leader, but the
+// leader's first entry past the removal reaches the node with C2, and no
+// ack of it, nor a heartbeat's answer for the leader's reads, goes out.
+// With no change past the removal, as in seed 6 (#950), it campaigns and
+// answers: every majority of the old voters meets every majority of the
+// voters without it, and a member with a later change it lacks refuses
+// it the vote.
 func (n *node) fencedPastAChange() bool {
 	r := &n.selfRemoval
 	if r.apply == nil {
