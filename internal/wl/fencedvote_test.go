@@ -197,8 +197,10 @@ func TestAFencedNodeAcksNothingPastALaterChange(t *testing.T) {
 		t.Fatalf("node 1, fenced with no change past its removal, sent %d answers to X's pre-vote, want its grant", sent)
 	}
 	c2 := memberChangeOf(t, 3, pb.ConfChangeAddNode, &member{id: 4})
-	app := &pb.Message{Type: pb.MsgApp.Enum(), From: new(uint64(2)), To: new(n.id), Term: new(uint64(3)), LogTerm: new(uint64(1)), Index: new(uint64(2)), Commit: new(uint64(1)),
-		Entries: []*pb.Entry{c2, {Index: new(uint64(4)), Term: new(uint64(3))}}}
+	app := &pb.Message{
+		Type: pb.MsgApp.Enum(), From: new(uint64(2)), To: new(n.id), Term: new(uint64(3)), LogTerm: new(uint64(1)), Index: new(uint64(2)), Commit: new(uint64(1)),
+		Entries: []*pb.Entry{c2, {Index: new(uint64(4)), Term: new(uint64(3))}},
+	}
 	if sent, held := step(app, pb.MsgAppResp); sent != 0 || held == 0 {
 		t.Fatalf("node 1, fenced with C2 now in its log, sent %d acks of X's append of C2 and an entry of X's term (%d held back), want none sent", sent, held)
 	}
