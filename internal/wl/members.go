@@ -227,8 +227,10 @@ const noticePage = 1000
 // removed set last changed: a member removed that dials again gets the
 // next page, so that every removed ID reaches it within
 // ceil(len/noticePage) dials, whatever the set's size (#1006's review).
-// A notice goes only to a member in removed, and the pages go when the set
-// changes, so it holds at most one entry per removed member.
+// The bound: every page goes when the removed set changes, and a member's
+// entry goes once its pages wrap; a notice goes only to a member in
+// removed, never in members nor heard, so it holds at most one entry for
+// each removed member part-way through its pages (#1006's ruling).
 type noticePages struct {
 	sorted []uint64
 	of     int // len(removed) when sorted was taken
