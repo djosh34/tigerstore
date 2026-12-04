@@ -283,6 +283,46 @@ func (s *Sim) stallLeader() {
 	}
 }
 
+// deposeLeader pauses the node that leads now for deposePause, and 7 s
+// after that pause began, again until healing (Config.DeposeLeaderAt):
+// the second pause only if the process it paused still runs, a follower
+// that names another leader, deposed (#982's reviews).
+func (s *Sim) deposeLeader() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.leaderIdx()
+	if i < 0 || s.healed {
+		return
+	}
+	n := s.nodes[i]
+	p := n.proc
+	pause := func(until int64) {
+		n.pausedUntil = max(n.pausedUntil, min(until, s.healAt))
+		s.stats.Pauses++
+		s.tracef("node %d: paused until %d ms", n.id, n.pausedUntil/Millisecond)
+	}
+	pause(s.now() + deposePause)
+	s.after(7*Second, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.healed {
+			return
+		}
+		if n.proc != p || p.leader() == 0 || p.leader() == n.id {
+			s.tracef("node %d: not deposed by its pause, not paused again", n.id)
+			return
+		}
+		pause(s.healAt)
+	})
+}
+
+// deposePause is how long deposeLeader's first pause holds the leader:
+// past the slowest election, with room for it to grow. A follower's
+// election timeout is at most 19 ticks, 1.9 s, and with the vote's round
+// trips the slowest election of 64 seeds took 1.92 s (#982's Opus review
+// and re-check).
+const deposePause = 3 * Second
+
 // downFollower crashes a follower and restarts it downFor later. It
 // reports false if there was no follower yet.
 func (s *Sim) downFollower() bool {
