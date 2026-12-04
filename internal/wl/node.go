@@ -518,7 +518,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.reject(c, s, errLearner)
 		return nil
 	}
-	if rawWrite(s.kind) && raftRequestBytes(len(msg))+len(msg)+c.identityOf(s) > n.requestLimit() {
+	if rawWrite(s.kind) && raftRequestBytes(len(msg))+len(msg)+c.identityOf(s) > n.rawLimit(s.kind) {
 		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}

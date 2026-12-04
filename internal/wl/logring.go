@@ -773,12 +773,26 @@ func (n *node) alarmRefusal(kind uint8, msg []byte) error {
 // --max-request-bytes. Before, it was refused as busy for good, and
 // before #814 its append waited for room for good (#797). A ring of real
 // segments, of at least 512 MiB, takes etcd's limit.
-func (n *node) requestLimit() int {
-	limit := n.requestBytes()
+func (n *node) requestLimit() int { return n.ringLimit(n.requestBytes()) }
+
+// ringLimit is limit, or half the log's ring when that is less.
+func (n *node) ringLimit(limit int) int {
 	if w := n.wal; w != nil && w.ring != nil {
 		return int(min(int64(limit), w.ring.segs*w.ring.segSize/2))
 	}
 	return limit
+}
+
+// rawLimit is the most a raw write of kind may take. A membership change
+// takes what wl's buffers and peer frames do, not --max-request-bytes:
+// etcd proposes it through ProposeConfChange, which its MaxRequestBytes
+// check leaves out (#968's re-check).
+func (n *node) rawLimit(kind uint8) int {
+	switch kind {
+	case kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+		return n.ringLimit(maxRequestBytes)
+	}
+	return n.requestLimit()
 }
 
 // txnOps is the most operations a Txn may have: --max-txn-ops.

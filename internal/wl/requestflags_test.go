@@ -60,9 +60,12 @@ func TestTheRequestFlagsBindAsEtcds(t *testing.T) {
 // TestAManyOpTxnPastTheQuotaIsRefused is #968's review: the quota let a
 // Txn in without reading it when its bytes and the metadata of 128
 // operations fit, etcd's default --max-txn-ops. With --max-txn-ops 1024,
-// the ceiling, a Txn of 1024 puts of 1 KB is about 1.05 MB on the wire and
-// about 1.3 MB of etcd's cost: past a quota of 1 MiB, etcd refuses it with
-// NOSPACE. (It was 10000 small puts before the ceiling.)
+// the ceiling, a Txn of 1024 puts of 800 bytes is about 0.84 MB on the
+// wire, under a quota of 1 MiB with 128 operations' metadata, and about
+// 1.09 MB of etcd's cost: past the quota, etcd refuses it with NOSPACE.
+// (It was 10000 small puts before the ceiling; with values of 1000 bytes,
+// the old count was past the quota too, and the test showed nothing:
+// #968's re-check.)
 func TestAManyOpTxnPastTheQuotaIsRefused(t *testing.T) {
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 		tc.config = func(c *Config) { c.MaxTxnOps, c.QuotaBackendBytes = MaxTxnOpsCeiling, 1<<20 }
@@ -72,10 +75,10 @@ func TestAManyOpTxnPastTheQuotaIsRefused(t *testing.T) {
 	defer cancel()
 	var ops []clientv3.Op
 	for i := range MaxTxnOpsCeiling {
-		ops = append(ops, clientv3.OpPut(fmt.Sprintf("/q/%04d", i), strings.Repeat("v", 1000)))
+		ops = append(ops, clientv3.OpPut(fmt.Sprintf("/q/%04d", i), strings.Repeat("v", 800)))
 	}
 	if _, err := c.Txn(ctx).Then(ops...).Commit(); !errors.Is(err, rpctypes.ErrNoSpace) {
-		t.Fatalf("a Txn of 1024 puts of 1 KB, about 1.3 MB of etcd's cost, past a quota of 1 MiB: %v; want %v", err, rpctypes.ErrNoSpace)
+		t.Fatalf("a Txn of 1024 puts of 800 bytes, about 1.09 MB of etcd's cost, past a quota of 1 MiB: %v; want %v", err, rpctypes.ErrNoSpace)
 	}
 }
 
@@ -258,4 +261,30 @@ func TestTheFlagsActAtALowLimit(t *testing.T) {
 			}
 		}
 	})
+}
+
+// #968's re-check (Astra 4): a membership change is checked against the
+// size wl's buffers and peer frames take, not --max-request-bytes: etcd
+// proposes it through ProposeConfChange, which its MaxRequestBytes check
+// does not cover. At a limit of 96 bytes, a MemberUpdate of four peer URLs
+// is taken, as etcd takes it; a put past the limit is still refused.
+func TestAMemberUpdatePastALowLimitIsTaken(t *testing.T) {
+	const limit = 96
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = limit }
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	urls := []string{tc.peers[0], "https://peer-one.example.invalid:2380", "https://peer-two.example.invalid:2380", "https://peer-three.example.invalid:2380"}
+	req := &etcdpb.MemberUpdateRequest{ID: tc.ids[0], PeerURLs: urls}
+	if proto.Size(req) <= limit {
+		t.Fatalf("a MemberUpdate of %d bytes is not past the limit of %d", proto.Size(req), limit)
+	}
+	if _, err := etcdpb.NewClusterClient(c.ActiveConnection()).MemberUpdate(ctx, req); err != nil {
+		t.Fatalf("a MemberUpdate of %d bytes, past --max-request-bytes %d: %v; want it taken, as etcd takes it", proto.Size(req), limit, err)
+	}
+	if _, err := c.Put(ctx, "/big", strings.Repeat("v", limit)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Fatalf("a put past the limit: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
 }
