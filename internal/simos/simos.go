@@ -418,8 +418,14 @@ func (o *OS) Seek(fd int, off int64, whence int) (int64, error) {
 	return f.pos, nil
 }
 
-// size is the file's length: what reads find before the end.
+// size is the file's length: what reads find before the end. A file that
+// can say it without a read does: lseek reads nothing, and a size taken
+// from a read consumed a misread the disk had due for the next one, which
+// then read right (#915: a start's misread segment went unnoticed).
 func (f *file) size() (int64, error) {
+	if s, ok := f.h.(interface{ Size() (int64, error) }); ok {
+		return s.Size()
+	}
 	b, err := f.h.ReadAll()
 	return int64(len(b)), err
 }

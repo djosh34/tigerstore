@@ -172,7 +172,12 @@ var plantedCases = map[string]plantedCase{
 	// once it applied keepalives late: its store leaves the others' (the
 	// comparison at a checkpoint's index among them), or the lease check
 	// sees it expire the lease before the TTL of a renewal ran out.
-	"B10": {seeds: 64, cfg: wlFaultsConfig, want: badState + `|applied the same log to different states|with another state than node \d+'s|expired at \d+ ms, but it was granted or renewed at|` + badWatch},
+	// B10: only a node that led keeps lease deadlines as a follower
+	// (leaderChanged), so it takes a deposed leader. The default faults
+	// rarely caught B10 (seed 10 of main's first 64, none of #979's first
+	// 126); wlDeposedLeaderConfig deposes a leader in every run, and its
+	// long pause after gives more chances (#982's Astra review).
+	"B10": {seeds: 64, cfg: wlDeposedLeaderConfig, want: badState + `|applied the same log to different states|with another state than node \d+'s|expired at \d+ ms, but it was granted or renewed at|` + badWatch},
 	"B11": {seeds: 64, cfg: wlFaultsConfig, want: lostAppend + `|` + refused},
 	// wl writes at fixed offsets, so B12 is the log going on past a short
 	// write as if it were whole: what it left out is never written.
