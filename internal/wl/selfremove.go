@@ -67,6 +67,42 @@ func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bo
 	return true
 }
 
+// fenced reports whether the node's own removal is fenced, or applied
+// and the node leaves. It proposes no membership change then, nor steps
+// one a follower forwards, whether it leads or not: in the turn it wins,
+// confBlocked does not know it leads yet, and Raft takes a change once its
+// applied index reaches its last index at the win (pendingConfIndex),
+// which may be the removal leaveApplied told it is applied. Taken, a later
+// change commits under the old voters, with the node's own ack, not under
+// the voters left once its removal applies (#992's review).
+func (n *node) fenced() bool {
+	return n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero()
+}
+
+// fencedPastAChange reports whether the node's removal is fenced and its
+// log holds a change of members after it: the node sends no vote then
+// (sendPeer). It keeps taking appends from a leader of the old voters, so
+// its log may hold a later change (C2) and entries after it, and a member
+// that has not applied the removal yet, as an old leader that restarted
+// slowly, grants it the vote, its log being as new: led by the node, the
+// two commit under the old voters while C2's voters commit without them
+// (#992's review). With no change past the removal, as in seed 6 (#950),
+// it campaigns: every majority of the old voters meets every majority of
+// the voters without it, and a member with a later change it lacks
+// refuses it the vote.
+func (n *node) fencedPastAChange() bool {
+	r := &n.selfRemoval
+	if r.apply == nil {
+		return false
+	}
+	for _, c := range n.storage.confs {
+		if c.index > r.index {
+			return true
+		}
+	}
+	return false
+}
+
 // leaveApplied tells Raft the apply m, of a node whose removal is fenced,
 // is done, though the removal waits for its quorum and what follows it is
 // never applied: the node leaves. Raft refuses a campaign while a change

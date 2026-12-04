@@ -689,6 +689,9 @@ const msgHdr = 1 + 1 + 8*7 + 4
 
 // sendPeer writes m into the send buffer of its peer.
 func (n *node) sendPeer(m *pb.Message) {
+	if t := m.GetType(); (t == pb.MsgPreVote || t == pb.MsgVote) && n.fencedPastAChange() {
+		return
+	}
 	if n.silent {
 		// A leader on a stalled disk (silent.go). A snapshot it does
 		// not send failed, so that Raft sends it again later.

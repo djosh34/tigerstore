@@ -70,6 +70,11 @@ func proposesConfChange(m *pb.Message) bool {
 // proposeConfChange steps a follower's proposal of a change, or holds it
 // while the leader's Raft would drop it.
 func (n *node) proposeConfChange(m *pb.Message, at time.Time) {
+	if n.fenced() {
+		// Dropped, as Raft drops a proposal it cannot take: its client
+		// times out and may try again (fenced).
+		return
+	}
 	if n.confBlocked() {
 		// The entries' data lie in the receive ring, which this turn
 		// lets go.
