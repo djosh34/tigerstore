@@ -223,9 +223,7 @@ func (n *node) lineOf(member uint64) int64 {
 // after its delete is the key cap's, as a create (keyGrowth.add). A key a
 // Txn puts twice is counted once, as the apply refuses the second.
 func (g *keyGrowth) update(id uint32) {
-	if !slices.Contains(g.had, id) {
-		g.had = append(g.had, id)
-	}
+	g.had.add(id)
 }
 
 // tablesFull reports whether the store's tables, with the growth held for
