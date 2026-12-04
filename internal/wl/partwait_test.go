@@ -224,4 +224,13 @@ func TestPartTail(t *testing.T) {
 			t.Errorf("partTail(%d bytes, %d bytes) = %d, want %d", len(tc.a), len(tc.b), got, tc.want)
 		}
 	}
+	// At a lower limit, a message declared past it is refused at once,
+	// one within it waits for its bytes (#968's review).
+	const low = 64<<10 + grpcOverhead
+	if got := partTail(nil, binary.BigEndian.AppendUint32([]byte{0}, low+1), low); got != 0 {
+		t.Errorf("a message declared past a limit of %d bytes: partTail = %d, want 0", low, got)
+	}
+	if got := partTail(nil, binary.BigEndian.AppendUint32([]byte{0}, low), low); got != 5 {
+		t.Errorf("a message declared at a limit of %d bytes: partTail = %d, want its 5 bytes kept", low, got)
+	}
 }

@@ -295,8 +295,11 @@ type node struct {
 	// maxStreams is --max-concurrent-streams (Config.MaxStreams).
 	maxStreams uint32
 	// maxRequest is --max-request-bytes and maxTxnOps --max-txn-ops
-	// (Config.MaxRequestBytes, MaxTxnOps).
+	// (Config.MaxRequestBytes, MaxTxnOps), taken as they are with
+	// limitsSet, 0 included; without it, 0 is etcd's default
+	// (requestBytes, txnOps).
 	maxRequest, maxTxnOps int
+	limitsSet             bool
 	// progressEvery is --experimental-watch-progress-notify-interval,
 	// and progressAt when the next notifications go.
 	progressEvery time.Duration

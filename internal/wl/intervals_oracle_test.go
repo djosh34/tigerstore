@@ -278,3 +278,34 @@ func TestIntervalsMatchesTheOldCheck(t *testing.T) {
 		}
 	}
 }
+
+// TestADelIndexAnswersAsOverlaps is #968's review (Opus 9): a delIndex of
+// many deletes, single keys and ranges overlapping, touching, inverted,
+// empty and given in any order, answers for every key as overlaps does
+// over the deletes one by one.
+func TestADelIndexAnswersAsOverlaps(t *testing.T) {
+	alphabet := []string{"", "a", "aa", "ab", "b", "ba", "c", "d", "\x00", "a\x00", "b\x00", "\xff"}
+	rng := rand.New(rand.NewPCG(968, 2))
+	for round := range 2000 {
+		var x delIndex
+		var dels [][2][]byte
+		for range 1 + rng.IntN(40) {
+			start := []byte(alphabet[rng.IntN(len(alphabet))])
+			var end []byte
+			if rng.IntN(3) > 0 {
+				end = []byte(alphabet[rng.IntN(len(alphabet))])
+			}
+			x.add(start, end)
+			dels = append(dels, [2][]byte{start, end})
+		}
+		for _, k := range alphabet {
+			want := false
+			for _, d := range dels {
+				want = want || overlaps([]byte(k), d[0], d[1])
+			}
+			if got := x.has([]byte(k)); got != want {
+				t.Fatalf("round %d: key %q in deletes %q: delIndex says %v, overlaps %v", round, k, dels, got, want)
+			}
+		}
+	}
+}

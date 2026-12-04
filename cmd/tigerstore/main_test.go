@@ -400,6 +400,30 @@ func TestMaxRequestBytesCeiling(t *testing.T) {
 	}
 }
 
+// TestMaxTxnOpsCeiling is #968's review: --max-txn-ops above 1024 is
+// refused at start, from the command line or a configuration file, as a
+// Txn of more operations costs the loop time and memory that its paths
+// are not bounded for yet (#1083's place on the pile). At it, the node
+// starts; a value past what a signed int holds is refused, not taken
+// negative.
+func TestMaxTxnOpsCeiling(t *testing.T) {
+	if _, err := parseArgs(t, "--max-txn-ops", strconv.Itoa(wl.MaxTxnOpsCeiling)); err != nil {
+		t.Fatalf("--max-txn-ops at the ceiling: %v", err)
+	}
+	for _, n := range []string{strconv.Itoa(wl.MaxTxnOpsCeiling + 1), "10000", "18446744073709551615"} {
+		if _, err := parseArgs(t, "--max-txn-ops", n); !errors.Is(err, errMaxTxnOps) {
+			t.Errorf("--max-txn-ops %s: %v", n, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "etcd.yaml")
+	if err := os.WriteFile(path, []byte("max-txn-ops: 2048\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseArgs(t, "--config-file", path); !errors.Is(err, errMaxTxnOps) {
+		t.Errorf("max-txn-ops in a configuration file: %v", err)
+	}
+}
+
 // blockedOutput is a log output whose writes wait until released, as a
 // log file on a disk that stalls.
 type blockedOutput struct{ release chan struct{} }

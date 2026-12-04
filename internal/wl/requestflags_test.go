@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +13,11 @@ import (
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	grpcgzip "google.golang.org/grpc/encoding/gzip"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // TestTheRequestFlagsBindAsEtcds is #947: --max-txn-ops and
@@ -55,22 +59,23 @@ func TestTheRequestFlagsBindAsEtcds(t *testing.T) {
 
 // TestAManyOpTxnPastTheQuotaIsRefused is #968's review: the quota let a
 // Txn in without reading it when its bytes and the metadata of 128
-// operations fit, etcd's default --max-txn-ops. With --max-txn-ops 10000,
-// a Txn of 10000 small puts is about 140 KB on the wire and about 2.6 MB
-// of etcd's cost: past a quota of 1 MiB, etcd refuses it with NOSPACE.
+// operations fit, etcd's default --max-txn-ops. With --max-txn-ops 1024,
+// the ceiling, a Txn of 1024 puts of 1 KB is about 1.05 MB on the wire and
+// about 1.3 MB of etcd's cost: past a quota of 1 MiB, etcd refuses it with
+// NOSPACE. (It was 10000 small puts before the ceiling.)
 func TestAManyOpTxnPastTheQuotaIsRefused(t *testing.T) {
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-		tc.config = func(c *Config) { c.MaxTxnOps, c.QuotaBackendBytes = 10000, 1<<20 }
+		tc.config = func(c *Config) { c.MaxTxnOps, c.QuotaBackendBytes = MaxTxnOpsCeiling, 1<<20 }
 	})
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var ops []clientv3.Op
-	for i := range 10000 {
-		ops = append(ops, clientv3.OpPut(fmt.Sprintf("/q/%04d", i), ""))
+	for i := range MaxTxnOpsCeiling {
+		ops = append(ops, clientv3.OpPut(fmt.Sprintf("/q/%04d", i), strings.Repeat("v", 1000)))
 	}
 	if _, err := c.Txn(ctx).Then(ops...).Commit(); !errors.Is(err, rpctypes.ErrNoSpace) {
-		t.Fatalf("a Txn of 10000 puts, about 2.6 MB of etcd's cost, past a quota of 1 MiB: %v; want %v", err, rpctypes.ErrNoSpace)
+		t.Fatalf("a Txn of 1024 puts of 1 KB, about 1.3 MB of etcd's cost, past a quota of 1 MiB: %v; want %v", err, rpctypes.ErrNoSpace)
 	}
 }
 
@@ -118,4 +123,139 @@ func TestAWatchSplitsFragmentsAtEtcdsLimit(t *testing.T) {
 	if want := []string{"2 events, fragment true", "1 events, fragment false"}; !slices.Equal(got, want) {
 		t.Fatalf("three events of 800 KiB came as %q; want %q", got, want)
 	}
+}
+
+// #968's review (Astra 2, Opus 7): an explicit 0 acts as etcd's does.
+// --max-txn-ops 0 refuses a Txn of one operation, and --max-request-bytes
+// 0 refuses every write as too large; a read is still served. Taken as
+// etcd's default, both were let in.
+func TestExplicitZeroRequestFlagsActAsEtcds(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		set      func(*Config)
+		op       func(context.Context, *clientv3.Client) error
+		want     error
+		readable bool
+	}{
+		{"max-txn-ops 0", func(c *Config) { c.MaxRequestBytes, c.MaxTxnOps, c.RequestLimitsSet = MaxRequestBytes, 0, true }, func(ctx context.Context, cl *clientv3.Client) error {
+			_, err := cl.Txn(ctx).Then(clientv3.OpPut("/z", "v")).Commit()
+			return err
+		}, rpctypes.ErrTooManyOps, true},
+		{"max-request-bytes 0", func(c *Config) { c.MaxRequestBytes, c.MaxTxnOps, c.RequestLimitsSet = 0, 128, true }, func(ctx context.Context, cl *clientv3.Client) error {
+			_, err := cl.Put(ctx, "/z", "v")
+			return err
+		}, rpctypes.ErrRequestTooLarge, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.config = c.set })
+			// No write is taken at --max-request-bytes 0: the client
+			// waits for the node to answer, not for a write.
+			cl := tc.rawClient(t, tc.endpoints...)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var err error
+			// Retried while the node elects itself; taken, it stops.
+			for err = c.op(ctx, cl); err != nil && !errors.Is(err, c.want) && ctx.Err() == nil; err = c.op(ctx, cl) {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if !errors.Is(err, c.want) {
+				t.Fatalf("with %s: %v; want %v", c.name, err, c.want)
+			}
+			if _, err := cl.Get(ctx, "/z"); err != nil {
+				t.Fatalf("a read with %s: %v", c.name, err)
+			}
+		})
+	}
+}
+
+// #968's review (Opus 9, Astra 3, Opus 5, Astra 6, Opus 6): at a limit of
+// 64 KiB, what the limit sizes follows it, not etcd's default:
+//   - a gzip'd message that inflates past the limit and gRPC's 512 KiB
+//     is refused as grpc-go refuses it, ResourceExhausted;
+//   - a watch's fragments take at most the limit and the overhead, as
+//     etcd's sendFragments;
+//   - a RangeStream's chunks halve once a chunk passes twice the limit,
+//     as etcd's adjustChunkLimit, on the path of a range read at once and
+//     on that of a range past replyRoom (bigrange.go).
+func TestTheFlagsActAtALowLimit(t *testing.T) {
+	const limit = 64 << 10
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = limit }
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	t.Run("gzip", func(t *testing.T) {
+		_, err := etcdpb.NewKVClient(c.ActiveConnection()).Put(ctx, &etcdpb.PutRequest{Key: []byte("/gz"), Value: make([]byte, 700<<10)}, grpc.UseCompressor(grpcgzip.Name))
+		want := fmt.Sprintf("grpc: received message after decompression larger than max %d", limit+grpcOverhead)
+		if status.Code(err) != codes.ResourceExhausted || status.Convert(err).Message() != want {
+			t.Fatalf("a gzip'd put of 700 KiB at a limit of 64 KiB: %v; want ResourceExhausted, %q", err, want)
+		}
+	})
+	t.Run("watch fragments", func(t *testing.T) {
+		var first int64
+		for i := range 20 {
+			r, err := c.Put(ctx, fmt.Sprintf("/wf/%02d", i), strings.Repeat("v", 60<<10))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				first = r.Header.Revision
+			}
+		}
+		w, err := etcdpb.NewWatchClient(c.ActiveConnection()).Watch(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Send(&etcdpb.WatchRequest{RequestUnion: &etcdpb.WatchRequest_CreateRequest{CreateRequest: &etcdpb.WatchCreateRequest{
+			Key: []byte("/wf/"), RangeEnd: []byte("/wf0"), StartRevision: first, Fragment: true,
+		}}}); err != nil {
+			t.Fatal(err)
+		}
+		var sizes []int
+		for events := 0; events < 20; {
+			r, err := w.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Created {
+				continue
+			}
+			events += len(r.Events)
+			sizes = append(sizes, proto.Size(r))
+		}
+		if len(sizes) < 2 || slices.Max(sizes) > limit+grpcOverhead {
+			t.Fatalf("20 events of 60 KiB came in responses of %v bytes; want fragments of at most %d", sizes, limit+grpcOverhead)
+		}
+	})
+	t.Run("range stream", func(t *testing.T) {
+		kv := etcdpb.NewKVClient(c.ActiveConnection())
+		for _, keys := range []int{40, 120} { // 0.8 MB, read at once; 2.4 MB, past replyRoom
+			prefix := fmt.Sprintf("/rs%d/", keys)
+			for i := range keys {
+				if _, err := c.Put(ctx, fmt.Sprintf("%s%03d", prefix, i), strings.Repeat("v", 20<<10)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st, err := kv.RangeStream(ctx, &etcdpb.RangeRequest{Key: []byte(prefix), RangeEnd: []byte(prefix[:len(prefix)-1] + "0")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var chunks []int
+			for {
+				resp, err := st.Recv()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				chunks = append(chunks, len(resp.RangeResponse.Kvs))
+			}
+			// 10 keys of 20 KiB pass twice 64 KiB: the next chunk halves.
+			if len(chunks) < 2 || chunks[0] != 10 || chunks[1] != 5 {
+				t.Fatalf("a RangeStream of %d keys of 20 KiB at a limit of 64 KiB came in chunks of %v; want 10 keys, then 5", keys, chunks)
+			}
+		}
+	})
 }

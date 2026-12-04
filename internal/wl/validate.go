@@ -10,6 +10,9 @@ import (
 // it.
 const MaxRequestBytes = 1536 << 10
 
+// MaxTxnOpsCeiling is the most --max-txn-ops wl takes (#968's review).
+const MaxTxnOpsCeiling = 1024
+
 // Requests are checked as they come in, before they are proposed, as
 // etcd's server checks them: a request the apply would reject never
 // reaches the log, and no Txn stops halfway through its apply.
