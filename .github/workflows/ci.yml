@@ -647,6 +647,27 @@ jobs:
           total=$(go tool cover -func="$RUNNER_TEMP/cover.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
           echo "internal/... coverage: $total%"
           awk -v t="$total" 'BEGIN { exit !(t >= 80) }'
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage
+          path: |
+            ${{ runner.temp }}/coverage.log
+            ${{ runner.temp }}/cleaner.log
+          retention-days: 30
+
+  # The simulator's tests that sim's shards leave out, under gosim. They
+  # ran after the coverage in its job, which took 19 to 27.5 minutes of
+  # its 30 on main and went past them at 3de0f203 (#1086): the coverage
+  # took about 7.5 of them, these 12 to 19.
+  sim-others:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: The other simulator tests under gosim
         shell: bash
         env:
@@ -659,11 +680,9 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: coverage
+          name: sim-others
           path: |
-            ${{ runner.temp }}/coverage.log
             ${{ runner.temp }}/sim-tests.log
-            ${{ runner.temp }}/cleaner.log
             ${{ runner.temp }}/sim-out
           retention-days: 30
 
@@ -764,7 +783,7 @@ jobs:
   # condition; no job here needs another, so nothing else skips them.
   ci:
     if: always()
-    needs: [lint, build, test, test-check, test-wl-slow, stress, determinism-lint, sim, replay, replay-compare, gosim-hooks, membership, smoke, apiserver, configmaps, difftest, difffuzz, fuzz, coverage, race-sim, rolling-upgrade, past-ram]
+    needs: [lint, build, test, test-check, test-wl-slow, stress, determinism-lint, sim, replay, replay-compare, gosim-hooks, membership, smoke, apiserver, configmaps, difftest, difffuzz, fuzz, coverage, sim-others, race-sim, rolling-upgrade, past-ram]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
