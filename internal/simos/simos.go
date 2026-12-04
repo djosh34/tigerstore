@@ -505,6 +505,17 @@ func (o *OS) Write(fd int, p []byte) (int, error) {
 	return 0, unix.EINVAL
 }
 
+// Shutdown closes socket fd's connection, which ends a read or write
+// blocked on it; fd stays until Close.
+func (o *OS) Shutdown(fd int) error {
+	s, err := o.socket(fd)
+	if err != nil {
+		return err
+	}
+	s.shut.Store(true)
+	return s.c.Close()
+}
+
 func (o *OS) Close(fd int) error {
 	o.mu.Lock()
 	e, ok := o.fds[fd]
@@ -533,9 +544,18 @@ type socket struct {
 	c        Conn
 	blocking bool
 	timeout  time.Duration
+	shut     atomic.Bool // its connection closed by Shutdown
 }
 
-func (s *socket) close() error { return s.c.Close() }
+// close releases the descriptor; one shut down closed its connection
+// already, and its close succeeds, as the system's does.
+func (s *socket) close() error {
+	err := s.c.Close()
+	if s.shut.Load() {
+		return nil
+	}
+	return err
+}
 
 func (n *Node) ConnFD(nc net.Conn) (int, error) {
 	c, ok := nc.(Conn)

@@ -425,6 +425,51 @@ func TestASocketBehavesAsTheSystems(t *testing.T) {
 	}
 }
 
+// A shutdown ends a read blocked on a socket, and the descriptor stays
+// until its close, which then succeeds, as the system's does.
+func TestAShutDownSocketStillCloses(t *testing.T) {
+	o := New()
+	nw := newMemNet()
+	ln := nw.listen("b:1")
+	a := o.NewNode("/a", simfs.New(), nw)
+	nc, err := a.Dial(t.Context(), "b:1", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = accepted.Close() }()
+	afd, err := a.ConnFD(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Blocking(afd, 0); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := o.Read(afd, make([]byte, 16))
+		read <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	if err := o.Shutdown(afd); err != nil {
+		t.Fatalf("a shutdown: %v", err)
+	}
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a shutdown did not end a blocked read")
+	}
+	if err := o.Close(afd); err != nil {
+		t.Fatalf("the close of a socket shut down: %v", err)
+	}
+	if err := o.Close(afd); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("a second close: %v", err)
+	}
+}
+
 // A seek to a file's end reads nothing: a misread the disk has due stays
 // due for the next read. Its size taken from a read, it consumed the
 // misread, and a start's read of a log segment after it read right: the

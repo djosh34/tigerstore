@@ -110,6 +110,15 @@ import (
 // run whose rule's start moved, a fence after healing moves it, LagAtEnd
 // waits for the moved stop, and healing wakes the writers the old window
 // held. With those four off, the run gives the pin before.
+// #940 and #942 changed both again (trace f609cc4f422bd2ef, history
+// e54ae62569858f15 before); each moved them on its own branch. #940's stop
+// shuts down the sockets a peer's hello or a snapshot stream blocks on,
+// and #942's goroutines take a context of their own, so a leader that
+// stops serves through its leave. The likely cause, not shown by a run:
+// arming the shutdown registers with the node's context, and the new
+// contexts select at other points, which under gosim yield.
+// With #940's shutdown never armed (interruptOn a no-op) and the
+// goroutines on Run's context again, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -123,7 +132,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace f609cc4f422bd2ef history e54ae62569858f15"
+			const want = "seed 1000: trace e6918739444e087f history 53b5aea134b2c010"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

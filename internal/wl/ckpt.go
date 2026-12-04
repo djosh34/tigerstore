@@ -1429,12 +1429,12 @@ type ckptHeader struct {
 // selfContained writes to dst the checkpoint in src with every value in
 // it: a follower has neither this node's log nor its checkpoint before.
 // Values the file names in the log are read from log. Once ctx is done
-// it reads no more of them, and fails at the copy's end.
+// it reads no more of the file or the log, and fails (#941).
 func selfContained(ctx context.Context, src file, log durableLog, dst io.Writer) error {
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return copyCkpt(src, func(p []byte, inFile bool, at int64) error {
+	return copyCkpt(ctxReader{ctx, src}, func(p []byte, inFile bool, at int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1444,6 +1444,19 @@ func selfContained(ctx context.Context, src file, log durableLog, dst io.Writer)
 		}
 		return log.readDurable(p, at)
 	}, dst, nil)
+}
+
+// ctxReader reads r until ctx is done, then fails with ctx's error.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // rewriteCkpt copies the checkpoint r holds, every value in it, to dst
