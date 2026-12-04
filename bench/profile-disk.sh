@@ -31,6 +31,7 @@ fi
 trap 'cp "$dir"/n*.log "$out/" 2>/dev/null; "$here/cluster.sh" stop "$dir"' EXIT
 "$here/cluster.sh" stop "$dir"
 "$here/cluster.sh" start tigerstore "$bin" "$dir" "${layout[@]:1}"
+"$here/cluster.sh" ring "$dir"
 read -r -a eps <<<"$(tr ',' ' ' <"$dir/endpoints")"
 leader=$(cat "$dir/leader")
 taskset -c "${layout[0]}" "$bins/loadgen" -endpoints "$(cat "$dir/$endpoint_file")" \

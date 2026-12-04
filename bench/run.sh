@@ -195,7 +195,10 @@ once() {
 	"$here/cluster.sh" stop "$dir"
 	local endpoint_file=leader
 	if [ "$workload" = k8s ]; then endpoint_file=endpoints; fi
-	if step "$run" "cluster start" env TMPFS_DIR="$tmpfs/$target" "${place[@]}" "$here/cluster.sh" start "$(kind "$target")" "$bins/$target" "$dir" "${layout[@]:1}"; then
+	# A run on a log ring other than the bench's is invalid before the load
+	# starts (cluster.sh ring, #1030).
+	if step "$run" "cluster start" env TMPFS_DIR="$tmpfs/$target" "${place[@]}" "$here/cluster.sh" start "$(kind "$target")" "$bins/$target" "$dir" "${layout[@]:1}" &&
+		step "$run" "ring check" "$here/cluster.sh" ring "$dir"; then
 		cp "$dir/placement.json" "$run.placement"
 		# The generator drove the leader on its CPUs only if the leader
 		# did not change during the run.

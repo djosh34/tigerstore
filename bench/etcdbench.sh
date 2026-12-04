@@ -41,6 +41,7 @@ for rep in $(seq "$reps"); do
 			dir=$data/$target
 			"$here/cluster.sh" stop "$dir"
 			"$here/cluster.sh" start "$kind" "$bins/$target" "$dir" "${layout[@]:1}"
+			"$here/cluster.sh" ring "$dir"
 			# The key the range tests read, with a 1 KiB value.
 			"$ETCDCTL" --endpoints "$(cat "$dir/leader")" --cacert "$certs/ca.pem" --cert "$certs/client.pem" --key "$certs/client-key.pem" \
 				put k "$(head -c 1024 /dev/zero | tr '\0' v)" >/dev/null
