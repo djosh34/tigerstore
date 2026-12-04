@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -248,7 +249,7 @@ func (n *node) abortBig(c *client, s *stream) {
 
 // recount counts what b holds in its client's pool.
 func (b *bigRange) recount() {
-	now := cap(b.buf) + cap(b.sorted)*12 + cap(b.after) + cap(b.scan) + cap(b.piece)*4
+	now := cap(b.buf) + cap(b.sorted)*int(selKeySize) + cap(b.after) + cap(b.scan) + cap(b.piece)*4
 	b.c.growOut(now - b.counted)
 	b.counted = now
 }
@@ -311,6 +312,32 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	var matched, taken int64
 	read := r.readLimit()
 	recs := 0 // the size of the records' fields
+	if b.sorts {
+		// Its sort holds a sortedKey for each candidate at once. They are
+		// counted first, and held only within selRoom, allocated once at
+		// their number, so append never grows past it (#970, #980's
+		// review).
+		var held, taken int64
+		st.tree.scan(r.key, end, func(id uint32) bool {
+			ks, ok := st.stateAt(id, b.rev)
+			if !ok {
+				return true
+			}
+			if taken >= read {
+				return false
+			}
+			taken++
+			if r.passes(&ks) {
+				held++
+			}
+			return true
+		})
+		if room := n.selRoom(); room > 0 && held*selKeySize > room {
+			n.refuseSortFull(c, s)
+			return false
+		}
+		b.sorted = make([]sortedKey, 0, held)
+	}
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		ks, ok := st.stateAt(id, b.rev)
 		if !ok {
@@ -348,7 +375,11 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 			x = sort.Reverse(x)
 		}
 		sort.Sort(x)
-		b.sorted = b.sorted[:min(int64(len(b.sorted)), limit)]
+		// What it sends stays for the send; the rest of the sort's
+		// candidates go now (#980's review).
+		if k := min(int64(len(b.sorted)), limit); k < int64(len(b.sorted)) {
+			b.sorted = slices.Clone(b.sorted[:k])
+		}
 		for _, k := range b.sorted {
 			ks, _ := st.stateAt(k.id, b.rev)
 			recs += sizeBytesField(2, b.recSize(k.id, &ks))

@@ -161,8 +161,74 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		limit = r.limit
 	}
 	sorts := r.sortsOther()
-	var matched, taken int64
+	read := r.readLimit()
+	// scan hands keep each candidate the range returns or sorts, in key
+	// order, as rangeKVs reads them, and counts the keys it covers and
+	// those that matched.
+	scan := func(keep func(id uint32, s *ckptState)) (count, matched int64) {
+		var taken int64
+		st.tree.scan(r.key, end, func(id uint32) bool {
+			s, ok := st.stateAt(id, rev)
+			if !ok {
+				return true
+			}
+			count++
+			if taken >= read {
+				return true // past what the range reads, it only counts
+			}
+			taken++
+			if r.countOnly || !r.passes(&s) {
+				return true
+			}
+			if matched++; !sorts && matched > limit {
+				return true // past its limit, it only counts
+			}
+			keep(id, &s)
+			return true
+		})
+		return count, matched
+	}
+	var matched int64
+	if !sorts {
+		// In key order already: sized first, then read, with no
+		// selection held.
+		size := 0
+		scan(func(id uint32, s *ckptState) { size += n.recSize(r, id, s) })
+		if !t.sized(size) {
+			return 0, false, nil
+		}
+		count, matched = scan(func(id uint32, s *ckptState) {
+			if err != nil {
+				return
+			}
+			var rec []byte
+			if r.keysOnly {
+				rec = st.keyAt(id, rev)
+			} else {
+				rec, err = st.at(id, rev)
+			}
+			if rec != nil {
+				t.kvs = append(t.kvs, rec)
+			}
+		})
+		if err != nil {
+			return 0, false, err
+		}
+		return count, r.limit > 0 && matched > r.limit, nil
+	}
+	// A sort holds a sortedKey for each of its candidates at once. They
+	// are counted first, and held only within selRoom, allocated once at
+	// their number, so append never grows past it (#967, #980's review).
+	var held int64
+	scan(func(uint32, *ckptState) { held++ })
+	if room := n.selRoom(); room > 0 && held*selKeySize > room {
+		t.big, t.selFull = true, true
+		return 0, false, nil
+	}
 	keys := n.selKeys[:0]
+	if int64(cap(keys)) < held {
+		keys = make([]sortedKey, 0, held)
+	}
 	defer func() {
 		clear(keys)
 		n.selKeys = keys[:0]
@@ -170,23 +236,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			n.selKeys = nil
 		}
 	}()
-	read := r.readLimit()
-	st.tree.scan(r.key, end, func(id uint32) bool {
-		s, ok := st.stateAt(id, rev)
-		if !ok {
-			return true
-		}
-		count++
-		if taken >= read {
-			return true // past what the range reads, it only counts
-		}
-		taken++
-		if r.countOnly || !r.passes(&s) {
-			return true
-		}
-		if matched++; !sorts && matched > limit {
-			return true // past its limit, it only counts
-		}
+	count, matched = scan(func(id uint32, s *ckptState) {
 		v := int64(0)
 		switch r.sortTarget {
 		case sortByVersion:
@@ -197,16 +247,13 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			v = s.mod
 		}
 		keys = append(keys, sortedKey{id: id, v: v})
-		return true
 	})
-	if sorts {
-		// As shapeKVs sorts the records, so ties come out the same.
-		var x sort.Interface = sortedKeys{keys, st, r.sortTarget}
-		if r.order() == sortDescend {
-			x = sort.Reverse(x)
-		}
-		sort.Sort(x)
+	// As shapeKVs sorts the records, so ties come out the same.
+	var x sort.Interface = sortedKeys{keys, st, r.sortTarget}
+	if r.order() == sortDescend {
+		x = sort.Reverse(x)
 	}
+	sort.Sort(x)
 	keys = keys[:min(int64(len(keys)), limit)]
 	size := 0
 	for _, k := range keys {
@@ -232,6 +279,29 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 
 // selKeep is the most keys txnRange's scratch keeps between Txns.
 const selKeep = 4096
+
+// selKeySize is what a sorted range holds for each candidate it sorts:
+// one sortedKey.
+const selKeySize = int64(unsafe.Sizeof(sortedKey{}))
+
+// selRoom is the most a range sorted otherwise than by value holds for
+// its candidates at once, a Txn's (#967) or a Range's sent in pieces
+// (#970): the client pool and its reserve, a client's whole budget, as for
+// a Range's sort (#908). Past it the range is refused, a Txn's writes
+// applied. A node of a test that sets no sizes holds any, as 0 says.
+func (n *node) selRoom() int64 {
+	if n.sizes.clientPool == 0 {
+		return 0
+	}
+	return n.sizes.clientPool + n.sizes.reserve()
+}
+
+// refuseSortFull refuses the reply of stream s, whose range sorted
+// otherwise than by value has more candidates than selRoom holds.
+func (n *node) refuseSortFull(c *client, s *stream) {
+	room := n.selRoom()
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+}
 
 // delRecsSize is the size of the record fields a DeleteRange with
 // prev_kv returns: its live keys' records before it, from their states.
