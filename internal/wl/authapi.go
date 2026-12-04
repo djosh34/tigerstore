@@ -153,7 +153,7 @@ func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 // proposeAuth puts an auth request into the turn's batch, or refuses one
 // past requestLimit as too large, as etcd refuses a request whose
 // InternalRaftRequest passes --max-request-bytes: etcd's carries its ID
-// in the header too, counted at this member's width (#952).
+// in the header too, counted at 10 bytes (requestID).
 func (n *node) proposeAuth(h handle, r *etcdpb.InternalRaftRequest) error {
 	b, err := proto.Marshal(r)
 	if err != nil {

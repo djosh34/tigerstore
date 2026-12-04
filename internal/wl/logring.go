@@ -786,13 +786,26 @@ func (n *node) ringLimit(limit int) int {
 // rawLimit is the most a raw write of kind may take. A membership change
 // takes what wl's buffers and peer frames do, not --max-request-bytes:
 // etcd proposes it through ProposeConfChange, which its MaxRequestBytes
-// check leaves out (#968's re-check).
+// check leaves out (#968's re-check). So does a keepalive: etcd renews a
+// lease without proposing it (LeaseRenew), and wl's log takes its lease
+// ID alone (#988's review).
 func (n *node) rawLimit(kind uint8) int {
 	switch kind {
-	case kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+	case kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote, kLeaseKeepAlive:
 		return n.ringLimit(maxRequestBytes)
 	}
 	return n.requestLimit()
+}
+
+// rawHeader is the header a raw write of s is sized with: an Alarm's is
+// the caller's, as etcd proposes it; a member change, a ConfChange, and a
+// keepalive, no proposal, carry none, so the caller's name adds nothing
+// to them (#988's review).
+func (n *node) rawHeader(c *client, s *stream) int {
+	if s.kind == kAlarm {
+		return n.headerBytes(c, s)
+	}
+	return 0
 }
 
 // txnOps is the most operations a Txn may have: --max-txn-ops.

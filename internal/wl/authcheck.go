@@ -16,6 +16,7 @@ import (
 // again as they apply, with the identity they carry (kCaller).
 func (n *node) authAllows(c *client, s *stream, msg []byte) bool {
 	ai, ok, err := n.identify(c, s)
+	s.who = 0
 	if ok {
 		s.who = int32(sizeBytesField(2, len(ai.user)) + sizeVarintField(3, ai.revision))
 	}

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/protobuf/proto"
@@ -24,11 +26,12 @@ func halfRingCluster(t *testing.T) *testCluster {
 	return newTestClusterOf(t, 1, func(tc *testCluster) { tc.logRing = ringMinSegs * segSize })
 }
 
-// TestAPutIsSizedAsEtcdReplicatesIt is #952's items 1 and 2: etcd refuses
-// a put whose InternalRaftRequest passes the limit, with its header's ID,
-// of the member's width, and the name and auth revision of a user known by
-// its token. wl counted no token user's name and a 10-byte ID. A put whose
-// request is the limit exactly is taken, and one a byte larger refused.
+// TestAPutIsSizedAsEtcdReplicatesIt is #952's item 1: etcd refuses a put
+// whose InternalRaftRequest passes the limit, with its header's ID, 10
+// bytes as the difftest's etcd sends (requestID), and the name and auth
+// revision of a user known by its token. wl counted no token user's name.
+// A put whose request is the limit exactly is taken, and one a byte larger
+// refused.
 func TestAPutIsSizedAsEtcdReplicatesIt(t *testing.T) {
 	tc := halfRingCluster(t)
 	c := tc.client(t)
@@ -96,17 +99,20 @@ func TestADowngradeIsSizedByWhatItLogs(t *testing.T) {
 	if _, err := c.Put(ctx, "/after-enable", "v"); err != nil {
 		t.Fatalf("a put after the ENABLE: %v", err)
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, strings.Repeat("9", 70<<10)); err != nil {
-		t.Fatalf("a CANCEL with a Version of 70 KiB, past the limit of 64 KiB: %v; want it taken", err)
+	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, strings.Repeat("9", 300<<10)); err != nil {
+		t.Fatalf("a CANCEL with a Version of 300 KiB, past the ring of 128 KiB: %v; want it taken", err)
+	}
+	if _, err := c.Put(ctx, "/after-cancel", "v"); err != nil {
+		t.Fatalf("a put after the CANCEL: %v", err)
 	}
 }
 
 // TestAnAuthRequestIsSizedAsEtcdReplicatesIt is #952's item 2 for auth
 // requests (#988's review): etcd refuses one whose InternalRaftRequest
-// passes the limit, with its header's ID of the member's width, and the
-// client certificate's name and auth revision. wl counted a 10-byte ID. A
-// RoleAdd whose request is the limit exactly is taken, one a byte larger
-// refused.
+// passes the limit, with its header's ID, 10 bytes (requestID), and the
+// client certificate's name and auth revision. It held on main too, and
+// failed with the ID counted at the member's width (d6d4f3b0). A RoleAdd
+// whose request is the limit exactly is taken, one a byte larger refused.
 func TestAnAuthRequestIsSizedAsEtcdReplicatesIt(t *testing.T) {
 	tc := halfRingCluster(t)
 	c := tc.client(t)
@@ -155,17 +161,11 @@ func TestAMemberChangeIsBoundedByTheRing(t *testing.T) {
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	urls := func(size int) []string {
-		var out []string
-		for i := 0; len(strings.Join(out, "")) < size; i++ {
-			out = append(out, fmt.Sprintf("https://10.%d.%d.%d:2380", i>>16&255, i>>8&255, i&255))
-		}
-		return out
-	}
-	if _, err := c.MemberAddAsLearner(ctx, urls(20<<10)); err != nil {
+	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, 20<<10)); err != nil {
 		t.Errorf("a learner of 20 KiB of peer URLs, past a --max-request-bytes of 16 KiB: %v; want it taken, as etcd takes it", err)
 	}
-	if _, err := c.MemberUpdate(ctx, tc.ids[0], urls(65<<10)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+	// URLs no member has, so that only the size can refuse it.
+	if _, err := c.MemberUpdate(ctx, tc.ids[0], peerURLs(1<<20, 65<<10)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
 		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past half the ring of 128 KiB: %v; want %v", err, rpctypes.ErrRequestTooLarge)
 	}
 }
@@ -218,5 +218,127 @@ func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
 	}
 	if _, err := c.Put(ctx, key, string(make([]byte, v+1))); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
 		t.Errorf("a put of %d bytes as etcd replicates it, past the limit of %d, at auth revision %d: %v; want %v", sized(key, v+1), limit, st.AuthRevision, err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// peerURLs are distinct peer URLs from the from'th on, size bytes of them
+// at least.
+func peerURLs(from, size int) []string {
+	var out []string
+	for i, n := from, 0; n < size; i++ {
+		u := fmt.Sprintf("https://10.%d.%d.%d:2380", i>>16&255, i>>8&255, i&255)
+		out, n = append(out, u), n+len(u)
+	}
+	return out
+}
+
+// longName is a client certificate's name of 300 bytes: with auth off and
+// --client-cert-auth, etcd puts it in the header of every write it
+// proposes (AuthInfoFromTLS).
+var longName = strings.Repeat("c", 300)
+
+// TestADowngradeIsSizedAsEtcdProposesIt is #988's review (Astra 1, Opus
+// 2): etcd proposes a downgrade as an InternalRaftRequest of the caller's
+// header and DowngradeInfoSet, the target "3.6.0", and refuses one past
+// --max-request-bytes. wl sized none: an ENABLE whose header alone passes
+// a limit of 256 bytes was applied. It is refused; one from a short name
+// is taken, its prerelease of 300 KiB not counted, and so is a CANCEL.
+func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = 256 }
+	})
+	c := tc.client(t)
+	long := tc.certClient(t, tc.endpoints[0], longName, "", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sized := proto.Size(&etcdpb.InternalRaftRequest{
+		Header:           &etcdpb.RequestHeader{ID: math.MaxUint64, Username: longName, AuthRevision: 1},
+		DowngradeInfoSet: &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: "3.6.0"},
+	})
+	if _, err := long.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0"); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("an ENABLE of %d bytes as etcd proposes it, past the limit of 256: %v; want %v", sized, err, rpctypes.ErrRequestTooLarge)
+	}
+	if _, err := c.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0-"+strings.Repeat("a", 300<<10)); err != nil {
+		t.Errorf("an ENABLE with a prerelease of 300 KiB from a short name, under the limit of 256: %v; want it taken", err)
+	}
+	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil {
+		t.Errorf("a CANCEL from a short name, under the limit of 256: %v; want it taken", err)
+	}
+}
+
+// TestALeaseKeepAliveIsNotSizedAsAProposal is #988's review (Opus 4):
+// etcd renews a lease without proposing it (LeaseRenew), so no
+// --max-request-bytes applies to a keepalive, only gRPC's limit. wl
+// counted the caller's header, and refused a keepalive from a name of
+// 300 bytes under a limit of 256. It renews it.
+func TestALeaseKeepAliveIsNotSizedAsAProposal(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = 256 }
+	})
+	c := tc.client(t)
+	long := tc.certClient(t, tc.endpoints[0], longName, "", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l, err := c.Grant(ctx, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := long.KeepAliveOnce(ctx, l.ID); err != nil {
+		t.Errorf("a keepalive from a name of 300 bytes, under a --max-request-bytes of 256: %v; want it renewed, as etcd renews it", err)
+	}
+}
+
+// TestAMemberChangeCarriesNoHeader is #988's review (Astra 2, Opus 5):
+// etcd proposes a member change as a ConfChange, with no header, so the
+// caller's name adds nothing to it. wl counted the name against the
+// ring's bound: a learner under half the ring of 128 KiB, but not with a
+// name of 300 bytes, was refused. It is taken.
+func TestAMemberChangeCarriesNoHeader(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	long := tc.certClient(t, tc.endpoints[0], longName, "", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// A leader first: raft drops a change proposed before it has one.
+	if _, err := c.Put(ctx, "/ready", "v"); err != nil {
+		t.Fatal(err)
+	}
+	limit := int(ringMinSegs * segSize / 2)
+	// The most URLs whose change stays under the limit with no header.
+	var urls []string
+	for {
+		next := append(slices.Clip(urls), peerURLs(len(urls), 1)...)
+		if m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: next, IsLearner: true}); raftRequestBytes(m, 0)+m > limit {
+			break
+		}
+		urls = next
+	}
+	m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: urls, IsLearner: true})
+	if raftRequestBytes(m, 0)+m+len(longName) <= limit {
+		t.Fatalf("a learner of %d bytes stays under the limit of %d with a name of %d bytes", m, limit, len(longName))
+	}
+	if _, err := long.MemberAddAsLearner(ctx, urls); err != nil {
+		t.Errorf("a learner of %d bytes from a name of %d bytes, under half the ring, %d: %v; want it taken", m, len(longName), limit, err)
+	}
+}
+
+// TestARawWriteIsCheckedForAuthFirst is #988's review (Opus 9): etcd
+// checks that the caller may change members before anything else, and no
+// size limit applies to a member change, so a user without the root role
+// is refused one as not permitted, whatever its size. wl's size check runs
+// after the auth check, which finds the caller's identity; before, a
+// change past half the ring was refused as too large.
+func TestARawWriteIsCheckedForAuthFirst(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := c.UserAdd(ctx, "u", "upw"); err != nil {
+		t.Fatal(err)
+	}
+	enableAuth(t, ctx, c)
+	u := tc.certClient(t, tc.endpoints[0], "x", "u", "upw")
+	if _, err := u.MemberAddAsLearner(ctx, peerURLs(0, 65<<10)); !errors.Is(err, rpctypes.ErrPermissionDenied) {
+		t.Errorf("a learner of 65 KiB of peer URLs, past half the ring, from a user without root: %v; want %v", err, rpctypes.ErrPermissionDenied)
 	}
 }

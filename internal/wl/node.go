@@ -528,7 +528,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 	if n.auth.enabled && s.kind != kWatch && !n.authAllows(c, s, msg) {
 		return nil
 	}
-	if rawWrite(s.kind) && raftRequestBytes(len(msg), n.headerBytes(c, s))+len(msg) > n.rawLimit(s.kind) {
+	if rawWrite(s.kind) && raftRequestBytes(len(msg), n.rawHeader(c, s))+len(msg) > n.rawLimit(s.kind) {
 		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}
@@ -674,10 +674,10 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 
 // rawWrite reports whether a request of kind goes to the log as its
 // message came, with no checkRequest: so request refuses one past
-// requestLimit as too large before it reaches a batch, as etcd refuses
-// one past --max-request-bytes; it never makes an entry larger than the
-// ring holds (#946's review). Auth requests are refused so in
-// proposeAuth.
+// rawLimit as too large before it reaches a batch, an Alarm as etcd
+// refuses one past --max-request-bytes; it never makes an entry larger
+// than the ring holds (#946's review). Auth requests are refused so in
+// proposeAuth, downgrades in downgradeRequest.
 func rawWrite(kind uint8) bool {
 	switch kind {
 	case kAlarm, kLeaseKeepAlive, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:

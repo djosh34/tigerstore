@@ -89,17 +89,19 @@ func TestATurnsBatchIsCappedAtTheRequestLimit(t *testing.T) {
 		}
 	}
 
-	// A put exactly at the limit, as checkRequest counts it.
-	size := func(m []byte) int { return raftRequestBytes(len(m), 0) + len(m) }
+	// A put exactly at the limit, as checkRequest counts it, with an
+	// anonymous caller's header: the request ID alone.
+	hdr := sizeVarintField(1, requestID)
+	size := func(m []byte) int { return raftRequestBytes(len(m), hdr) + len(m) }
 	vl := maxRequestBytes - size(putReqOf("/cap", make([]byte, maxRequestBytes-64))) + maxRequestBytes - 64
 	at := putReqOf("/cap", make([]byte, vl))
 	if size(at) != maxRequestBytes {
 		t.Fatalf("no put of exactly %d bytes: %d", maxRequestBytes, size(at))
 	}
-	if err := checkRequest(kPut, at, 0, n.requestLimit(), maxTxnOps); err != nil {
+	if err := checkRequest(kPut, at, hdr, n.requestLimit(), maxTxnOps); err != nil {
 		t.Fatalf("a put at the limit: %v", err)
 	}
-	if err := checkRequest(kPut, putReqOf("/cap", make([]byte, vl+1)), 0, n.requestLimit(), maxTxnOps); err == nil {
+	if err := checkRequest(kPut, putReqOf("/cap", make([]byte, vl+1)), hdr, n.requestLimit(), maxTxnOps); err == nil {
 		t.Fatal("a put a byte past the limit was taken")
 	}
 	n.addOp(handle(5), kPut, putReqOf("/small", []byte("v")))

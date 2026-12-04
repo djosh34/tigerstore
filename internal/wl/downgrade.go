@@ -5,6 +5,9 @@ import (
 	"strconv"
 
 	"github.com/coreos/go-semver/semver"
+	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/membershippb"
+	"google.golang.org/protobuf/proto"
 )
 
 // Downgrades, as etcd v3.7.2's (v3_server.go's Downgrade): VALIDATE
@@ -119,11 +122,19 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 	// As etcd's, the log takes what the request decides, not the
 	// message: an ENABLE's target minor version ("3."+minor, without a
 	// prerelease of any length) or that a CANCEL cancels, dropping its
-	// Version, so no limit applies to the rest (#952).
+	// Version (#952). etcd proposes that as a DowngradeInfoSet with the
+	// caller's header, and refuses it past the limit as any proposal
+	// (#988's review).
 	msg = appendVarintField(nil, 1, r.action)
+	d := &membershippb.DowngradeInfoSetRequest{}
 	if r.action == downgradeEnable {
 		minor, _ := n.downgradeTarget(r.version)
 		msg = appendBytesField(msg, 2, []byte(fmt.Sprintf("3.%d", minor)))
+		d = &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: fmt.Sprintf("3.%d.0", minor)}
+	}
+	if proto.Size(&etcdpb.InternalRaftRequest{DowngradeInfoSet: d})+headerField(n.headerBytes(c, s)) > n.requestLimit() {
+		n.reject(c, s, invalid(msgTooLarge))
+		return nil
 	}
 	n.addOp(mkHandle(c, s.id), kDowngrade, msg)
 	return nil
