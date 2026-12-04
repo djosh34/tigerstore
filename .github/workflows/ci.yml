@@ -653,13 +653,15 @@ jobs:
           name: coverage
           path: |
             ${{ runner.temp }}/coverage.log
-            ${{ runner.temp }}/cleaner.log
           retention-days: 30
 
   # The simulator's tests that sim's shards leave out, under gosim. They
-  # ran after the coverage in its job, which took 19 to 27.5 minutes of
-  # its 30 on main and went past them at 3de0f203 (#1086): the coverage
-  # took about 7.5 of them, these 12 to 19.
+  # ran after the coverage in its job, which went past its 30 minutes at
+  # 3de0f203 (#1086): the coverage took 8m36s, and this step was cancelled
+  # after 21m18s, 5m49s of it building the tests (2m33s on the rerun).
+  # Here the job takes its setup, the build, and at most the 20 minutes
+  # of -test.timeout, which the tests themselves come nearer: they ran
+  # about 15.5 minutes of it.
   sim-others:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
