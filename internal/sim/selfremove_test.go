@@ -317,7 +317,28 @@ func TestAFencedRemovalEndsAfterItsOldVotersAreRemoved(t *testing.T) {
 		}
 		s.setLinks(mask)
 		s.mu.Unlock()
+		s.mu.Lock()
+		removal := two.appended + 1
+		s.mu.Unlock()
 		call(two, &pb.MemberRemoveRequest{ID: one.id})
+		// Node 1 fences its removal: its durable commit covers it, and it
+		// stays up, with only voter 2's notice of five. Stopped before,
+		// on a notice with no removal of its own logged, the scenario
+		// shows nothing of the list (#1006's review).
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			fenced, stopped := one.hs.commit >= removal, one.proc == nil
+			s.mu.Unlock()
+			if stopped {
+				t.Fatal("node 1 stopped before it fenced its removal: the scenario does not reach the fence")
+			}
+			if fenced {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("node 1's commit did not cover its removal at %d in 10 s", removal)
+			}
+		}
 		for _, n := range s.nodes[2:5] {
 			call(two, &pb.MemberRemoveRequest{ID: n.id})
 		}

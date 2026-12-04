@@ -930,29 +930,39 @@ func oldNoticeIn(pt []byte, pr, pw int) (from uint64, counted bool, next int) {
 }
 
 // TestAnOldReceiverReadsTheExtendedNoticeAsBefore feeds a node from before
-// #994 the extended notice, cut at every byte: it counts exactly one
-// notice, from its sender, whatever the cut, and drops the list. Its first
-// 16 bytes are the old notice, and the count that follows never reads as
-// the notice: it is at most noticeMaxRemoved.
+// #994 the extended notice, in two pieces and in three, cut at every
+// byte: it counts exactly one notice, from its sender, whatever the cuts,
+// and drops the list. Its first 16 bytes are the old notice. A piece that
+// starts at byte 16 starts with the count, which never reads as the
+// notice: it is at most noticeMaxRemoved. One that starts elsewhere reads
+// its first word across the count and IDs, which reads as the notice only
+// if an ID's bytes make the magic, as none here do.
 func TestAnOldReceiverReadsTheExtendedNoticeAsBefore(t *testing.T) {
 	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes(1)
 	if len(b) != 16+8+4*8 || binary.LittleEndian.Uint64(b[16:]) != 4 || binary.LittleEndian.Uint64(b[24:]) != 1 {
 		t.Fatalf("the notice of member 2 with 4 removed is %x", b)
 	}
+	// In two pieces and in three, cut at every pair of bytes: the old
+	// reader takes 16 bytes, drops what else is in, and reads the next
+	// piece's first word, a count or list IDs, as a notice only if it is
+	// the magic, which a count (at most noticeMaxRemoved) never is, nor an
+	// ID here.
 	for cut := 0; cut <= len(b); cut++ {
-		pt := make([]byte, len(b))
-		var froms []uint64
-		pr, pw := 0, 0
-		for _, piece := range [][]byte{b[:cut], b[cut:]} {
-			pw += copy(pt[pw:], piece)
-			from, counted, next := oldNoticeIn(pt, pr, pw)
-			if counted {
-				froms = append(froms, from)
+		for cut2 := cut; cut2 <= len(b); cut2++ {
+			pt := make([]byte, len(b))
+			var froms []uint64
+			pr, pw := 0, 0
+			for _, piece := range [][]byte{b[:cut], b[cut:cut2], b[cut2:]} {
+				pw += copy(pt[pw:], piece)
+				from, counted, next := oldNoticeIn(pt, pr, pw)
+				if counted {
+					froms = append(froms, from)
+				}
+				pr = next
 			}
-			pr = next
-		}
-		if len(froms) != 1 || froms[0] != 2 {
-			t.Fatalf("cut at %d, an old receiver counted notices from %v; want one from member 2", cut, froms)
+			if len(froms) != 1 || froms[0] != 2 {
+				t.Fatalf("cut at %d and %d, an old receiver counted notices from %v; want one from member 2", cut, cut2, froms)
+			}
 		}
 	}
 }

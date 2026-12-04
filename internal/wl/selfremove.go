@@ -257,8 +257,11 @@ func (n *node) noticesMakeQuorum(voters []uint64) bool {
 // removal. A start's replay counts against the voters at its own logged
 // removal, which may never commit: a list naming a voter the committed
 // history removed before us would count as consent and prove nothing
-// (#1006's review). The replay reaches a committed removal and fences it,
-// and a survivor answers each redial with a fresh notice.
+// (#1006's review). Once the node holds its removal's commit durably, its
+// apply reaches the removal and fences it, and a survivor answers each
+// redial with a fresh notice. A voter that logged its removal and never
+// learns the commit stays below the fence: a single survivor that refuses
+// it never sends the commit, and its list counts for nothing there (#1077).
 //
 // At the fence, an old voter X that a notice names was removed after us:
 // it was a voter at our removal, and a removed ID never comes back. The
