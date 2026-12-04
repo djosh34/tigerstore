@@ -980,3 +980,27 @@ func TestAReplayDoesNotCountANoticesList(t *testing.T) {
 		t.Fatalf("a list naming voter 7, removed before node 1 in the committed history, stopped node 1 during its replay: %v", n.stopErr)
 	}
 }
+
+// TestAFencedFollowerEndsOnALaterMembersNotice is #1075's two-voter case
+// (Opus's on #992): of old voters 1 and 2, node 1 is a follower whose
+// removal it fenced while cut off from voter 2. The cluster then added 4
+// and removed 2, and 2 left on 4's notice. Only member 4, no old voter, is
+// left to tell node 1: its notice names 1 and 2 as removed. Old voter 2,
+// removed after node 1, needs its vote no more, and counts with node 1
+// itself: node 1 ends. Ignoring the list, it stayed fenced for good.
+func TestAFencedFollowerEndsOnALaterMembersNotice(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	n.rn, n.lead = newTestRawNode(t), 2
+	n.applied = 8
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
+	if err := n.storageApply(removalApply(t, n.id)); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the follower's removal was not fenced: %v", err)
+	}
+	feed(n, &peerOut{peer: 4}, notifier(t, 4, 1, 2).noticeBytes())
+	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
+		t.Fatalf("node 1 stayed fenced after member 4's notice named old voter 2 removed: %v", err)
+	}
+}
