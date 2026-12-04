@@ -317,10 +317,25 @@ func TestAFencedRemovalEndsAfterItsOldVotersAreRemoved(t *testing.T) {
 		}
 		s.setLinks(mask)
 		s.mu.Unlock()
-		s.mu.Lock()
-		removal := two.appended + 1
-		s.mu.Unlock()
 		call(two, &pb.MemberRemoveRequest{ID: one.id})
+		// The removal's index, as the nodes applied it: node 2 answered
+		// the call once it applied the entry (#1006's re-check).
+		s.mu.Lock()
+		var removal uint64
+		for i := uint64(1); i <= s.maxLogged && removal == 0; i++ {
+			r, ok := s.log.get(i)
+			if !ok || !r.known || r.typ != raftpb.EntryConfChange {
+				continue
+			}
+			var cc raftpb.ConfChange
+			if proto.Unmarshal(s.log.bytes(r), &cc) == nil && cc.GetType() == raftpb.ConfChangeRemoveNode && cc.GetNodeId() == one.id {
+				removal = i
+			}
+		}
+		s.mu.Unlock()
+		if removal == 0 {
+			t.Fatal("no node applied node 1's removal, which node 2 answered")
+		}
 		// Node 1 fences its removal: its durable commit covers it, and it
 		// stays up, with only voter 2's notice of five. Stopped before,
 		// on a notice with no removal of its own logged, the scenario
@@ -344,9 +359,13 @@ func TestAFencedRemovalEndsAfterItsOldVotersAreRemoved(t *testing.T) {
 		}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			s.mu.Lock()
-			stopped := one.proc == nil
+			stopped, runErr := one.proc == nil, s.err
 			s.mu.Unlock()
 			if stopped {
+				// Its stop is the end only if the run's checks held.
+				if runErr != nil {
+					t.Fatalf("node 1 stopped, but the run failed: %v", runErr)
+				}
 				return
 			}
 			if time.Now().After(deadline) {

@@ -3,6 +3,7 @@ package wl
 import (
 	"crypto/tls"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -76,5 +77,35 @@ func TestANoticeListsEveryRemovedIDAcrossDials(t *testing.T) {
 	two.removed[9] = true
 	if b := two.noticeBytes(n.id); binary.LittleEndian.Uint64(b[24:]) != 1 {
 		t.Fatalf("a notice after the removed set changed started at %d, not its lowest ID", binary.LittleEndian.Uint64(b[24:]))
+	}
+}
+
+// #1006's re-check (Astra): the pages a member's notices carry, one at
+// each dial, are the sender's sorted removed set, every ID once, in
+// order, while the set is unchanged; then they start again. A page skipped,
+// repeated or cut short left out IDs a fenced member may need.
+func TestANoticeOffersEveryRemovedIDOnce(t *testing.T) {
+	var removed []uint64
+	for id := uint64(7); len(removed) < 2*noticePage+500; id += 3 {
+		removed = append(removed, id)
+	}
+	two := notifier(t, 2, removed...)
+	page := func() []uint64 {
+		b := two.noticeBytes(1)
+		ids, done := noticeRemoved(b[16:])
+		if !done {
+			t.Fatalf("a notice of %d bytes holds no whole list", len(b))
+		}
+		return ids
+	}
+	var got []uint64
+	for range 3 {
+		got = append(got, page()...)
+	}
+	if !slices.Equal(got, removed) {
+		t.Fatalf("three notices offered %d IDs, %v to %v; want the %d removed, in order, each once", len(got), got[:min(3, len(got))], got[max(0, len(got)-3):], len(removed))
+	}
+	if again := page(); len(again) != noticePage || again[0] != removed[0] {
+		t.Fatalf("the fourth notice did not start again at the lowest ID: %d IDs from %v", len(again), again[:min(1, len(again))])
 	}
 }

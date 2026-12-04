@@ -225,8 +225,11 @@ const noticePage = 1000
 // noticePages is where the next notice to each member takes up the
 // sorted removed IDs (noticeBytes), and sorted those IDs, taken when the
 // removed set last changed: a member removed that dials again gets the
-// next page, so that every removed ID reaches it within
-// ceil(len/noticePage) dials, whatever the set's size (#1006's review).
+// next page. While the set is unchanged, one sender's notices to a member
+// offer every removed ID within ceil(len/noticePage) of them, whatever
+// the set's size (#1006's review); offered, not delivered, as a cut write
+// delivers only the notice's first 16 bytes. A change to the set starts
+// the pages again (#1078), and each sender keeps its own.
 // The bound: every page goes when the removed set changes, and a member's
 // entry goes once its pages wrap; a notice goes only to a member in
 // removed, never in members nor heard, so it holds at most one entry for
