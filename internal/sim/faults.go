@@ -317,8 +317,10 @@ func (s *Sim) deposeLeader() {
 }
 
 // deposePause is how long deposeLeader's first pause holds the leader:
-// past the slowest election, a follower's election timeout of at most 19
-// ticks, 1.92 s, with room for it to grow (#982's Opus review).
+// past the slowest election, with room for it to grow. A follower's
+// election timeout is at most 19 ticks, 1.9 s, and with the vote's round
+// trips the slowest election of 64 seeds took 1.92 s (#982's Opus review
+// and re-check).
 const deposePause = 3 * Second
 
 // downFollower crashes a follower and restarts it downFor later. It
