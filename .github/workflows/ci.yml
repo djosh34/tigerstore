@@ -84,15 +84,18 @@ jobs:
           echo "LOADGEN_ETCD=$RUNNER_TEMP/etcd-v3.7.2-linux-arm64/etcd" >> "$GITHUB_ENV"
       # The simulator's tests run under -race in their own job, race-sim:
       # they took 545 s of the 600 s package timeout here. So do wl's
-      # slowest, those internal/wl/slow-tests.txt names, in test-wl-slow:
+      # slowest, those internal/wl/slow-tests*.txt name, in test-wl-slow:
       # wl took 490 to 559 s of its 600 here, and a run past it failed
-      # (#829's ci).
+      # (#829's ci). It took 550.858 to 561.906 s again, and a run of
+      # #1039's passed 600 s (ci run 46844591378): the four slowest left,
+      # 175 s of a local -race run's 554 s, went to slow-tests-2.txt, so
+      # that two minutes are left.
       # The skip applies to internal/wl alone: a test of one of those
       # names in another package runs here. check runs in test-check's
       # two parallel entries; race-test-split.py guards both partitions.
       - shell: bash
         run: |
-          slow="^($(paste -sd'|' internal/wl/slow-tests.txt))\$"
+          slow="^($(cat internal/wl/slow-tests*.txt | paste -sd'|'))\$"
           status=0
           # The guard's errors go into test.log too, as in test-check.
           if ! packages=$(python3 scripts/race-test-split.py packages 2>"$RUNNER_TEMP/test.log"); then
@@ -164,11 +167,16 @@ jobs:
           path: ${{ runner.temp }}/test.log
           retention-days: 30
 
-  # wl's slowest tests under -race, those internal/wl/slow-tests.txt
-  # names, which test skips: about half of wl's time there (#829's ci).
+  # wl's slowest tests under -race, those internal/wl/slow-tests*.txt
+  # name, which test skips: about half of wl's time there (#829's ci).
   # A name that no longer names a test fails the job, so that none is
-  # left out of both.
+  # left out of both. Each list is a job of its own: with #1038's and
+  # #1039's floods one list came to some 770 s of its 13 minutes.
   test-wl-slow:
+    strategy:
+      fail-fast: false
+      matrix:
+        list: [slow-tests.txt, slow-tests-2.txt]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -179,16 +187,23 @@ jobs:
       # The list must be test names, each a test of internal/wl: a name
       # that no longer is one fails here, before the tests run.
       - shell: bash
+        env:
+          LIST: internal/wl/${{ matrix.list }}
         run: |
-          if grep -vqxE 'Test[A-Za-z0-9_]+' internal/wl/slow-tests.txt; then
-            echo "internal/wl/slow-tests.txt holds a line that is not a test name:"
-            grep -vnxE 'Test[A-Za-z0-9_]+' internal/wl/slow-tests.txt
+          if grep -vqxE 'Test[A-Za-z0-9_]+' "$LIST"; then
+            echo "$LIST holds a line that is not a test name:"
+            grep -vnxE 'Test[A-Za-z0-9_]+' "$LIST"
             exit 1
           fi
-          slow="^($(paste -sd'|' internal/wl/slow-tests.txt))\$"
+          if [ -n "$(cat internal/wl/slow-tests*.txt | sort | uniq -d)" ]; then
+            echo "a test is in more than one of internal/wl/slow-tests*.txt:"
+            cat internal/wl/slow-tests*.txt | sort | uniq -d
+            exit 1
+          fi
+          slow="^($(paste -sd'|' "$LIST"))\$"
           listed=$(go test -list "$slow" ./internal/wl)
-          if ! diff <(sort -u internal/wl/slow-tests.txt) <(printf '%s\n' "$listed" | grep '^Test' | sort -u); then
-            echo "internal/wl/slow-tests.txt (<) and the tests of internal/wl it names (>) differ"
+          if ! diff <(sort -u "$LIST") <(printf '%s\n' "$listed" | grep '^Test' | sort -u); then
+            echo "$LIST (<) and the tests of internal/wl it names (>) differ"
             exit 1
           fi
           # 13 minutes, past go's 10: a test's own deadline, such as
@@ -203,7 +218,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: test-wl-slow-log
+          name: test-wl-slow-${{ matrix.list }}-log
           path: ${{ runner.temp }}/test.log
           retention-days: 30
 

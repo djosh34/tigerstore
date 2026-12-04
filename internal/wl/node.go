@@ -75,6 +75,9 @@ type node struct {
 	// its Raft would drop them (confBlocked): followers' proposals, and
 	// its own clients' requests.
 	confHold confHold
+	// promoteWaits are the promotions the leader holds until it has
+	// applied what was committed when each came (releasePromotions).
+	promoteWaits []heldPromote
 	// selfRemoval fences a removing leader's exit under the old voters.
 	selfRemoval selfRemoval
 	// heldApplies are the applies testHoldApply holds, in order.
@@ -210,6 +213,18 @@ type node struct {
 	fwdSeq     uint64
 	// proposed are the batches proposed and not yet timed out, in order.
 	proposed []proposal
+	// capHeld is the tables' growth held for the writes admitted and not
+	// yet applied or failed (keycap.go), and capKeys their new keys:
+	// capBatch for the open batch's, capHolds for each batch proposed, in
+	// order.
+	capHeld    int64
+	capKeys    int64
+	capPushes  int64
+	capCreates int64
+	capDirs    int64
+	capExtra   int64
+	capBatch   capHold
+	capHolds   []capHold
 
 	// confState is the membership as of the applied index.
 	confState *pb.ConfState
@@ -260,6 +275,13 @@ type node struct {
 	// corrupt say whether one of those types is raised.
 	alarms           []alarm
 	noSpace, corrupt bool
+	// ahead are the NOSPACE alarms raised ahead whose entries this node
+	// applied (tablesalarm.go).
+	ahead []aheadAlarm
+	// seedLineAt is seedLine's line for the bootstrap's members and the
+	// followers seedLineOf holds, zero for none found yet.
+	seedLineAt int64
+	seedLineOf [2]int
 	// quota is --quota-backend-bytes, -1 for none; noSpaceAsked is the
 	// applied index when the node last proposed its NOSPACE alarm.
 	quota        int64
@@ -327,6 +349,16 @@ type node struct {
 	// replayVoters are the voters at the node's own removal that its
 	// log's tail holds, if any (replayEnd).
 	replayVoters []uint64
+	// linePinned is Config.TablesLine, 0 for the quarter (tablesLine).
+	linePinned int64
+	// backlog are the entries appended and not yet applied whose batches
+	// hold puts, in order, and backlogPuts their puts (inflight.go).
+	backlog     []backlogEnt
+	backlogPuts int64
+	backlogSure int64
+	// recoveredCommit is the commit index the start recovered: the
+	// applies up to it replay the log (checkTables).
+	recoveredCommit uint64
 	// notDurable are Raft's applies that wait for the durable commit, in
 	// order (waitsForDurable).
 	notDurable []heldApply
@@ -349,6 +381,8 @@ type node struct {
 	appendPledged  int64
 	appendLast     uint64
 	appendLastTerm uint64
+	// sharePinned is Config.tablesShare, 0 for tablesShare's own.
+	sharePinned int64
 	// oldPeerWire makes the node act as a release before the refusal frame
 	// on the wire (refusal.go): a test's mixed cluster.
 	oldPeerWire bool
@@ -528,9 +562,29 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.lagRefuses(kTxn, msg) {
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals)
+			return nil
+		}
 		if !n.quotaLeft(kTxn, msg) {
 			n.refuseNoSpace(c, s)
 			return nil
+		}
+		h, refuse := n.keyCapRefuses(kTxn, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
+		if n.tablesFull(&h) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h) {
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals)
+			return nil
+		}
+		if f := testAdmit.Load(); f != nil {
+			(*f)(n, kTxn, msg)
 		}
 		if n.ringRefuses(c, s, msg) {
 			return nil
@@ -538,6 +592,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(kTxn, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addTxn(mkHandle(c, s.id), s, msg)
+		n.holdCap(h)
 	case kPut, kDel, kCompact, kLeaseGrant, kLeaseRevoke:
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
@@ -546,8 +601,25 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.reject(c, s, err)
 			return nil
 		}
+		if n.lagRefuses(s.kind, msg) {
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals)
+			return nil
+		}
 		if !n.quotaLeft(s.kind, msg) {
 			n.refuseNoSpace(c, s)
+			return nil
+		}
+		h, refuse := n.keyCapRefuses(s.kind, msg)
+		if refuse {
+			n.refuseKeyCap(c, s)
+			return nil
+		}
+		if n.tablesFull(&h) {
+			n.refuseTables(c, s)
+			return nil
+		}
+		if n.tooManyInFlight(h) {
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {
@@ -559,6 +631,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		n.batchApart(s.kind, msg, n.writeBytes(c, s, msg))
 		n.addCaller(c, s)
 		n.addOp(mkHandle(c, s.id), s.kind, msg)
+		n.holdCap(h)
 	case kLeaseKeepAlive:
 		n.leaseKeepAlive(c, s, msg)
 	case kLeaseTTL:

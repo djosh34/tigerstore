@@ -58,7 +58,9 @@ func TestARemovedLeaderReplaysItsRemovalBehindTheFence(t *testing.T) {
 			if t.Failed() {
 				explainSim(t, cfg, s)
 			}
-			s.shutdown()
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
 		}()
 		lead, survivor := s.nodes[0], s.nodes[1]
 		survivor.inactive = true

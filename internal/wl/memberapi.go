@@ -10,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
@@ -27,13 +29,33 @@ type memberReq struct {
 	at   time.Time
 }
 
+// heldPromote is a client's promotion that came at at, which the leader
+// holds until it has applied to commit, its commit index then, or which
+// waits for a leader (leaderless) since the node's Raft stepped down.
+type heldPromote struct {
+	h          handle
+	msg        []byte
+	at         time.Time
+	commit     uint64
+	leaderless bool
+}
+
 var (
 	errBadURLs          = requestErr(codeInvalidArgument, "etcdserver: given member URLs are invalid")
 	errNotEnoughStarted = requestErr(codeFailedPrecondition, "etcdserver: re-configuration failed due to not enough started members")
 	errLearnerNotReady  = requestErr(codeFailedPrecondition, "etcdserver: can only promote a learner member which is in sync with leader")
 	errNotLeader        = requestErr(codeFailedPrecondition, "etcdserver: not leader")
 	errLearner          = requestErr(codeFailedPrecondition, "etcdserver: rpc not supported for learner")
+	// errTimeoutWaitApplied is etcd's ErrTimeoutWaitAppliedIndex, and
+	// errNoLeader its ErrNoLeader, what its waitLeader answers when no
+	// leader comes in time.
+	errTimeoutWaitApplied = &requestError{code: codeUnavailable, msg: "etcdserver: request timed out, waiting for the applied index took too long"}
+	errNoLeader           = &requestError{code: codeUnavailable, msg: "etcdserver: no leader"}
 )
+
+// applyTimeout is how long the leader waits for its applies before it
+// checks a promotion: etcd's (isLearnerReady's waitAppliedIndex).
+const applyTimeout = time.Second
 
 // learnerReady is how far a learner's log must have come, of the
 // leader's, before it is promoted: etcd's 90%.
@@ -42,6 +64,14 @@ const learnerReady = 0.9
 // memberRequest takes a MemberAdd, MemberRemove, MemberUpdate or
 // MemberPromote.
 func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
+	return n.memberRequestOf(c, s, msg, n.now, false)
+}
+
+// memberRequestOf takes a membership change that came at at, again if it
+// was held (releasePromotions, releaseConfChanges). A promotion that
+// waited for the leader's applies once (waited) does not wait again: as
+// etcd's isLearnerReady, it waits for what was committed when it came.
+func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, waited bool) error {
 	var id uint64
 	var urls []string
 	learner := false
@@ -81,26 +111,41 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 			err = n.budgetKeeps(len(n.members) + 1)
 		}
 	case kMemberUpdate:
+		// As etcd's, a member this node has not applied yet is not
+		// refused here: the change is checked as it applies, in the log's
+		// order (checkConfChange, #972).
 		cc.Type = pb.ConfChangeUpdateNode.Enum()
-		if err = checkURLs(urls); err == nil && n.memberAt(id) < 0 {
-			err = errMemberMissing
-		}
+		err = checkURLs(urls)
 	case kMemberRemove:
-		// As etcd's, a member the list does not hold is refused before
-		// anything is proposed: Raft would drop the change while another
-		// is pending, and the client would wait for nothing.
+		// As etcd's mayRemoveMember: only a learner the node knows skips
+		// the strict check, and a member it has not applied yet is not
+		// refused (#972).
 		cc.Type = pb.ConfChangeRemoveNode.Enum()
-		switch i := n.memberAt(id); {
-		case i < 0:
-			err = errMemberMissing
-		case !n.members[i].learner:
+		if i := n.memberAt(id); i < 0 || !n.members[i].learner {
 			err = n.readyToRemove(id)
 		}
 	case kMemberPromote:
 		cc.Type = pb.ConfChangeAddNode.Enum()
+		// As etcd's isLearnerReady, the leader first applies what was
+		// committed when the promotion came, a learner's add a follower
+		// answered among it, then runs the whole check (#974's ruling).
+		if st := n.rn.BasicStatus(); !waited && st.RaftState == raft.StateLeader && n.applied < st.GetCommit() {
+			n.promoteWaits = append(n.promoteWaits, heldPromote{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, commit: st.GetCommit()})
+			if f := testPromoteHeld.Load(); f != nil {
+				(*f)(n)
+			}
+			return nil
+		}
 		err = n.readyToPromote(id)
+		if errors.Is(err, errNotLeader) && waited && n.rn.BasicStatus().Lead == 0 {
+			// A promotion held behind another change when the leader
+			// stepped down for an election waits for a leader too
+			// (releasePromotions, #974's Opus re-check).
+			n.promoteWaits = append(n.promoteWaits, heldPromote{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, leaderless: true})
+			return nil
+		}
 		if errors.Is(err, errNotLeader) {
-			return n.forwardPromote(c, s, msg)
+			return n.forwardPromote(c, s, msg, at)
 		}
 		if re, ok := errors.AsType[*requestError](err); ok && n.prom != nil {
 			n.prom.LearnerPromoteFailures.WithLabelValues(re.msg).Inc()
@@ -115,7 +160,9 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 		return nil
 	}
 	if n.confBlocked() {
-		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: n.now})
+		// A promotion here passed its checks, its one wait for the
+		// leader's applies among them, whether it took any time or not.
+		n.confHold.reqs = append(n.confHold.reqs, heldMember{h: mkHandle(c, s.id), msg: bytes.Clone(msg), at: at, waited: waited || s.kind == kMemberPromote})
 		return nil
 	}
 	n.confHold.stepped = n.leading()
@@ -132,7 +179,7 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 	if n.memberReqs == nil {
 		n.memberReqs = map[uint64]memberReq{}
 	}
-	n.memberReqs[n.memberSeq] = memberReq{h: mkHandle(c, s.id), kind: s.kind, id: mem.id, at: n.now}
+	n.memberReqs[n.memberSeq] = memberReq{h: mkHandle(c, s.id), kind: s.kind, id: mem.id, at: at}
 	return nil
 }
 
@@ -277,13 +324,18 @@ func (n *node) checkMoves() {
 // forwardPromote has the leader promote a learner, as etcd's follower
 // forwards a promotion: only the leader knows how far the learner is. It
 // sends the promotion over the peer link (side.go's forwardPromote), and
-// answers with the leader's answer.
-func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
+// answers with the leader's answer. As etcd's PromoteMember bounds its
+// wait for a leader and the forward together, the forward's deadline
+// counts from the promotion's arrival at (#974's Opus re-check).
+func (n *node) forwardPromote(c *client, s *stream, msg []byte, at time.Time) error {
 	if f := testAdmit.Load(); f != nil {
 		(*f)(n, s.kind, msg)
 	}
+	// The leader Raft knows now: in the turn Raft steps down, the node's
+	// lead still names the node (#974's review).
+	lead := n.rn.BasicStatus().Lead
 	addr := ""
-	if i := n.memberAt(n.lead); i >= 0 {
+	if i := n.memberAt(lead); i >= 0 && lead != n.id {
 		addr = n.members[i].peerAddr()
 	}
 	// Over peer TLS that checks no certificate, the caller's token could
@@ -294,14 +346,20 @@ func (n *node) forwardPromote(c *client, s *stream, msg []byte) error {
 		return nil
 	}
 	h := mkHandle(c, s.id)
-	n.sideCalls[h] = n.shell.forwardPromote(h, n.lead, addr, bytes.Clone(msg))
+	n.sideCalls[h] = n.shell.forwardPromote(h, lead, addr, bytes.Clone(msg), at.Add(forwardTimeout))
 	return nil
 }
 
-// readyToRemove is etcd's strict check before a voter is removed: the
-// other voters started must make a quorum of those left.
+// readyToRemove is etcd's strict check before a voter is removed
+// (IsReadyToRemoveVotingMember): the other voters started must make a
+// quorum of those left. A member this node has not applied yet leaves
+// every voter it knows.
 func (n *node) readyToRemove(id uint64) error {
-	if n.started(id) < (n.voters()-1)/2+1 {
+	left := n.voters()
+	if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
+		left--
+	}
+	if n.started(id) < left/2+1 {
 		return errNotEnoughStarted
 	}
 	return nil
@@ -311,6 +369,16 @@ func (n *node) readyToRemove(id uint64) error {
 // to the leader's and that one more voter keeps a quorum started. Only
 // the leader knows how far the learner is.
 func (n *node) readyToPromote(id uint64) error {
+	// A follower asks the leader first, as etcd's does: it may not have
+	// applied the learner's add yet (#972). The role and the progress come
+	// from one status of Raft's, as etcd's isLearnerReady takes them: in
+	// the turn Raft steps down, the node's lead still names the node, and
+	// a follower's Raft has no progress, so every Match would read 0
+	// (#974's review).
+	st := n.rn.Status()
+	if st.RaftState != raft.StateLeader || st.Progress == nil {
+		return errNotLeader
+	}
 	i := n.memberAt(id)
 	if i < 0 {
 		return errMemberMissing
@@ -318,11 +386,11 @@ func (n *node) readyToPromote(id uint64) error {
 	if !n.members[i].learner {
 		return errNotLearner
 	}
-	if !n.leading() {
-		return errNotLeader
+	learner, ok := st.Progress[id]
+	if !ok {
+		return errMemberMissing
 	}
-	st := n.rn.Status()
-	if float64(st.Progress[id].Match) < learnerReady*float64(st.Progress[n.id].Match) {
+	if float64(learner.Match) < learnerReady*float64(st.Progress[n.id].Match) {
 		return errLearnerNotReady
 	}
 	// As etcd's IsReadyToPromoteMember, the learner counts as started.
@@ -381,6 +449,63 @@ func (n *node) expireMemberRequests() {
 		}
 	}
 }
+
+// releasePromotions runs again each promotion held once the leader has
+// applied to the commit index it waited for, or once its Raft no longer
+// leads and knows the leader: the whole check, the leadership first. A
+// node whose Raft knows no leader, as in an election, keeps it until one
+// is known, as etcd's PromoteMember waits for a leader to forward it to
+// (waitLeader, #974's ruling).
+func (n *node) releasePromotions() error {
+	waits := n.promoteWaits
+	n.promoteWaits = nil
+	st := n.rn.BasicStatus()
+	leads := st.RaftState == raft.StateLeader
+	for i := range waits {
+		w := &waits[i]
+		w.leaderless = !leads && st.Lead == 0
+		if leads && n.applied < w.commit || w.leaderless {
+			n.promoteWaits = append(n.promoteWaits, *w)
+			continue
+		}
+		if c, s := n.clientOf(w.h); c != nil {
+			if err := n.memberRequestOf(c, s, w.msg, w.at, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// expirePromotions answers the promotions held too long, both counted
+// from when each came: one held for the leader's applies after
+// applyTimeout with etcd's answer, which etcd's leader counts as a failed
+// promotion, and one waiting for a leader after requestTimeout with
+// etcd's "no leader" (#974's ruling).
+func (n *node) expirePromotions() {
+	k := 0
+	for _, w := range n.promoteWaits {
+		switch waited := n.now.Sub(w.at); {
+		case w.leaderless && waited >= requestTimeout:
+			n.replyErrorH(w.h, errNoLeader.code, errNoLeader.msg)
+			continue
+		case !w.leaderless && waited >= applyTimeout:
+			if n.prom != nil {
+				n.prom.LearnerPromoteFailures.WithLabelValues(errTimeoutWaitApplied.msg).Inc()
+			}
+			n.replyErrorH(w.h, errTimeoutWaitApplied.code, errTimeoutWaitApplied.msg)
+			continue
+		}
+		n.promoteWaits[k] = w
+		k++
+	}
+	clear(n.promoteWaits[k:])
+	n.promoteWaits = n.promoteWaits[:k]
+}
+
+// testPromoteHeld, if set, sees each promotion a leader holds until it has
+// applied to its commit index.
+var testPromoteHeld atomic.Pointer[func(n *node)]
 
 // learnerServes reports whether a learner serves a request of kind:
 // etcd's learners serve only Status, MemberList and serializable ranges,
