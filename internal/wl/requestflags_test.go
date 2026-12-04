@@ -128,11 +128,13 @@ func TestAWatchSplitsFragmentsAtEtcdsLimit(t *testing.T) {
 	}
 }
 
-// #968's review (Astra 2, Opus 7): an explicit 0 acts as etcd's does.
-// --max-txn-ops 0 refuses a Txn of one operation, and --max-request-bytes
-// 0 refuses every write as too large; a read is still served. Taken as
-// etcd's default, both were let in.
-func TestExplicitZeroRequestFlagsActAsEtcds(t *testing.T) {
+// #968's review (Astra 2, Opus 7): an explicit 0 is taken as it is.
+// --max-txn-ops 0 refuses a Txn of one operation, as etcd does, and
+// --max-request-bytes 0 refuses every client write as too large, as
+// etcd's check does; taken as etcd's default, both were let in. Unlike
+// etcd, which at that 0 fails its own member announcement and serves no
+// client, the node serves reads (README's differences; #968's re-check).
+func TestExplicitZeroRequestFlags(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		set      func(*Config)
@@ -182,7 +184,12 @@ func TestExplicitZeroRequestFlagsActAsEtcds(t *testing.T) {
 //     on that of a range past replyRoom (bigrange.go).
 func TestTheFlagsActAtALowLimit(t *testing.T) {
 	const limit = 64 << 10
+	loopOf := watchLoops(t)
+	// The least budget: a connection's share is below a range of 2.4 MB,
+	// which goes in pieces (bigrange.go); one of 0.8 MB is read at once.
+	budget := leastBudget(startFollowers(1, false))
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.budget = budget
 		tc.config = func(c *Config) { c.MaxRequestBytes = limit }
 	})
 	c := tc.client(t)
@@ -233,13 +240,23 @@ func TestTheFlagsActAtALowLimit(t *testing.T) {
 	})
 	t.Run("range stream", func(t *testing.T) {
 		kv := etcdpb.NewKVClient(c.ActiveConnection())
-		for _, keys := range []int{40, 120} { // 0.8 MB, read at once; 2.4 MB, past replyRoom
+		bigs := func() uint64 {
+			l := loopOf(tc.ids[0])
+			got := make(chan uint64, 1)
+			l.post(func() error {
+				got <- l.n.stats.bigRanges
+				return nil
+			})
+			return <-got
+		}
+		for _, keys := range []int{40, 120} { // 0.8 MB, read at once; 2.4 MB, in pieces
 			prefix := fmt.Sprintf("/rs%d/", keys)
 			for i := range keys {
 				if _, err := c.Put(ctx, fmt.Sprintf("%s%03d", prefix, i), strings.Repeat("v", 20<<10)); err != nil {
 					t.Fatal(err)
 				}
 			}
+			before := bigs()
 			st, err := kv.RangeStream(ctx, &etcdpb.RangeRequest{Key: []byte(prefix), RangeEnd: []byte(prefix[:len(prefix)-1] + "0")})
 			if err != nil {
 				t.Fatal(err)
@@ -254,6 +271,9 @@ func TestTheFlagsActAtALowLimit(t *testing.T) {
 					t.Fatal(err)
 				}
 				chunks = append(chunks, len(resp.RangeResponse.Kvs))
+			}
+			if inPieces := bigs() > before; inPieces != (keys == 120) {
+				t.Fatalf("a RangeStream of %d keys of 20 KiB went in pieces: %v; want it in pieces only past the connection's share", keys, inPieces)
 			}
 			// 10 keys of 20 KiB pass twice 64 KiB: the next chunk halves.
 			if len(chunks) < 2 || chunks[0] != 10 || chunks[1] != 5 {
@@ -286,5 +306,21 @@ func TestAMemberUpdatePastALowLimitIsTaken(t *testing.T) {
 	}
 	if _, err := c.Put(ctx, "/big", strings.Repeat("v", limit)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
 		t.Fatalf("a put past the limit: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// #968's re-check (Opus 3): wl's own Config check bounds MaxTxnOps at
+// MaxTxnOpsCeiling, for a caller other than cmd/tigerstore, and takes the
+// ceiling itself.
+func TestTheConfigBoundsTheTxnLimit(t *testing.T) {
+	at := startConfig([]Member{{ID: 1}}, false, 0)
+	at.MaxTxnOps = MaxTxnOpsCeiling
+	if err := at.check(); err != nil {
+		t.Fatalf("a Txn limit at the ceiling: %v", err)
+	}
+	past := startConfig([]Member{{ID: 1}}, false, 0)
+	past.MaxTxnOps = MaxTxnOpsCeiling + 1
+	if err := past.check(); !errors.Is(err, errConfig) {
+		t.Fatalf("a Txn limit of %d: %v; want a configuration error", past.MaxTxnOps, err)
 	}
 }

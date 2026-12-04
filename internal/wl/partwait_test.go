@@ -234,3 +234,39 @@ func TestPartTail(t *testing.T) {
 		t.Errorf("a message declared at a limit of %d bytes: partTail = %d, want its 5 bytes kept", low, got)
 	}
 }
+
+// #968's re-check (Astra 6): with --max-request-bytes 64 KiB, a Put in
+// parts that declares 600 KiB, past the limit and gRPC's 512 KiB but within
+// etcd's default, does not wait for room when the read half is full: it
+// is refused, as one past the limit is (waitsForRoom with the node's
+// limit, not maxMsg).
+func TestAPartPastALowLimitDoesNotWait(t *testing.T) {
+	n, a, _, _, feed, _ := partNode(t)
+	n.maxRequest, n.limitsSet = 64<<10, true
+	var buf, hb bytes.Buffer
+	fr := http2.NewFramer(&buf, nil)
+	enc := hpack.NewEncoder(&hb)
+	for _, f := range []hpack.HeaderField{
+		{Name: ":method", Value: "POST"},
+		{Name: ":scheme", Value: "https"},
+		{Name: ":path", Value: "/etcdserverpb.KV/Put"},
+		{Name: ":authority", Value: "localhost"},
+		{Name: "content-type", Value: "application/grpc"},
+		{Name: "te", Value: "trailers"},
+	} {
+		if err := enc.WriteField(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: hb.Bytes(), EndHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	p := binary.BigEndian.AppendUint32([]byte{0}, 600<<10)
+	if err := fr.WriteData(1, false, append(p, make([]byte, part-len(p))...)); err != nil {
+		t.Fatal(err)
+	}
+	feed(a, buf.Bytes())
+	if a.roomNeed != 0 || len(n.waiting) != 0 {
+		t.Fatalf("a Put of 600 KiB in parts, past a limit of %d bytes with the read half full: waits for %d bytes, %d waiting; want it not waiting", n.msgLimit(), a.roomNeed, len(n.waiting))
+	}
+}
