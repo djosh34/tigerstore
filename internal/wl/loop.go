@@ -29,6 +29,9 @@ type peerOut struct {
 	sock
 	peer uint64
 	beat bool // the connection of heartbeats and votes (beatMark)
+	// noticed is set once the removal notice it read counted
+	// (removalNotice), while the IDs it carries come in.
+	noticed bool
 	// appSince is when the first append sent since the peer last
 	// answered one went out, or the last answer if appends sent before
 	// it are still unanswered (noteLanes); zero while none waits
@@ -931,8 +934,7 @@ func (l *loop) takeHandoffs() {
 			// sender counts it as itself, not as the member it dialed.
 			if !n.mayPeer(h.peer) || h.to != n.id {
 				if n.removed[h.peer] {
-					notice := binary.LittleEndian.AppendUint64(nil, removedNotice)
-					h.pre.put(binary.LittleEndian.AppendUint64(notice, n.id))
+					n.putNotice(h.pre, h.peer)
 					_, _ = h.pre.flush()
 				} else {
 					l.logger.Printf("refused a peer connection from %x meant for member %x", h.peer, h.to)
@@ -1119,16 +1121,7 @@ func (l *loop) input(idx int, hup bool) {
 		case *peerIn:
 			err = n.peerFrames(v)
 		case *peerOut:
-			// Nothing comes back on an outgoing peer connection but the
-			// notice that this node was removed, which names the member
-			// that sent it.
-			if s.pw-s.pr < 16 {
-				break
-			}
-			if binary.LittleEndian.Uint64(s.pt[s.pr:]) == removedNotice {
-				n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
-			}
-			s.pr = s.pw
+			n.noticeIn(v)
 		}
 	}
 	if err != nil {

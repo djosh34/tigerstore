@@ -825,6 +825,8 @@ func (s *Sim) callWL(p *proc, req proto.Message, ctx context.Context) (proto.Mes
 		return pb.NewMaintenanceClient(conn).Alarm(ctx, r)
 	case *pb.AuthUserAddRequest:
 		return pb.NewAuthClient(conn).UserAdd(ctx, r)
+	case *pb.MoveLeaderRequest:
+		return pb.NewMaintenanceClient(conn).MoveLeader(ctx, r)
 	case *pb.LeaseKeepAliveRequest:
 		ka, err := pb.NewLeaseClient(conn).LeaseKeepAlive(ctx)
 		if err != nil {

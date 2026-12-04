@@ -825,3 +825,192 @@ func TestAReplayStopsOnTheNoticesOfAQuorum(t *testing.T) {
 		t.Fatal("the notice of voter 2, which applied node 1's removal, did not stop node 1 before its replay reached it")
 	}
 }
+
+// fencedOfFive is node 1, the leader of old voters 1 to 5, with its own
+// removal fenced.
+func fencedOfFive(t *testing.T) *node {
+	t.Helper()
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = append(n.members, member{id: 4}, member{id: 5})
+	n.rn, n.lead = newTestRawNode(t), n.id
+	if err := n.storageApply(removalApply(t, n.id)); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced: %v", err)
+	}
+	return n
+}
+
+// notifier is member id, which applied the removal of removed.
+func notifier(t *testing.T, id uint64, removed ...uint64) *node {
+	t.Helper()
+	m, _ := testNode(t)
+	m.id, m.removed = id, map[uint64]bool{}
+	for _, r := range removed {
+		m.removed[r] = true
+	}
+	return m
+}
+
+// feed hands node n the bytes b on outgoing peer connection v, in pieces
+// cut at the offsets cuts, as reads may take them.
+func feed(n *node, v *peerOut, b []byte, cuts ...int) {
+	if v.pt == nil {
+		v.pt = make([]byte, 1<<16)
+	}
+	at := 0
+	for _, c := range append(cuts, len(b)) {
+		v.pw += copy(v.pt[v.pw:], b[at:c])
+		at = c
+		n.noticeIn(v)
+	}
+}
+
+// TestAFencedRemovalEndsOnANoticeOfItsOldVotersRemoval is #994: of five
+// voters, node 1's removal commits while it is cut off from 3, 4 and 5,
+// and the cluster then removes those too. Only voter 2 is left to send its
+// notice, and a quorum of the five old voters' own notices never comes.
+// Voter 2's notice names 3, 4 and 5 as removed: removed after node 1, they
+// need its vote no more, and count with voter 2 and node 1 itself. Node 1
+// ends, with no timeout.
+func TestAFencedRemovalEndsOnANoticeOfItsOldVotersRemoval(t *testing.T) {
+	n := fencedOfFive(t)
+	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes(1)
+	feed(n, &peerOut{peer: 2}, b, 16, 30)
+	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
+		t.Fatalf("node 1 stayed fenced after voter 2's notice named old voters 3, 4 and 5 removed: %v", err)
+	}
+}
+
+// TestANoticeCountsNoMoreThanItProves checks the IDs a notice names: one
+// removed before node 1's removal (6, no voter then), one never a member
+// (9), node 1 itself, and the sender again prove no other old voter's
+// consent: voter 2's notice and node 1's own make 2 of 5. A notice that
+// names old voter 3 removed makes 3.
+func TestANoticeCountsNoMoreThanItProves(t *testing.T) {
+	n := fencedOfFive(t)
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 6, 9, 1, 2).noticeBytes(1))
+	if n.selfRemoval.ready {
+		t.Fatal("IDs that were no other old voter at node 1's removal counted toward its quorum")
+	}
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3).noticeBytes(1))
+	if !n.selfRemoval.ready {
+		t.Fatal("voter 3's removal, voter 2's notice and node 1's own did not make a quorum of 5")
+	}
+}
+
+// TestANoticeWithoutItsListCountsAsBefore checks a notice from a member
+// from before #994: its 16 bytes, then the connection closes. It counts
+// for its sender as soon as they are in, as before; the list it never
+// sends is not waited for.
+func TestANoticeWithoutItsListCountsAsBefore(t *testing.T) {
+	n := fencedOfFive(t)
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3, 4).noticeBytes(1)[:16], 8)
+	if !n.selfRemoval.notices[2] || n.selfRemoval.notices[3] || n.selfRemoval.ready {
+		t.Fatalf("a notice without its list counted as %v", n.selfRemoval.notices)
+	}
+	feed(n, &peerOut{peer: 3}, notifier(t, 3).noticeBytes(1)[:16])
+	if !n.selfRemoval.ready {
+		t.Fatal("two old voters' notices without lists and node 1's own did not make a quorum of 5")
+	}
+}
+
+// oldNoticeIn is how a node from before #994 (#957's) reads its outgoing
+// peer connection, kept to check what it makes of the extended notice: it
+// returns the sender of the notice it counts, if any, and where it leaves
+// its read position.
+func oldNoticeIn(pt []byte, pr, pw int) (from uint64, counted bool, next int) {
+	if pw-pr < 16 {
+		return 0, false, pr
+	}
+	if binary.LittleEndian.Uint64(pt[pr:]) == removedNotice {
+		from, counted = binary.LittleEndian.Uint64(pt[pr+8:]), true
+	}
+	return from, counted, pw
+}
+
+// TestAnOldReceiverReadsTheExtendedNoticeAsBefore feeds a node from before
+// #994 the extended notice, in two pieces and in three, cut at every
+// byte: it counts exactly one notice, from its sender, whatever the cuts,
+// and drops the list. Its first 16 bytes are the old notice. A piece that
+// starts at byte 16 starts with the count, which never reads as the
+// notice: it is at most noticeMaxRemoved. One that starts elsewhere reads
+// its first word across the count and IDs, which reads as the notice only
+// if an ID's bytes make the magic, as none here do.
+func TestAnOldReceiverReadsTheExtendedNoticeAsBefore(t *testing.T) {
+	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes(1)
+	if len(b) != 16+8+4*8 || binary.LittleEndian.Uint64(b[16:]) != 4 || binary.LittleEndian.Uint64(b[24:]) != 1 {
+		t.Fatalf("the notice of member 2 with 4 removed is %x", b)
+	}
+	// In two pieces and in three, cut at every pair of bytes: the old
+	// reader takes 16 bytes, drops what else is in, and reads the next
+	// piece's first word, a count or list IDs, as a notice only if it is
+	// the magic, which a count (at most noticeMaxRemoved) never is, nor an
+	// ID here.
+	for cut := 0; cut <= len(b); cut++ {
+		for cut2 := cut; cut2 <= len(b); cut2++ {
+			pt := make([]byte, len(b))
+			var froms []uint64
+			pr, pw := 0, 0
+			for _, piece := range [][]byte{b[:cut], b[cut:cut2], b[cut2:]} {
+				pw += copy(pt[pw:], piece)
+				from, counted, next := oldNoticeIn(pt, pr, pw)
+				if counted {
+					froms = append(froms, from)
+				}
+				pr = next
+			}
+			if len(froms) != 1 || froms[0] != 2 {
+				t.Fatalf("cut at %d and %d, an old receiver counted notices from %v; want one from member 2", cut, cut2, froms)
+			}
+		}
+	}
+}
+
+// TestAReplayDoesNotCountANoticesList is #1006's review: voters 1, 2, 3, 4
+// and 7. Node 1 logged its own removal and crashed before replicating it;
+// the cluster then removed 7, and node 1 at another index, under voters 1
+// to 4. Node 1 restarts with replay voters {1, 2, 3, 4, 7} from its
+// logged removal, which never commits. Voter 2's notice lists 1 and 7: 7
+// was removed before node 1 in the committed history, so it proves no
+// consent. Counted, node 1 stopped on 3 of 5, while voter 3, with the
+// longer tail and not the commit, still needed its vote. Only a fenced
+// removal counts a list.
+func TestAReplayDoesNotCountANoticesList(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 7}}, 9)
+	logEntries(t, n, memberChange(t, 10, pb.ConfChangeRemoveNode, n.id))
+	if index, voters, _ := n.pendingRemoval(); index != 10 || len(voters) != 5 {
+		t.Fatalf("the pending removal is at %d with voters %v, want node 1's own at 10 with voters 1, 2, 3, 4 and 7", index, voters)
+	}
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 1, 7).noticeBytes(1))
+	// The replay's next apply looks at the notices kept again, the list's
+	// among them if it counted.
+	n.stopOnNotices()
+	if n.stopErr != nil {
+		t.Fatalf("a list naming voter 7, removed before node 1 in the committed history, stopped node 1 during its replay: %v", n.stopErr)
+	}
+}
+
+// TestAFencedFollowerEndsOnALaterMembersNotice is #1075's two-voter case
+// (Opus's on #992): of old voters 1 and 2, node 1 is a follower whose
+// removal it fenced while cut off from voter 2. The cluster then added 4
+// and removed 2, and 2 left on 4's notice. Only member 4, no old voter, is
+// left to tell node 1: its notice names 1 and 2 as removed. Old voter 2,
+// removed after node 1, needs its vote no more, and counts with node 1
+// itself: node 1 ends. Ignoring the list, it stayed fenced for good.
+func TestAFencedFollowerEndsOnALaterMembersNotice(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	n.rn, n.lead = newTestRawNode(t), 2
+	n.applied = 8
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
+	if err := n.storageApply(removalApply(t, n.id)); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the follower's removal was not fenced: %v", err)
+	}
+	feed(n, &peerOut{peer: 4}, notifier(t, 4, 1, 2).noticeBytes(1))
+	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
+		t.Fatalf("node 1 stayed fenced after member 4's notice named old voter 2 removed: %v", err)
+	}
+}

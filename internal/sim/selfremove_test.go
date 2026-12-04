@@ -239,3 +239,138 @@ func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
 		}
 	})
 }
+
+// TestAFencedRemovalEndsAfterItsOldVotersAreRemoved is #994: of five
+// voters, node 1 is cut off from nodes 3, 4 and 5 and removed through node
+// 2, which leads; the cluster then removes 3, 4 and 5 too. Node 1 fences
+// its removal until a quorum of the five old voters has noticed, and only
+// node 2 is left to tell it: node 2's notice names 3, 4 and 5 as removed,
+// after node 1, and they count. Node 1 must stop. Before, it waited for
+// their own notices for good.
+func TestAFencedRemovalEndsAfterItsOldVotersAreRemoved(t *testing.T) {
+	if simrun.Drive(t, 994) {
+		return
+	}
+	simrun.Bubble(t, func(t *testing.T) {
+		cfg := DefaultConfig(994)
+		cfg.Nodes = 5
+		cfg.Membership = true // the removed nodes stop as members do
+		cfg.Faults = Faults{}
+		s, err := newSim(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if t.Failed() {
+				explainSim(t, cfg, s)
+			}
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
+		}()
+		for _, n := range s.nodes[:5] {
+			if err := s.start(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		call := func(n *node, req proto.Message) {
+			t.Helper()
+			for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(500 * time.Millisecond) {
+				cctx, ccancel := context.WithTimeout(ctx, 2*time.Second)
+				_, err := s.callWL(n.proc, req, cctx)
+				ccancel()
+				if err == nil {
+					return
+				}
+				if time.Now().After(deadline) {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					t.Fatalf("%T through node %d: %v (run: %v)", req, n.id, err, s.err)
+				}
+			}
+		}
+		time.Sleep(3 * time.Second)
+		one, two := s.nodes[0], s.nodes[1]
+		s.mu.Lock()
+		lead := s.leaderIdx()
+		s.mu.Unlock()
+		if lead < 0 {
+			t.Fatal("no leader after 3 s")
+		}
+		if lead != 1 {
+			call(s.nodes[lead], &pb.MoveLeaderRequest{TargetID: two.id})
+		}
+		s.mu.Lock()
+		mask, k := s.allLinks(), 0
+		for i := range s.links {
+			for j := range s.links[i] {
+				if i == j {
+					continue
+				}
+				if i == 0 && j >= 2 || j == 0 && i >= 2 {
+					mask &^= 1 << k
+				}
+				k++
+			}
+		}
+		s.setLinks(mask)
+		s.mu.Unlock()
+		call(two, &pb.MemberRemoveRequest{ID: one.id})
+		// The removal's index, as the nodes applied it: node 2 answered
+		// the call once it applied the entry (#1006's re-check).
+		s.mu.Lock()
+		var removal uint64
+		for i := uint64(1); i <= s.maxLogged && removal == 0; i++ {
+			r, ok := s.log.get(i)
+			if !ok || !r.known || r.typ != raftpb.EntryConfChange {
+				continue
+			}
+			var cc raftpb.ConfChange
+			if proto.Unmarshal(s.log.bytes(r), &cc) == nil && cc.GetType() == raftpb.ConfChangeRemoveNode && cc.GetNodeId() == one.id {
+				removal = i
+			}
+		}
+		s.mu.Unlock()
+		if removal == 0 {
+			t.Fatal("no node applied node 1's removal, which node 2 answered")
+		}
+		// Node 1 fences its removal: its durable commit covers it, and it
+		// stays up, with only voter 2's notice of five. Stopped before,
+		// on a notice with no removal of its own logged, the scenario
+		// shows nothing of the list (#1006's review).
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			fenced, stopped := one.hs.commit >= removal, one.proc == nil
+			s.mu.Unlock()
+			if stopped {
+				t.Fatal("node 1 stopped before it fenced its removal: the scenario does not reach the fence")
+			}
+			if fenced {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("node 1's commit did not cover its removal at %d in 10 s", removal)
+			}
+		}
+		for _, n := range s.nodes[2:5] {
+			call(two, &pb.MemberRemoveRequest{ID: n.id})
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			s.mu.Lock()
+			stopped, runErr := one.proc == nil, s.err
+			s.mu.Unlock()
+			if stopped {
+				// Its stop is the end only if the run's checks held.
+				if runErr != nil {
+					t.Fatalf("node 1 stopped, but the run failed: %v", runErr)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("node 1 stayed up, fenced, after its old voters 3, 4 and 5 were removed")
+			}
+		}
+	})
+}
