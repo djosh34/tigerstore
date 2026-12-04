@@ -980,7 +980,10 @@ func (n *node) writeEvents(c *client, s *stream, x *watcher, evs []event) {
 	for i := range evs {
 		size += sizeBytesField(11, n.eventSize(x, &evs[i]))
 	}
-	if !x.fragment || size < maxRequestBytes || len(evs) < 2 {
+	// etcd's sendFragments splits at the gRPC limit, the request limit
+	// and its overhead (MaxRequestBytesWithOverhead).
+	limit := n.msgLimit()
+	if !x.fragment || size < limit || len(evs) < 2 {
 		n.writeResponse(c, s, x, evs, size, false)
 		return
 	}
@@ -988,7 +991,7 @@ func (n *node) writeEvents(c *client, s *stream, x *watcher, evs []event) {
 		part, j := hdr+2, i // a fragment's flag takes 2 bytes
 		for ; j < len(evs); j++ {
 			add := sizeBytesField(11, n.eventSize(x, &evs[j]))
-			if j > i && part+add >= maxRequestBytes {
+			if j > i && part+add >= limit {
 				break
 			}
 			part += add

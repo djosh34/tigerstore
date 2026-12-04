@@ -60,6 +60,9 @@ func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config,
 	}
 	cfg.ProgressNotify = ec.WatchProgressNotifyInterval
 	cfg.MaxStreams = ec.MaxConcurrentStreams
+	// Taken as they are, 0 included, as etcd takes them; parseArgs
+	// refused any past wl's ceilings.
+	cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet = int(ec.MaxRequestBytes), int(ec.MaxTxnOps), true
 	cfg.TokenTTL, cfg.BcryptCost = time.Duration(ec.AuthTokenTTL)*time.Second, int(ec.BcryptCost)
 	cfg.QuotaBackendBytes = ec.QuotaBackendBytes
 	if ec.AutoCompactionMode != "" {

@@ -88,6 +88,16 @@ type Config struct {
 	// connection may have open at once; 0, or above defaultMaxStreams, for
 	// defaultMaxStreams.
 	MaxStreams uint32
+	// MaxRequestBytes is etcd's --max-request-bytes, at most
+	// wl.MaxRequestBytes, 1.5 MiB; 0 for etcd's default, which is that.
+	// MaxTxnOps is --max-txn-ops, at most MaxTxnOpsCeiling, 1024; 0 for
+	// etcd's default, 128.
+	MaxRequestBytes int
+	MaxTxnOps       int
+	// RequestLimitsSet takes MaxRequestBytes and MaxTxnOps as they are, 0
+	// included, as etcd takes its flags: cmd/tigerstore sets it. Unset, 0
+	// is etcd's default.
+	RequestLimitsSet bool
 	// ProgressNotify is etcd's --experimental-watch-progress-notify-interval.
 	ProgressNotify time.Duration
 	TokenTTL       time.Duration
@@ -186,6 +196,10 @@ func (c *Config) check() error {
 		return fmt.Errorf("%w: no client or peer listener", errConfig)
 	case c.Logger == nil:
 		return fmt.Errorf("%w: no logger", errConfig)
+	case c.MaxRequestBytes < 0 || c.MaxRequestBytes > MaxRequestBytes:
+		return fmt.Errorf("%w: a request limit of %d bytes: wl takes up to %d", errConfig, c.MaxRequestBytes, MaxRequestBytes)
+	case c.MaxTxnOps < 0 || c.MaxTxnOps > MaxTxnOpsCeiling:
+		return fmt.Errorf("%w: a Txn limit of %d operations: wl takes up to %d", errConfig, c.MaxTxnOps, MaxTxnOpsCeiling)
 	}
 	for _, m := range c.Members {
 		if err := CheckMemberID(m.ID); err != nil {

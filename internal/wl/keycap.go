@@ -1,5 +1,7 @@
 package wl
 
+import "slices"
+
 import "unsafe"
 
 // The key cap (#998): a put or a Txn that would add keys, or directories,
@@ -105,13 +107,77 @@ type keyGrowth struct {
 	// index's doublings as their new keys and these together pass half of
 	// it, which no applied count shows (#1036's review).
 	held  capHold
-	keys  [][]byte // the new keys counted, each once
-	back  [][]byte // the keys deleted and not yet trimmed put back, each once
-	dirs  [][]byte // the directories they make, each once
-	extra int64    // the key arena's slots, and the history of keys put back
+	keys  keyList // the new keys counted, each once
+	back  keyList // the keys deleted and not yet trimmed put back, each once
+	dirs  keyList // the directories they make, each once
+	extra int64   // the key arena's slots, and the history of keys put back
 	// had are the live keys updated, each once, whose history the key
 	// cap leaves out and the tables' line holds (tablesalarm.go, #1034).
-	had []uint32
+	had idList
+}
+
+// keyListScan is the most keys a keyList holds before it takes a set:
+// a Kubernetes write's few are found by a scan that allocates nothing.
+const keyListScan = 16
+
+// keyList is keys counted each once, in the order they came: up to
+// keyListScan of them found by a scan, past it by a set. Scanned each, a
+// Txn of many nested Txns of new keys, which --max-txn-ops' ceiling bounds
+// only per nesting level, took 3.5 s for 57,600 keys (#968's re-check).
+type keyList struct {
+	list [][]byte
+	set  map[string]struct{}
+}
+
+// add counts key once: it reports whether key was not counted before.
+func (l *keyList) add(key []byte) bool {
+	if l.has(key) {
+		return false
+	}
+	l.list = append(l.list, key)
+	if l.set != nil {
+		l.set[string(key)] = struct{}{}
+	} else if len(l.list) > keyListScan {
+		l.set = make(map[string]struct{}, 2*len(l.list))
+		for _, k := range l.list {
+			l.set[string(k)] = struct{}{}
+		}
+	}
+	return true
+}
+
+func (l *keyList) has(key []byte) bool {
+	if l.set != nil {
+		_, ok := l.set[string(key)]
+		return ok
+	}
+	return hasKey(l.list, key)
+}
+
+// idList is key ids counted each once, as keyList.
+type idList struct {
+	list []uint32
+	set  map[uint32]struct{}
+}
+
+func (l *idList) add(id uint32) bool {
+	if l.set != nil {
+		if _, ok := l.set[id]; ok {
+			return false
+		}
+	} else if slices.Contains(l.list, id) {
+		return false
+	}
+	l.list = append(l.list, id)
+	if l.set != nil {
+		l.set[id] = struct{}{}
+	} else if len(l.list) > keyListScan {
+		l.set = make(map[uint32]struct{}, 2*len(l.list))
+		for _, x := range l.list {
+			l.set[x] = struct{}{}
+		}
+	}
+	return true
 }
 
 // add counts key, a key of a put.
@@ -130,19 +196,17 @@ func (g *keyGrowth) add(key []byte) {
 			g.update(id)
 			return
 		}
-		if hasKey(g.back, key) {
+		if !g.back.add(key) {
 			return
 		}
-		g.back = append(g.back, key)
 		if !k.inTree {
 			g.dirsOf(key)
 		}
 		return
 	}
-	if hasKey(g.keys, key) {
+	if !g.keys.add(key) {
 		return
 	}
-	g.keys = append(g.keys, key)
 	g.slot(len(key))
 	g.dirsOf(key)
 }
@@ -150,10 +214,9 @@ func (g *keyGrowth) add(key []byte) {
 // dirsOf counts the directories key's would make: those the tree lacks.
 func (g *keyGrowth) dirsOf(key []byte) {
 	for d := keyDir(key); len(d) > 0; d = dirOf(d[:len(d)-1]) {
-		if _, ok := g.st.tree.lookup(d); ok || hasKey(g.dirs, d) {
+		if _, ok := g.st.tree.lookup(d); ok || !g.dirs.add(d) {
 			break
 		}
-		g.dirs = append(g.dirs, d)
 		g.slot(len(d))
 	}
 }
@@ -177,8 +240,8 @@ func (g *keyGrowth) slot(n int) {
 // put back pushes its tombstone) and creates (new keys and keys put back
 // are live again).
 func (g *keyGrowth) counts() capHold {
-	n, back := int64(len(g.keys)), int64(len(g.back))
-	return capHold{keys: n, pushes: back, creates: n + back, dirs: int64(len(g.dirs))}
+	n, back := int64(len(g.keys.list)), int64(len(g.back.list))
+	return capHold{keys: n, pushes: back, creates: n + back, dirs: int64(len(g.dirs.list))}
 }
 
 // bytesOf is the growth of counts c and the arena's slots extra, on top
@@ -235,7 +298,7 @@ func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 		g.add(r.key)
 		h := g.counts()
 		h.bytes, h.extra = g.bytesOf(h, g.extra)
-		h.updates = int64(len(g.had))
+		h.updates = int64(len(g.had.list))
 		return h
 	case kTxn:
 		var most capHold
@@ -246,7 +309,7 @@ func (st *store) putGrowth(kind uint8, msg []byte, held capHold) capHold {
 			c := g.counts()
 			most.keys, most.pushes, most.creates = max(most.keys, c.keys), max(most.pushes, c.pushes), max(most.creates, c.creates)
 			most.dirs = max(most.dirs, c.dirs)
-			most.updates = max(most.updates, int64(len(g.had)))
+			most.updates = max(most.updates, int64(len(g.had.list)))
 			extra = max(extra, g.extra)
 		}
 		g := keyGrowth{st: st, held: held}

@@ -1008,37 +1008,47 @@ func unknownMethod(path string) string {
 	return "unknown service " + svc
 }
 
-// inflate is a compressed message of s inflated, or grpc-go's error for
-// one it cannot inflate.
-func inflate(s *stream, msg []byte) ([]byte, string) {
+// inflate is a compressed message of s inflated, to at most limit bytes,
+// or grpc-go's status for one it cannot inflate: ResourceExhausted for
+// one that inflates past limit, as grpc-go's decompress answers it, else
+// Internal.
+func inflate(s *stream, msg []byte, limit int) ([]byte, int, string) {
 	if !s.gzip {
-		return nil, "grpc: compressed flag set with identity or empty encoding"
+		return nil, codeInternal, "grpc: compressed flag set with identity or empty encoding"
 	}
-	out, err := gunzip(msg)
+	out, err := gunzip(msg, limit)
+	if errors.Is(err, errInflatedTooLarge) {
+		return out, codeResourceExhausted, fmt.Sprintf("grpc: received message after decompression larger than max %d", limit)
+	}
 	if err != nil {
-		return out, "grpc: failed to decompress the received message: " + err.Error()
+		return out, codeInternal, "grpc: failed to decompress the received message: " + err.Error()
 	}
-	return out, ""
+	return out, 0, ""
 }
 
-// gunzip inflates a gzip message, at most a request's size and the
-// gRPC overhead etcd allows.
-func gunzip(b []byte) ([]byte, error) {
+// gunzip inflates a gzip message, at most limit bytes: a request's size
+// and the gRPC overhead etcd allows.
+func gunzip(b []byte, limit int) ([]byte, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
 		return nil, err
 	}
-	out, err := io.ReadAll(io.LimitReader(zr, maxRequestBytes+grpcOverhead+1))
+	out, err := io.ReadAll(io.LimitReader(zr, int64(limit)+1))
 	if err != nil {
 		return out, err
 	}
-	if len(out) > maxRequestBytes+grpcOverhead {
+	if len(out) > limit {
 		// Retain the bounded prefix only until the caller logs its size:
 		// a compressed large put may be refused before full decoding.
-		return out, errors.New("the message is larger than the server takes")
+		return out, errInflatedTooLarge
 	}
 	return out, nil
 }
+
+// errInflatedTooLarge is a gzip'd message that inflates past the limit,
+// which grpc-go, as etcd's server runs it, refuses as ResourceExhausted
+// (#968's review).
+var errInflatedTooLarge = errors.New("the message is larger than the server takes")
 
 // grpcOverhead is what etcd's gRPC server takes over --max-request-bytes.
 const grpcOverhead = 512 << 10
@@ -1148,9 +1158,9 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		if n.putTimings != nil {
 			n.tracePutStart(s, l)
 		}
-		if l > maxMsg {
+		if limit := n.msgLimit(); l > limit {
 			// As grpc-go's server refuses it, before taking it in.
-			n.replyError(c, s.id, codeResourceExhausted, "grpc: received message larger than max ("+itoa(l)+" vs. "+itoa(maxMsg)+")")
+			n.replyError(c, s.id, codeResourceExhausted, "grpc: received message larger than max ("+itoa(l)+" vs. "+itoa(limit)+")")
 			return nil
 		}
 		if len(p)-5 < l {
@@ -1164,12 +1174,13 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		}
 		if p[0] != 0 {
 			var bad string
-			if msg, bad = inflate(s, msg); bad != "" {
+			var code int
+			if msg, code, bad = inflate(s, msg, n.msgLimit()); bad != "" {
 				if n.putTimings != nil {
 					n.tracePutDecoded(s, l, msg, false)
 					n.tracePutEvent(n.putTimingOf(s), "decode_refused", -1)
 				}
-				n.replyError(c, s.id, codeInternal, bad)
+				n.replyError(c, s.id, code, bad)
 				return nil
 			}
 		}

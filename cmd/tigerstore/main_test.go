@@ -22,8 +22,8 @@ import (
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/djosh34/tigerstore/internal/core"
 	"github.com/djosh34/tigerstore/internal/testcert"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // parseArgs parses a command line as run does.
@@ -379,15 +379,14 @@ func TestJoinComesFromIdentity(t *testing.T) {
 	}
 }
 
-// TestMaxRequestBytesCeiling checks that a --max-request-bytes whose
-// requests would not fit in a peer frame and a log record with their
-// encoding is refused, on the command line and in a configuration file,
-// and that the ceiling itself is taken.
+// TestMaxRequestBytesCeiling checks that a --max-request-bytes above what
+// wl takes, etcd's default, is refused, on the command line and in a
+// configuration file, and that the default itself is taken (#947).
 func TestMaxRequestBytesCeiling(t *testing.T) {
-	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(core.MaxRequestBytesCeiling)); err != nil {
+	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(wl.MaxRequestBytes)); err != nil {
 		t.Fatalf("--max-request-bytes at the ceiling: %v", err)
 	}
-	for _, n := range []int{core.MaxRequestBytesCeiling + 1, 64 << 20} {
+	for _, n := range []int{wl.MaxRequestBytes + 1, 64 << 20} {
 		if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(n)); !errors.Is(err, errMaxRequestBytes) {
 			t.Errorf("--max-request-bytes %d: %v", n, err)
 		}
@@ -398,6 +397,30 @@ func TestMaxRequestBytesCeiling(t *testing.T) {
 	}
 	if _, err := parseArgs(t, "--config-file", path); !errors.Is(err, errMaxRequestBytes) {
 		t.Errorf("max-request-bytes in a configuration file: %v", err)
+	}
+}
+
+// TestMaxTxnOpsCeiling is #968's review: --max-txn-ops above 1024 is
+// refused at start, from the command line or a configuration file, as a
+// Txn of more operations costs the loop time and memory that its paths
+// are not bounded for yet (#1083's place on the pile). At it, the node
+// starts; a value past what a signed int holds is refused, not taken
+// negative.
+func TestMaxTxnOpsCeiling(t *testing.T) {
+	if _, err := parseArgs(t, "--max-txn-ops", strconv.Itoa(wl.MaxTxnOpsCeiling)); err != nil {
+		t.Fatalf("--max-txn-ops at the ceiling: %v", err)
+	}
+	for _, n := range []string{strconv.Itoa(wl.MaxTxnOpsCeiling + 1), "10000", "18446744073709551615"} {
+		if _, err := parseArgs(t, "--max-txn-ops", n); !errors.Is(err, errMaxTxnOps) {
+			t.Errorf("--max-txn-ops %s: %v", n, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "etcd.yaml")
+	if err := os.WriteFile(path, []byte("max-txn-ops: 2048\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseArgs(t, "--config-file", path); !errors.Is(err, errMaxTxnOps) {
+		t.Errorf("max-txn-ops in a configuration file: %v", err)
 	}
 }
 
