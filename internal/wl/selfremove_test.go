@@ -973,6 +973,9 @@ func TestAReplayDoesNotCountANoticesList(t *testing.T) {
 		t.Fatalf("the pending removal is at %d with voters %v, want node 1's own at 10 with voters 1, 2, 3, 4 and 7", index, voters)
 	}
 	feed(n, &peerOut{peer: 2}, notifier(t, 2, 1, 7).noticeBytes())
+	// The replay's next apply looks at the notices kept again, the list's
+	// among them if it counted.
+	n.stopOnNotices()
 	if n.stopErr != nil {
 		t.Fatalf("a list naming voter 7, removed before node 1 in the committed history, stopped node 1 during its replay: %v", n.stopErr)
 	}
