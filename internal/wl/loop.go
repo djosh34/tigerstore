@@ -315,9 +315,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err := n.seedBacklog(); err != nil {
 		return err
 	}
-	if n.replayTo, n.replayVoters, err = n.replayEnd(); err != nil {
-		return err
-	}
+	n.storage.confsApplied(n.applied)
 	if planted.On("B23") && n.commit > n.applied {
 		n.plantedSkip = n.commit
 	}

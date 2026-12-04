@@ -590,7 +590,7 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members[2].learner = true // voters 1 and 2, learner 3
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast, n.replayTo = 8, 10, 10
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, 10, 10
 	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
 	n.removalNotice(3)
 	if n.stopErr != nil {
@@ -618,7 +618,7 @@ func replayingNode(t *testing.T, members []member, last uint64) *node {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members = members
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast, n.replayTo = 8, last, last
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, last, last
 	n.wal.durableHS = &pb.HardState{Commit: new(last)}
 	return n
 }
@@ -792,10 +792,9 @@ func TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n.commit, n.applied, n.recoveredLast = 1, 0, 2
-	var err error
-	if n.replayTo, n.replayVoters, err = n.replayEnd(); err != nil || n.replayTo != 2 || !slices.Equal(n.replayVoters, []uint64{1, 2}) {
-		t.Errorf("the replay ends at %d with voters %v (%v), want its own removal at 2 with voters 1 and 2", n.replayTo, n.replayVoters, err)
+	n.commit, n.applied, n.recoveredLast, n.recoveredCommit = 1, 0, 2, 1
+	if index, voters, learner := n.pendingRemoval(); index != 2 || !slices.Equal(voters, []uint64{1, 2}) || learner {
+		t.Errorf("the pending removal is at %d with voters %v, learner %v; want node 1's own at 2 with voters 1 and 2", index, voters, learner)
 	}
 	n.applied = 1
 	n.removalNotice(3)
@@ -816,7 +815,8 @@ func TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval(t *testing.T) {
 // would release the fence there.
 func TestAReplayStopsOnTheNoticesOfAQuorum(t *testing.T) {
 	n := replayingNode(t, []member{{id: 1}, {id: 2}}, 1)
-	n.replayTo, n.replayVoters, n.applied = 2, []uint64{1, 2}, 1
+	n.applied = 1
+	logEntries(t, n, memberChange(t, 2, pb.ConfChangeRemoveNode, n.id))
 	n.removalNotice(2)
 	if !errors.Is(n.stopErr, ErrRemoved) {
 		t.Fatal("the notice of voter 2, which applied node 1's removal, did not stop node 1 before its replay reached it")

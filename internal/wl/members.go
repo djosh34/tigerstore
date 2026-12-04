@@ -288,31 +288,7 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 		// Raft leaves a change of node None out.
 		cc.NodeId = new(uint64(0))
 	} else {
-		added := false
-		switch i := n.memberAt(cc.GetNodeId()); cc.GetType() {
-		case pb.ConfChangeAddNode, pb.ConfChangeAddLearnerNode:
-			if i >= 0 {
-				n.members[i].learner = false
-			} else {
-				added = true
-				m.id, m.learner = cc.GetNodeId(), cc.GetType() == pb.ConfChangeAddLearnerNode
-				m.seed = origin == 0
-				n.members = append(n.members, m)
-				slices.SortFunc(n.members, func(a, b member) int { return compareIDs(a.id, b.id) })
-			}
-		case pb.ConfChangeRemoveNode:
-			n.members = slices.Delete(n.members, i, i+1)
-			if n.removed == nil {
-				n.removed = map[uint64]bool{}
-			}
-			n.removed[cc.GetNodeId()] = true
-		case pb.ConfChangeUpdateNode:
-			if !planted.On("B28") {
-				// Planted (B28): the change is answered, and the peer URLs
-				// stay as they were.
-				n.members[i].peerURLs = m.peerURLs
-			}
-		}
+		added := n.changeMembers(cc, m, origin)
 		// Every member confirms the new membership's support again.
 		n.formatEpoch = index
 		if added && n.budgetKeeps(len(n.members)) != nil {
@@ -327,6 +303,7 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 	}
 	n.confState = n.rn.ApplyConfChange(cc)
 	n.storage.confIndex = index
+	n.storage.confsApplied(index)
 	if origin == n.id {
 		n.answerMemberRequest(seq, rerr)
 	}
@@ -337,6 +314,37 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 		n.shell.membersChanged()
 	}
 	return nil
+}
+
+// changeMembers takes change cc, of member m, that checkConfChange let
+// pass, into the member list, and reports whether it added a member.
+// origin is the node that proposed it, 0 for the bootstrap's.
+func (n *node) changeMembers(cc *pb.ConfChange, m member, origin uint64) bool {
+	switch i := n.memberAt(cc.GetNodeId()); cc.GetType() {
+	case pb.ConfChangeAddNode, pb.ConfChangeAddLearnerNode:
+		if i >= 0 {
+			n.members[i].learner = false
+			return false
+		}
+		m.id, m.learner = cc.GetNodeId(), cc.GetType() == pb.ConfChangeAddLearnerNode
+		m.seed = origin == 0
+		n.members = append(n.members, m)
+		slices.SortFunc(n.members, func(a, b member) int { return compareIDs(a.id, b.id) })
+		return true
+	case pb.ConfChangeRemoveNode:
+		n.members = slices.Delete(n.members, i, i+1)
+		if n.removed == nil {
+			n.removed = map[uint64]bool{}
+		}
+		n.removed[cc.GetNodeId()] = true
+	case pb.ConfChangeUpdateNode:
+		if !planted.On("B28") {
+			// Planted (B28): the change is answered, and the peer URLs
+			// stay as they were.
+			n.members[i].peerURLs = m.peerURLs
+		}
+	}
+	return false
 }
 
 func compareIDs(a, b uint64) int {

@@ -342,13 +342,6 @@ type node struct {
 	// the start, through which every entry's is (mustSyncCommit).
 	mustSync      []uint64
 	recoveredLast uint64
-	// replayTo is where the start's replay of its own log ends: the
-	// commit it recovered, or the node's own removal in the tail past it
-	// (replayEnd, stopOnNotices).
-	replayTo uint64
-	// replayVoters are the voters at the node's own removal that its
-	// log's tail holds, if any (replayEnd).
-	replayVoters []uint64
 	// linePinned is Config.TablesLine, 0 for the quarter (tablesLine).
 	linePinned int64
 	// backlog are the entries appended and not yet applied whose batches

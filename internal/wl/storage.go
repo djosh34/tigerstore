@@ -84,12 +84,52 @@ type logStorage struct {
 	// (node.recoveredLast): the start let go of the log's entries before
 	// it applied them, and the applies up to it replay the log, those
 	// committed after the start too (#1060's ruling on the fault cases).
-	replayTo     uint64
+	replayTo uint64
+	// confs are the membership changes the storage holds past the node's
+	// applied index, with their data, in index order: a scan of the
+	// unapplied log for the node's own removal reads none back on the loop
+	// (pendingRemoval; #976, #1064).
+	confs        []confEnt
 	fetched      map[uint64]*fetchedEnt
 	fetchedOrder []uint64
 	fetchedBytes int64
 
 	stats storageStats
+}
+
+// confEnt is a membership change the storage holds, entry index's data.
+type confEnt struct {
+	index uint64
+	data  []byte
+}
+
+// keepConf keeps entry i's data if it is a membership change.
+func (s *logStorage) keepConf(i uint64, typ pb.EntryType, data []byte) {
+	if typ == pb.EntryConfChange {
+		s.confs = append(s.confs, confEnt{index: i, data: slices.Clone(data)})
+	}
+}
+
+// confsFrom lets go of the membership changes from index i on, which an
+// append replaces.
+func (s *logStorage) confsFrom(i uint64) {
+	k := len(s.confs)
+	for k > 0 && s.confs[k-1].index >= i {
+		k--
+	}
+	clear(s.confs[k:])
+	s.confs = s.confs[:k]
+}
+
+// confsApplied lets go of the membership changes up to index i, applied.
+func (s *logStorage) confsApplied(i uint64) {
+	k := 0
+	for k < len(s.confs) && s.confs[k].index <= i {
+		k++
+	}
+	if k > 0 {
+		s.confs = slices.Delete(s.confs, 0, k)
+	}
 }
 
 // storageWindow is how many applied entries the storage keeps at least,
@@ -499,6 +539,7 @@ func (s *logStorage) applySnapshot(meta *pb.SnapshotMetadata, name string) {
 	// Not clear: gosim's maps panic on clearing a nil one.
 	s.served, s.unwanted = nil, nil
 	s.replayTo = min(s.replayTo, s.snapIndex)
+	s.confs = nil
 	s.forgetFetchedFrom(0, false)
 }
 
@@ -540,9 +581,11 @@ func (s *logStorage) append(ents []*pb.Entry, offs []int64) error {
 	}
 	s.ents = s.ents[:k]
 	s.trimmed = min(s.trimmed, first)
+	s.confsFrom(first)
 	for i, e := range ents {
 		s.ents = append(s.ents, storedEnt{ent: e, term: e.GetTerm(), typ: e.GetType(), off: offs[i], n: uint32(len(e.GetData()))})
 		s.held += int64(len(e.GetData()))
+		s.keepConf(e.GetIndex(), e.GetType(), e.GetData())
 	}
 	return nil
 }
@@ -569,6 +612,8 @@ func (s *logStorage) restore(r *walRecord) error {
 		}
 		s.ents = s.ents[:r.index-s.snapIndex-1]
 		s.ents = append(s.ents, storedEnt{term: r.term, typ: r.typ, off: r.off, n: uint32(len(r.data))})
+		s.confsFrom(r.index)
+		s.keepConf(r.index, r.typ, r.data)
 	default:
 		return fmt.Errorf("a log record of kind %d at %d", r.kind, r.off)
 	}
@@ -652,5 +697,6 @@ func (s *logStorage) drop(i uint64) {
 	s.snapTerm = s.ents[k-1].term
 	s.snapIndex = i
 	s.ents = append(s.ents[:0], s.ents[k:]...)
+	s.confsApplied(i)
 	s.forgetFetchedFrom(i+1, true)
 }
