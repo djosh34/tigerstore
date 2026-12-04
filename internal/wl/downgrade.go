@@ -136,8 +136,11 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 		if r.action == downgradeCancel {
 			// etcd answers a CANCEL with the cluster version whatever its
 			// proposal did, logging the error (downgradeCancel), and
-			// proposes none with no downgrade on (#988's re-check).
-			n.replyDowngrade(c, s, n.clusterVersion())
+			// proposes none with no downgrade on (#988's re-check): the
+			// version as of a linearizable read, which etcd's
+			// DowngradeCancel makes first (serveReads, #988's narrow
+			// check).
+			n.queueRead(mkHandle(c, s.id), kDowngrade, nil)
 			return nil
 		}
 		n.reject(c, s, invalid(msgTooLarge))

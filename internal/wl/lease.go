@@ -107,11 +107,13 @@ func (n *node) newLeaseID() uint64 {
 func leaseID(msg []byte) (int64, error) {
 	id := int64(0)
 	for m := msg; len(m) > 0; {
-		num, _, v, _, rest, err := field(m)
+		num, typ, v, _, rest, err := field(m)
 		if err != nil {
 			return 0, err
 		}
-		if num == 1 {
+		// A field 1 of another wire type is unknown to protobuf-go, as to
+		// etcd, which keeps the varint's ID (#988's narrow check).
+		if num == 1 && typ == 0 {
 			id = int64(v)
 		}
 		m = rest

@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -437,5 +438,60 @@ func TestAPaddedKeepAliveIsLoggedAsItsLease(t *testing.T) {
 	}
 	if found != 1 {
 		t.Errorf("%d keepalives in the log; want 1", found)
+	}
+}
+
+// TestACancelPastTheLimitReadsTheClusterFirst is #988's narrow check (1):
+// etcd's DowngradeCancel reads the cluster linearizably before it answers
+// (LinearizableReadNotify), so a CANCEL past the limit, which proposes
+// nothing, still answers the cluster version as of the read. wl answered
+// from the node's own state: a follower that had not applied an ENABLE
+// the leader answered (testHoldApply) said "3.7". It waits for the read
+// and says "3.6".
+func TestACancelPastTheLimitReadsTheClusterFirst(t *testing.T) {
+	limit := proto.Size(&etcdpb.InternalRaftRequest{
+		Header:           &etcdpb.RequestHeader{ID: math.MaxUint64, Username: longName, AuthRevision: 1},
+		DowngradeInfoSet: &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: "3.6.0"},
+	})
+	tc := newTestClusterOf(t, 3, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = limit }
+	})
+	c := tc.client(t)
+	waitMembers(t, c, 3)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
+	b := (a + 1) % 3
+	held := tc.ids[b]
+	var holding atomic.Bool
+	hold := func(n *node) bool { return n.id == held && holding.Load() }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+	cancels := tc.certClient(t, tc.endpoints[b], longName+strings.Repeat("c", 16), "", "")
+
+	holding.Store(true)
+	if _, err := tc.rawClient(t, tc.endpoints[a]).Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0"); err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		r   *clientv3.DowngradeResponse
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, "")
+		done <- answer{r, err}
+	}()
+	// Answered while the follower still holds the ENABLE, it answers from
+	// what it applied; the read lets it answer once it applies it.
+	time.Sleep(500 * time.Millisecond)
+	holding.Store(false)
+	got := <-done
+	if got.err != nil || got.r.Version != "3.6" {
+		v := ""
+		if got.r != nil {
+			v = got.r.Version
+		}
+		t.Errorf("a CANCEL past the limit through node %x, which had not applied the leader's ENABLE: %v, version %q; want 3.6, as etcd answers after its read", held, got.err, v)
 	}
 }

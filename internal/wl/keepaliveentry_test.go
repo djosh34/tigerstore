@@ -33,3 +33,35 @@ func TestAKeepAliveEntryReadsAsItsLease(t *testing.T) {
 		t.Errorf("the entry as a LeaseKeepAliveRequest: %x, %v; want %x", r.GetID(), err, id)
 	}
 }
+
+// TestALeaseIDIsReadAsProtobufReadsIt is #988's narrow check (2): a field
+// 1 of another wire type than a varint is an unknown field to protobuf-go,
+// as to etcd, which renews the lease the varint named. leaseID took it as
+// the ID: a keepalive of lease 5 with a bytes field 1 after it renewed
+// lease 0. Each reads the lease etcd reads.
+func TestALeaseIDIsReadAsProtobufReadsIt(t *testing.T) {
+	for _, msg := range [][]byte{
+		{0x08, 0x05, 0x0a, 0x00},                   // a bytes field 1
+		{0x08, 0x05, 0x09, 1, 2, 3, 4, 5, 6, 7, 8}, // a fixed64 field 1
+		{0x08, 0x05, 0x0d, 1, 2, 3, 4},             // a fixed32 field 1
+		{0x0a, 0x00, 0x08, 0x05},                   // a bytes field 1 first
+		{0x08, 0x05, 0x08, 0x07},                   // the last varint wins
+	} {
+		var r etcdpb.LeaseKeepAliveRequest
+		if err := proto.Unmarshal(msg, &r); err != nil {
+			t.Fatalf("% x: %v", msg, err)
+		}
+		got, err := leaseID(msg)
+		if err != nil || got != r.GetID() {
+			t.Errorf("leaseID of % x: %d, %v; want %d, as protobuf reads it", msg, got, err, r.GetID())
+		}
+		e, err := keepAliveEntry(msg)
+		if err != nil {
+			t.Errorf("the entry of % x: %v", msg, err)
+			continue
+		}
+		if id, _ := leaseID(e); id != r.GetID() {
+			t.Errorf("the entry of % x reads as lease %d; want %d", msg, id, r.GetID())
+		}
+	}
+}
