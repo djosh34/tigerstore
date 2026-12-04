@@ -538,6 +538,14 @@ func (n *node) dropHeldApplies() {
 		}
 	}
 	n.notDurable = nil
+	// Those testHoldApply holds came after them; released after the
+	// install, they would read entries it compacted away.
+	for _, m := range n.heldApplies {
+		for _, r := range m.Responses {
+			_ = n.rn.Step(r)
+		}
+	}
+	n.heldApplies = nil
 }
 
 func (n *node) storageApplyReady(m *pb.Message, from int) error {

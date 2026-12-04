@@ -169,12 +169,43 @@ func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 	if d, ok := put(n.rx, "XXXXXXXXXXXXXXXXXX"); !ok || n.rx.offset(d) != 0 {
 		t.Fatal("the ring did not write over the entries' spans")
 	}
-	for i, h := range n.notDurable {
-		if err := n.reload(h); err != nil {
-			t.Fatal(err)
+	// The commit's sync lands: the applies resume, each reading its
+	// entries back as it runs.
+	var held []*pb.Message
+	for _, h := range n.notDurable {
+		held = append(held, h.m)
+	}
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(2))}
+	if err := n.resumeApplies(); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.notDurable) != 0 || n.applied != 2 {
+		t.Fatalf("%d applies held, %d applied: want both applied", len(n.notDurable), n.applied)
+	}
+	for i, m := range held {
+		if got := string(m.GetEntries()[0].GetData()); got != want[i] {
+			t.Errorf("held apply %d ran with %q, want %q", i, got, want[i])
 		}
-		if got := string(h.m.GetEntries()[h.from].GetData()); got != want[i] {
-			t.Errorf("held apply %d holds %q, want %q", i, got, want[i])
-		}
+	}
+}
+
+// A snapshot that installs past the applies testHoldApply holds lets them
+// go, as it lets go of those held for the durable commit: released after
+// it, they read entries the snapshot compacted away.
+func TestASnapshotLetsGoOfTheAppliesTheTestHookHolds(t *testing.T) {
+	n, _ := testNode(t)
+	hold := func(*node) bool { return true }
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+	m := &pb.Message{Entries: []*pb.Entry{{Index: new(uint64(1)), Term: new(uint64(1))}}}
+	if err := n.storageApply(m); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.heldApplies) != 1 {
+		t.Fatalf("the hook holds %d applies, want 1", len(n.heldApplies))
+	}
+	n.dropHeldApplies()
+	if len(n.heldApplies) != 0 {
+		t.Fatalf("a snapshot's install left %d applies the hook holds, which would read compacted entries once released", len(n.heldApplies))
 	}
 }
