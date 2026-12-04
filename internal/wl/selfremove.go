@@ -82,26 +82,33 @@ func (n *node) fenced() bool {
 	return n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero()
 }
 
-// fencedPastAChange reports whether the node's removal is fenced and its
-// log holds a change of members after it: the node sends no Raft message
-// then (sendPeer), its own campaign's nor any answer. It keeps taking
-// appends from a leader of the old voters, so its log may hold a later
-// change (C2) and entries after it. A member that has not applied the
-// removal yet, as an old leader that restarted slowly, grants it the vote,
-// its log being as new, or wins with its vote and commits with its acks:
-// either way two leaders commit, one under the old voters with the node,
-// the other under C2's voters without them (#992's review and re-check).
-// Its grant before C2 reached it can elect such a leader, but the
-// leader's first entry past the removal reaches the node with C2, and no
-// ack of it, nor a heartbeat's answer for the leader's reads, goes out.
-// With no change past the removal, as in seed 6 (#950), it campaigns and
-// answers: every majority of the old voters meets every majority of the
-// voters without it, and a member with a later change it lacks refuses
-// it the vote.
+// fencedPastAChange reports whether the node's removal is fenced, or
+// applied and draining, and its log holds a change of members after it:
+// the node sends no Raft message then (sendPeer), its own campaign's nor
+// any answer. A fenced node keeps taking appends from a leader of the old
+// voters, so its log may hold a later change (C2) and entries after it. A
+// member that has not applied the removal yet, as an old leader that
+// restarted slowly, might grant it the vote, its log being as new, or win
+// with its vote and commit with its acks: either way two leaders commit,
+// one under the old voters with the node, the other under C2's voters
+// without them (#992's review and re-checks). Every entry of such a
+// leader's own term comes after C2 in its log, so by Log Matching an ack
+// that lets it commit one shows the node holds C2, and a read needs a
+// committed entry of its term (ReadOnlySafe). The durability rules keep
+// that leader from arising at all: C2 is proposed only once the removal
+// applied, so any append that carries C2 carries a commit past the
+// removal, written with it (storageAppend), and a start that holds C2
+// replays the removal before Raft lets it campaign. This is defense in
+// depth. With no change past the removal, as in seed 6 (#950), the node
+// campaigns and answers: every majority of the old voters meets every
+// majority of the voters without it, and a member with a later change it
+// lacks refuses it the vote.
 func (n *node) fencedPastAChange() bool {
 	r := &n.selfRemoval
 	if r.apply == nil {
-		return false
+		// Draining: the removal's apply let go of the changes up to it
+		// (confsApplied), so any left are past it.
+		return !r.drainBy.IsZero() && len(n.storage.confs) > 0
 	}
 	for _, c := range n.storage.confs {
 		if c.index > r.index {

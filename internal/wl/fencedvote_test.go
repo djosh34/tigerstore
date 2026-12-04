@@ -208,3 +208,37 @@ func TestAFencedNodeAcksNothingPastALaterChange(t *testing.T) {
 		t.Fatalf("node 1, fenced with C2 in its log, sent %d answers to X's heartbeat (%d held back), want none sent", sent, held)
 	}
 }
+
+// #992's second re-check (Opus): once its notices released the fence, the
+// node drains its replies for up to ten ticks, its removal applied. With
+// a change of members past the removal in its log, it stays as silent as
+// while fenced: an old leader of the old voters still dials it then.
+func TestADrainingNodeWithALaterChangeSendsNothing(t *testing.T) {
+	wr, err := newDir(tls.TLS_AES_128_GCM_SHA256, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := testNode(t)
+	n.now = time.Now()
+	p := &peerOut{sock: *newSock(&handoff{fd: -1, wr: wr}, &counters{}), peer: 2}
+	n.peersOut = map[uint64]*peerOut{2: p}
+	removal := memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)
+	logEntries(t, n, removal, memberChangeOf(t, 3, pb.ConfChangeAddNode, &member{id: 4}))
+	// The removal applied, as resumeSelfRemoval leaves it.
+	n.storage.confsApplied(2)
+	n.selfRemoval = selfRemoval{drainBy: n.now.Add(10 * tickEvery)}
+	for _, typ := range []pb.MessageType{pb.MsgAppResp, pb.MsgVoteResp, pb.MsgPreVoteResp, pb.MsgHeartbeatResp} {
+		before := len(p.out)
+		n.sendPeer(&pb.Message{Type: typ.Enum(), From: new(n.id), To: new(uint64(2)), Term: new(uint64(3)), Index: new(uint64(4))})
+		if len(p.out) > before {
+			t.Fatalf("a draining node with a later change in its log sent a %v to an old leader", typ)
+		}
+	}
+	// With none past its removal, it answers as before.
+	n.storage.confsApplied(3)
+	before := len(p.out)
+	n.sendPeer(&pb.Message{Type: pb.MsgAppResp.Enum(), From: new(n.id), To: new(uint64(2)), Term: new(uint64(3)), Index: new(uint64(4))})
+	if len(p.out) == before {
+		t.Fatal("a draining node with no later change in its log sent no answer")
+	}
+}
