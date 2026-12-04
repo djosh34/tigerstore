@@ -57,6 +57,7 @@ func (s *Sim) replace(n *node) {
 	*n = node{
 		idx: n.idx, id: id, disk: disk, addrs: n.addrs, wake: n.wake, gen: n.gen, joins: true, since: s.now(),
 		stalls: stalls, reloads: n.reloads, fromLog: n.fromLog, installs: n.installs, catchUp: max(s.applied, 1), catchUpWin: len(stalls) - 1,
+		fences: n.fences, damageStops: n.damageStops, leaderStops: n.leaderStops, faultDowns: n.faultDowns,
 	}
 	s.traceDisk(n)
 	s.stats.Replaced++

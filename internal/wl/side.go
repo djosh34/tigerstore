@@ -319,15 +319,15 @@ const forwardTimeout = requestTimeout + time.Second
 var errForwardTimeout = status.Error(codes.Unavailable, msgTimeout)
 
 // forwardPromote has the leader at peer address addr run the
-// MemberPromote req for the client of h, in a goroutine of its own, and
-// answers that client with the leader's answer. It returns what ends the
-// forward.
-func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte) context.CancelFunc {
+// MemberPromote req for the client of h by deadline, in a goroutine of
+// its own, and answers that client with the leader's answer. It returns
+// what ends the forward.
+func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte, deadline time.Time) context.CancelFunc {
 	var token string
 	if c, s := l.n.clientOf(h); c != nil {
 		token = s.token
 	}
-	ctx, cancel := context.WithTimeout(l.ctx, forwardTimeout)
+	ctx, cancel := context.WithDeadline(l.ctx, deadline)
 	l.goes.Go(func() {
 		reply, err := l.askPromote(ctx, lead, addr, []byte(token), req)
 		l.post(func() error { l.n.sideEnd(h, true, reply, err); return nil })

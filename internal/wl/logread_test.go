@@ -114,7 +114,7 @@ func TestTheLogOfAStoppedNodeReadsBack(t *testing.T) {
 func TestABatchReadsBackAsWritten(t *testing.T) {
 	b := Batch{Origin: 7, Seq: 3<<32 | 9, Format: baseFormat, Ops: []Op{
 		{Kind: kPut, Req: appendBytesField(nil, 1, []byte("k"))},
-		{Kind: kMemberAttrs, Req: appendAnnouncement(nil, &member{id: 7, format: 2, run: 3}, 11)},
+		{Kind: kMemberAttrs, Req: appendAnnouncement(&member{id: 7, format: 2, run: 3}, 11)},
 	}}
 	got, err := ParseBatch(AppendBatch(nil, b))
 	if err != nil || got.Origin != b.Origin || got.Seq != b.Seq || got.Format != b.Format || len(got.Ops) != 2 {

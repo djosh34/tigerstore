@@ -266,6 +266,7 @@ func sysPreadNoWait(fd int, p []byte, off int64) (int, error) {
 func sysPwrite(fd int, p []byte, off int64) (int, error) { return unix.Pwrite(fd, p, off) }
 func sysFsync(fd int) error                              { return unix.Fsync(fd) }
 func sysClose(fd int) error                              { return unix.Close(fd) }
+func sysShutdown(fd int) error                           { return unix.Shutdown(fd, unix.SHUT_RDWR) }
 
 // sysCPU is the CPU time, user and system, of the process and of the
 // calling thread, in nanoseconds; 0 where it cannot be read.
