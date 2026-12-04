@@ -626,8 +626,8 @@ jobs:
   # The statement coverage of the internal/... packages, measured across
   # every package's tests, must be 80% at least. The simulator's tests
   # run under gosim, which coverage cannot measure, so the simulator's own
-  # packages are left out; the last step runs those tests that the sim
-  # and membership jobs do not.
+  # packages are left out; sim-others runs those tests that the sim and
+  # membership jobs do not.
   coverage:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
