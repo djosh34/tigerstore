@@ -3,7 +3,7 @@ package wl
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -64,7 +64,58 @@ func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bo
 	n.selfRemovalNotice(n.id)
 	n.askSelfRemovalRead()
 	n.leaveApplied(m)
+	// The change is parsed and the responses stepped: the fence keeps
+	// none of the apply's entries while it waits (#992's review).
+	n.selfRemoval.apply = &pb.Message{}
 	return true
+}
+
+// fenced reports whether the node's own removal is fenced, or applied
+// and the node leaves. It proposes no membership change then, nor steps
+// one a follower forwards, whether it leads or not: in the turn it wins,
+// confBlocked does not know it leads yet, and Raft takes a change once its
+// applied index reaches its last index at the win (pendingConfIndex),
+// which may be the removal leaveApplied told it is applied. Taken, a later
+// change commits under the old voters, with the node's own ack, not under
+// the voters left once its removal applies (#992's review).
+func (n *node) fenced() bool {
+	return n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero()
+}
+
+// fencedPastAChange reports whether the node's removal is fenced, or
+// applied and draining, and its log holds a change of members after it:
+// the node sends no Raft message then (sendPeer), its own campaign's nor
+// any answer. A fenced node keeps taking appends from a leader of the old
+// voters, so its log may hold a later change (C2) and entries after it. A
+// member that has not applied the removal yet, as an old leader that
+// restarted slowly, might grant it the vote, its log being as new, or win
+// with its vote and commit with its acks: either way two leaders commit,
+// one under the old voters with the node, the other under C2's voters
+// without them (#992's review and re-checks). Every entry of such a
+// leader's own term comes after C2 in its log, so by Log Matching an ack
+// that lets it commit one shows the node holds C2, and a read needs a
+// committed entry of its term (ReadOnlySafe). The durability rules keep
+// that leader from arising at all: C2 is proposed only once the removal
+// applied, so any append that carries C2 carries a commit past the
+// removal, written with it (storageAppend), and a start that holds C2
+// replays the removal before Raft lets it campaign. This is defense in
+// depth. With no change past the removal, as in seed 6 (#950), the node
+// campaigns and answers: every majority of the old voters meets every
+// majority of the voters without it, and a member with a later change it
+// lacks refuses it the vote.
+func (n *node) fencedPastAChange() bool {
+	r := &n.selfRemoval
+	if r.apply == nil {
+		// Draining: the removal's apply let go of the changes up to it
+		// (confsApplied), so any left are past it.
+		return !r.drainBy.IsZero() && len(n.storage.confs) > 0
+	}
+	for _, c := range n.storage.confs {
+		if c.index > r.index {
+			return true
+		}
+	}
+	return false
 }
 
 // leaveApplied tells Raft the apply m, of a node whose removal is fenced,
@@ -124,90 +175,80 @@ func (n *node) removalNotice(id uint64) {
 	n.stopOnNotices()
 }
 
-// replayEnd is where a start's replay of its log ends, for the notices it
-// keeps (stopOnNotices): the commit it recovered, or, past it, the node's
-// own removal if the log's tail holds one, with the voters at that
-// removal. A node may crash after it logged its removal and before it
-// synced the commit, which another member may already know (#823's
-// window): stopped on a learner's notice at the recovered commit, it left
-// a survivor waiting for its vote (#992's review). A tail with no removal
-// of its own may never be committed for it, as a voter's that was removed
-// while it was down. The voters are the start's members with each change
-// in the log before the removal taken as it would apply; one the apply
-// would refuse may leave a voter more, which only asks more notices.
-func (n *node) replayEnd() (uint64, []uint64, error) {
-	s := n.storage
-	var voters []uint64
-	for _, m := range n.members {
-		if !m.learner {
-			voters = append(voters, m.id)
-		}
-	}
-	for i := max(n.applied, s.snapIndex) + 1; i <= s.lastIndex(); i++ {
-		e := &s.ents[i-s.snapIndex-1]
-		if e.typ != pb.EntryConfChange {
+// pendingRemoval finds the node's own removal in the log past what it
+// applied: its index, 0 if there is none, the voters at it, and whether
+// the node was a learner there. Each change before it is taken as the
+// apply would take it, on a copy of the members: one the apply refuses
+// counts no voter (#992's review). A node may crash after it logged its
+// removal and before it synced the commit, which another member may
+// already know (#823's window), and a running node's apply of its logged
+// removal may wait for that sync: stopped on a learner's notice then, it
+// left a survivor waiting for its vote (#992's review). It reads the
+// changes the storage keeps (confs), none back from the log on the loop
+// (#976, #1064).
+func (n *node) pendingRemoval() (index uint64, voters []uint64, learner bool) {
+	scratch := &node{members: slices.Clone(n.members), removed: maps.Clone(n.removed)}
+	for _, c := range n.storage.confs {
+		if c.index <= n.applied {
 			continue
 		}
-		ent, err := s.entry(i, e)
-		if err != nil {
-			return 0, nil, err
-		}
 		var cc pb.ConfChange
-		if err := proto.Unmarshal(ent.GetData(), &cc); err != nil {
-			return 0, nil, fmt.Errorf("read a membership change at %d: %w", i, err)
+		if proto.Unmarshal(c.data, &cc) != nil {
+			continue // its apply fails the node
 		}
-		id := cc.GetNodeId()
-		switch cc.GetType() {
-		case pb.ConfChangeAddNode:
-			if !slices.Contains(voters, id) {
-				voters = append(voters, id)
-			}
-		case pb.ConfChangeRemoveNode:
-			if id == n.id && i > n.commit {
-				return i, voters, nil
-			}
-			voters = slices.DeleteFunc(voters, func(v uint64) bool { return v == id })
-		case pb.ConfChangeAddLearnerNode, pb.ConfChangeUpdateNode:
+		origin, _, m, err := parseCCContext(cc.GetContext())
+		if err != nil || scratch.checkConfChange(&cc, &m) != nil {
+			continue
 		}
+		if cc.GetType() == pb.ConfChangeRemoveNode && cc.GetNodeId() == n.id {
+			for _, x := range scratch.members {
+				if !x.learner {
+					voters = append(voters, x.id)
+				}
+			}
+			return c.index, voters, scratch.members[scratch.memberAt(n.id)].learner
+		}
+		scratch.changeMembers(&cc, m, origin)
 	}
-	return n.commit, nil, nil
+	return 0, nil, false
 }
 
 // stopOnNotices stops a node that does not lead on the removal notices it
-// kept: once its start replayed its log to replayTo (replayEnd), or before,
-// once they make, with its own, a quorum of its voters, the evidence a
-// fenced removal waits for (noticesMakeQuorum). A replay may reach the
-// node's own removal and fence it, with the notices kept from the voters
-// at the removal (deferSelfRemoval). Stopped during the replay on a notice
-// from a learner, or from one voter of several, it left the voters that
-// did not learn the commit waiting for its vote (#935). Waiting for a
-// replay to reach a removal its survivors applied waits for good: they
-// refuse the node and never commit it again for it (#992's review).
+// kept. With its own removal pending in its log, as a voter there, it
+// stops once they make, with its own, a quorum of the voters at the
+// removal, the evidence a fenced removal waits for; else its apply
+// reaches the removal and fences it, with the notices kept
+// (deferSelfRemoval). As a learner there, no one waits for its vote: any
+// notice stops it. With none pending, it stops once its start replayed
+// the log it recovered: a voter removed while it was down logged no
+// removal of its own. Stopped during the replay on a notice from a
+// learner, or from one voter of several, it left the voters that did not
+// learn the commit waiting for its vote (#935). Waiting for an apply to
+// reach a removal its survivors applied waits for good: they refuse the
+// node and never commit it again for it (#992's review).
 func (n *node) stopOnNotices() {
 	r := &n.selfRemoval
 	if len(r.notices) == 0 || n.leading() || r.apply != nil || !r.drainBy.IsZero() {
 		return
 	}
-	if n.applied >= n.replayTo || n.noticesMakeQuorum() {
+	index, voters, learner := n.pendingRemoval()
+	switch {
+	case index == 0 && n.applied >= n.recoveredCommit, index > 0 && learner, index > 0 && n.noticesMakeQuorum(voters):
 		n.stopErr = ErrRemoved
 	}
 }
 
-// noticesMakeQuorum reports whether the notices a replaying node kept
-// make, with its own, a quorum of the voters at its own logged removal
-// (replayEnd), the evidence a fenced removal waits for. With no removal of
-// its own in its log, it waits for the replay's end.
-func (n *node) noticesMakeQuorum() bool {
-	if len(n.replayVoters) == 0 {
-		return false
-	}
+// noticesMakeQuorum reports whether the notices a node kept make, with its
+// own, a quorum of voters, those at its own logged removal
+// (pendingRemoval).
+func (n *node) noticesMakeQuorum(voters []uint64) bool {
 	acks := 0
-	for _, v := range n.replayVoters {
+	for _, v := range voters {
 		if v == n.id || n.selfRemoval.notices[v] {
 			acks++
 		}
 	}
-	return acks >= len(n.replayVoters)/2+1
+	return acks >= len(voters)/2+1
 }
 
 // removalConsent takes the IDs a notice names as removed (noticeBytes) as

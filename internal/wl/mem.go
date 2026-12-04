@@ -30,6 +30,13 @@ type slab struct {
 	top   int
 	heads [classes]uint64
 	used  int64 // bytes of the slots handed out
+	// held is how far the slab's pages are resident though its top lies
+	// lower: pages dropPages could not give back. resident counts them.
+	held int
+	// bump, while the key arena is moved down across turns (arenaMove),
+	// hands out slots only past top: a freed slot below may lie where the
+	// move puts the slots it has not moved yet.
+	bump bool
 }
 
 const (
@@ -63,12 +70,12 @@ var errSlabFull = errors.New("the store's slab is full")
 // of its class, not from past the slab's top.
 func (s *slab) reuses(n int) bool {
 	c, _ := classOf(n)
-	return s.heads[c] != 0
+	return s.heads[c] != 0 && !s.bump
 }
 
 func (s *slab) alloc(n int) (uint64, error) {
 	c, size := classOf(n)
-	if h := s.heads[c]; h != 0 {
+	if h := s.heads[c]; h != 0 && !s.bump {
 		s.heads[c] = *(*uint64)(unsafe.Pointer(&s.mem[h]))
 		s.used += int64(size)
 		return h, nil
@@ -91,6 +98,10 @@ func (s *slab) free(off uint64, n int) {
 	*(*uint64)(unsafe.Pointer(&s.mem[off])) = s.heads[c]
 	s.heads[c] = off
 }
+
+// resident is how far the slab's pages are taken: its top, or what it
+// could not give back past it (held).
+func (s *slab) resident() int { return max(s.top, s.held) }
 
 func (s *slab) bytes(off uint64, n int) []byte { return s.mem[off : int(off)+n : int(off)+n] }
 
@@ -131,7 +142,7 @@ func (s *slab) shrink(to int) {
 			*(*uint64)(unsafe.Pointer(&s.mem[prev])) = 0
 		}
 	}
-	dropPages(s.mem[to:s.top])
+	_ = dropPages(s.mem[to:s.top])
 	s.top = to
 }
 

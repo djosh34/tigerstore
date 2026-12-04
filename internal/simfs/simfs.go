@@ -1108,6 +1108,17 @@ func (h *Handle) ReadAll() ([]byte, error) {
 	return b, nil
 }
 
+// Size returns the content's length, as ReadAll's would be, with the
+// disk's faults of a read, but reads no sector, as lseek(SEEK_END) reads
+// none (simos.OS.Seek): a misread due stays due for the next read, and a
+// bad sector fails only a read of it.
+func (h *Handle) Size() (int64, error) {
+	if err := h.check(OpRead); err != nil {
+		return 0, err
+	}
+	return int64(h.f.size), nil
+}
+
 // ReadAt reads len(p) bytes at offset off.
 func (h *Handle) ReadAt(p []byte, off int64) (int, error) {
 	if err := h.check(OpRead); err != nil {
