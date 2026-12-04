@@ -150,7 +150,9 @@ func TestARemovedFollowerOutlivesTheLeadersLostCommit(t *testing.T) {
 			if t.Failed() {
 				explainSim(t, cfg, s)
 			}
-			s.shutdown()
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
 		}()
 		lead, follower := s.nodes[0], s.nodes[1]
 		follower.inactive = true
