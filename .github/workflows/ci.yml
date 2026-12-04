@@ -626,8 +626,8 @@ jobs:
   # The statement coverage of the internal/... packages, measured across
   # every package's tests, must be 80% at least. The simulator's tests
   # run under gosim, which coverage cannot measure, so the simulator's own
-  # packages are left out; the last step runs those tests that the sim
-  # and membership jobs do not.
+  # packages are left out; sim-others runs those tests that the sim and
+  # membership jobs do not.
   coverage:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -647,6 +647,29 @@ jobs:
           total=$(go tool cover -func="$RUNNER_TEMP/cover.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
           echo "internal/... coverage: $total%"
           awk -v t="$total" 'BEGIN { exit !(t >= 80) }'
+      - if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage
+          path: |
+            ${{ runner.temp }}/coverage.log
+          retention-days: 30
+
+  # The simulator's tests that sim's shards leave out, under gosim. They
+  # ran after the coverage in its job, which went past its 30 minutes at
+  # 3de0f203 (#1086): the coverage took 8m36s, and this step was cancelled
+  # after 21m18s, 5m49s of it building the tests (2m33s on the rerun).
+  # Here the job takes its setup, the build, and at most the 20 minutes
+  # of -test.timeout, which the tests themselves come nearer: they ran
+  # about 15.5 minutes of it.
+  sim-others:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: The other simulator tests under gosim
         shell: bash
         env:
@@ -659,11 +682,9 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: coverage
+          name: sim-others
           path: |
-            ${{ runner.temp }}/coverage.log
             ${{ runner.temp }}/sim-tests.log
-            ${{ runner.temp }}/cleaner.log
             ${{ runner.temp }}/sim-out
           retention-days: 30
 
@@ -764,7 +785,7 @@ jobs:
   # condition; no job here needs another, so nothing else skips them.
   ci:
     if: always()
-    needs: [lint, build, test, test-check, test-wl-slow, stress, determinism-lint, sim, replay, replay-compare, gosim-hooks, membership, smoke, apiserver, configmaps, difftest, difffuzz, fuzz, coverage, race-sim, rolling-upgrade, past-ram]
+    needs: [lint, build, test, test-check, test-wl-slow, stress, determinism-lint, sim, replay, replay-compare, gosim-hooks, membership, smoke, apiserver, configmaps, difftest, difffuzz, fuzz, coverage, sim-others, race-sim, rolling-upgrade, past-ram]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
