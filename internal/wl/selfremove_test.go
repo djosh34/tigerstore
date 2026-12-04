@@ -875,7 +875,7 @@ func feed(n *node, v *peerOut, b []byte, cuts ...int) {
 // ends, with no timeout.
 func TestAFencedRemovalEndsOnANoticeOfItsOldVotersRemoval(t *testing.T) {
 	n := fencedOfFive(t)
-	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes()
+	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes(1)
 	feed(n, &peerOut{peer: 2}, b, 16, 30)
 	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
 		t.Fatalf("node 1 stayed fenced after voter 2's notice named old voters 3, 4 and 5 removed: %v", err)
@@ -889,11 +889,11 @@ func TestAFencedRemovalEndsOnANoticeOfItsOldVotersRemoval(t *testing.T) {
 // names old voter 3 removed makes 3.
 func TestANoticeCountsNoMoreThanItProves(t *testing.T) {
 	n := fencedOfFive(t)
-	feed(n, &peerOut{peer: 2}, notifier(t, 2, 6, 9, 1, 2).noticeBytes())
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 6, 9, 1, 2).noticeBytes(1))
 	if n.selfRemoval.ready {
 		t.Fatal("IDs that were no other old voter at node 1's removal counted toward its quorum")
 	}
-	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3).noticeBytes())
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3).noticeBytes(1))
 	if !n.selfRemoval.ready {
 		t.Fatal("voter 3's removal, voter 2's notice and node 1's own did not make a quorum of 5")
 	}
@@ -905,11 +905,11 @@ func TestANoticeCountsNoMoreThanItProves(t *testing.T) {
 // sends is not waited for.
 func TestANoticeWithoutItsListCountsAsBefore(t *testing.T) {
 	n := fencedOfFive(t)
-	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3, 4).noticeBytes()[:16], 8)
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 3, 4).noticeBytes(1)[:16], 8)
 	if !n.selfRemoval.notices[2] || n.selfRemoval.notices[3] || n.selfRemoval.ready {
 		t.Fatalf("a notice without its list counted as %v", n.selfRemoval.notices)
 	}
-	feed(n, &peerOut{peer: 3}, notifier(t, 3).noticeBytes()[:16])
+	feed(n, &peerOut{peer: 3}, notifier(t, 3).noticeBytes(1)[:16])
 	if !n.selfRemoval.ready {
 		t.Fatal("two old voters' notices without lists and node 1's own did not make a quorum of 5")
 	}
@@ -935,7 +935,7 @@ func oldNoticeIn(pt []byte, pr, pw int) (from uint64, counted bool, next int) {
 // 16 bytes are the old notice, and the count that follows never reads as
 // the notice: it is at most noticeMaxRemoved.
 func TestAnOldReceiverReadsTheExtendedNoticeAsBefore(t *testing.T) {
-	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes()
+	b := notifier(t, 2, 1, 3, 4, 5).noticeBytes(1)
 	if len(b) != 16+8+4*8 || binary.LittleEndian.Uint64(b[16:]) != 4 || binary.LittleEndian.Uint64(b[24:]) != 1 {
 		t.Fatalf("the notice of member 2 with 4 removed is %x", b)
 	}
@@ -972,7 +972,7 @@ func TestAReplayDoesNotCountANoticesList(t *testing.T) {
 	if index, voters, _ := n.pendingRemoval(); index != 10 || len(voters) != 5 {
 		t.Fatalf("the pending removal is at %d with voters %v, want node 1's own at 10 with voters 1, 2, 3, 4 and 7", index, voters)
 	}
-	feed(n, &peerOut{peer: 2}, notifier(t, 2, 1, 7).noticeBytes())
+	feed(n, &peerOut{peer: 2}, notifier(t, 2, 1, 7).noticeBytes(1))
 	// The replay's next apply looks at the notices kept again, the list's
 	// among them if it counted.
 	n.stopOnNotices()
@@ -999,7 +999,7 @@ func TestAFencedFollowerEndsOnALaterMembersNotice(t *testing.T) {
 	if err := n.storageApply(removalApply(t, n.id)); err != nil || n.selfRemoval.apply == nil {
 		t.Fatalf("the follower's removal was not fenced: %v", err)
 	}
-	feed(n, &peerOut{peer: 4}, notifier(t, 4, 1, 2).noticeBytes())
+	feed(n, &peerOut{peer: 4}, notifier(t, 4, 1, 2).noticeBytes(1))
 	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
 		t.Fatalf("node 1 stayed fenced after member 4's notice named old voter 2 removed: %v", err)
 	}

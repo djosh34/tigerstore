@@ -57,8 +57,11 @@ type node struct {
 	// IDs it no longer holds. self is this node's name and client URLs,
 	// which it publishes at publishAt; seed are the members it was told
 	// of, which it dials until it has a list.
-	members   []member
-	removed   map[uint64]bool
+	members []member
+	removed map[uint64]bool
+	// notices are the pages of removed the notices to removed members
+	// take (noticeBytes).
+	notices   noticePages
 	self      member
 	publishAt time.Time
 	seed      []member

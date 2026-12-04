@@ -212,25 +212,71 @@ var ErrRemoved = errors.New("the member was removed from the cluster")
 // (noticeBytes, #994), before it closes it.
 const removedNotice = 0x6465766f6d6572 // "removed"
 
-// noticeMaxRemoved bounds the removed IDs a notice carries: 32 KiB of
-// them, an eighth of the read buffer that takes it (ptBuf).
+// noticeMaxRemoved bounds the removed IDs a notice may carry, as its
+// receiver reads it: 32 KiB of them, an eighth of the read buffer that
+// takes it (ptBuf).
 const noticeMaxRemoved = 4096
 
-// noticeBytes is the notice this node sends a member it removed: the
-// notice and its own ID, as before #994, then how many IDs follow and
-// those IDs, of the members whose removal it applied, at most
-// noticeMaxRemoved. A receiver from before #994 reads the first 16 bytes
-// and drops the rest.
-func (n *node) noticeBytes() []byte {
+// noticePage is how many removed IDs a notice carries: 8000 bytes, which
+// a fresh connection's first window takes whole, so the write before its
+// close is rarely cut (#1006's review).
+const noticePage = 1000
+
+// noticePages is where the next notice to each member takes up the
+// sorted removed IDs (noticeBytes), and sorted those IDs, taken when the
+// removed set last changed: a member removed that dials again gets the
+// next page, so that every removed ID reaches it within
+// ceil(len/noticePage) dials, whatever the set's size (#1006's review).
+// A notice goes only to a member in removed, and the pages go when the set
+// changes, so it holds at most one entry per removed member.
+type noticePages struct {
+	sorted []uint64
+	of     int // len(removed) when sorted was taken
+	next   map[uint64]int
+}
+
+// noticeBytes is the notice this node sends member to, which it removed:
+// the notice and its own ID, as before #994, then how many IDs follow and
+// those IDs, the next page of the members whose removal it applied. A
+// receiver from before #994 reads the first 16 bytes and drops the rest.
+func (n *node) noticeBytes(to uint64) []byte {
 	b := binary.LittleEndian.AppendUint64(nil, removedNotice)
 	b = binary.LittleEndian.AppendUint64(b, n.id)
-	ids := slices.Sorted(maps.Keys(n.removed))
-	ids = ids[:min(len(ids), noticeMaxRemoved)]
+	p := &n.notices
+	if p.sorted == nil || p.of != len(n.removed) {
+		// The removed set only grows: a removed ID never comes back.
+		p.sorted, p.of, p.next = slices.Sorted(maps.Keys(n.removed)), len(n.removed), nil
+	}
+	from := 0
+	if len(p.sorted) > noticePage {
+		from = p.next[to]
+		if p.next == nil {
+			p.next = map[uint64]int{}
+		}
+		if from+noticePage >= len(p.sorted) {
+			delete(p.next, to)
+		} else {
+			p.next[to] = from + noticePage
+		}
+	}
+	ids := p.sorted[from:min(from+noticePage, len(p.sorted))]
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ids)))
 	for _, id := range ids {
 		b = binary.LittleEndian.AppendUint64(b, id)
 	}
 	return b
+}
+
+// putNotice puts the notice to member to on s: its first 16 bytes, the
+// notice from before #994, in a TLS record of their own, then the list.
+// The write before the connection closes may be cut, by the socket's room
+// or a reset; a cut in the list's records drops the list, never the
+// notice (#1006's review).
+func (n *node) putNotice(s *sock, to uint64) {
+	b := n.noticeBytes(to)
+	s.put(b[:16])
+	s.seal()
+	s.put(b[16:])
 }
 
 // noticeIn reads what came back on outgoing peer connection v: nothing

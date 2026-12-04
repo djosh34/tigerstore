@@ -934,7 +934,7 @@ func (l *loop) takeHandoffs() {
 			// sender counts it as itself, not as the member it dialed.
 			if !n.mayPeer(h.peer) || h.to != n.id {
 				if n.removed[h.peer] {
-					h.pre.put(n.noticeBytes())
+					n.putNotice(h.pre, h.peer)
 					_, _ = h.pre.flush()
 				} else {
 					l.logger.Printf("refused a peer connection from %x meant for member %x", h.peer, h.to)
