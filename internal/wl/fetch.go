@@ -233,3 +233,29 @@ func (st *store) setCkpt(gen int, f ckptFile) {
 func (n *node) dropFetched() {
 	n.st.trimFetched(n.now.Add(-fetchedFor), fetchedMax(n.st.budget))
 }
+
+// fetchEntries reads off the loop the records of the let-go entries Raft
+// asked for that the page cache lacks (logStorage.Entries, #704), within
+// the bytes the storage reserves for them (reserveAway). The loop checks
+// and keeps those that still name the same record when they come; Raft
+// takes them at its next ask.
+func (n *node) fetchEntries() error {
+	s := n.storage
+	ws := s.reserveAway(n.now)
+	if len(ws) == 0 {
+		return nil
+	}
+	w := n.wal
+	work := func() func() error {
+		for k := range ws {
+			ws[k].rec = make([]byte, walEntHdr+int(ws[k].e.n))
+			ws[k].read = w.readDurable(ws[k].rec, ws[k].e.off-walEntHdr)
+		}
+		return func() error { return s.finishFetch(ws, n.now) }
+	}
+	if n.shell == nil {
+		return work()()
+	}
+	n.shell.offLoop(work)
+	return nil
+}

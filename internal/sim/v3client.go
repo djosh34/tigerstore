@@ -275,6 +275,9 @@ var v3Errors = []struct{ v3, server error }{
 	{rpctypes.ErrEmptyKey, rpctypes.ErrGRPCEmptyKey},
 	{rpctypes.ErrNoSpace, rpctypes.ErrGRPCNoSpace},
 	{rpctypes.ErrStopped, rpctypes.ErrGRPCStopped},
+	// A busy refusal, which busyAnswered counts by the server's error
+	// (#1046).
+	{rpctypes.ErrTooManyRequests, rpctypes.ErrGRPCRequestTooManyRequests},
 }
 
 // v3Error is err as the server sent it: the server's error for one that

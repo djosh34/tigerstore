@@ -143,6 +143,7 @@ func (n *node) proposeBatch(now time.Time) {
 	f.flags = append(f.flags[:0], n.batchFlags...)
 	n.batchAlarm = nil
 	n.proposed = append(n.proposed, proposal{seq: seq, at: now})
+	n.proposeCap(seq)
 	if n.batchInRing {
 		// A leader's Raft copies the proposal as it takes it, so only the
 		// forward table holds the leader's batch. A follower's waits for
@@ -173,8 +174,10 @@ func (n *node) proposeBatch(now time.Time) {
 		}
 		f.handles = f.handles[:0]
 		// The batch never comes to the log: the room its writes were
-		// taken for is free again (ringRefuses).
+		// taken for is free again (ringRefuses), and the tables' growth
+		// held for them (keycap.go).
 		n.releasePledge(f)
+		n.failedCap(seq)
 		if n.putTimings != nil && n.lead == 0 {
 			// No leader means this proposal never took effect. A leader
 			// change is ambiguous, so its metadata still allows a late apply.
@@ -224,7 +227,9 @@ func (n *node) expireProposals() {
 		f.handles = f.handles[:0]
 		// A batch lost on the way to the log, as a follower's to its
 		// leader, never comes there: the room its writes were taken for
-		// is free again (ringRefuses).
+		// is free again (ringRefuses). The tables' growth held for them
+		// stays (keycap.go): one that timed out after a leader change may
+		// still apply.
 		n.releasePledge(f)
 	}
 	if k > 0 {

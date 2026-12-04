@@ -224,6 +224,13 @@ type Config struct {
 	// wl checkpoint writes in one write (wl.Config.CheckpointChunkKeys).
 	ckptCrash     bool
 	ckptChunkKeys int
+	// heldEntries, if set, is the most of their data a wl node's Raft
+	// storage holds of its entries (wl.Config.HeldEntries).
+	heldEntries int64
+	// tablesLine, if set, is how much a wl node's tables take before it
+	// raises NOSPACE (wl.Config.TablesLine): the simulator's tables are
+	// refused at their own room before a quarter of any budget (#1034).
+	tablesLine int64
 	// promoteThroughFollower sends the membership work's promotion to a
 	// voter that does not lead, which forwards it to the leader (#783).
 	promoteThroughFollower bool
@@ -549,6 +556,23 @@ type node struct {
 	// operator replaces it (replace), after which it joins the cluster
 	// as a new member.
 	corrupted, fenced, joins bool
+	// fences are the times the node was fenced, and damageStops those its
+	// process stopped on damage it found (a value or record that does not
+	// check), both kept when an operator replaces it: a call in flight at
+	// one was cut off by the fault, not refused by a sound node (checkLive,
+	// #965, #989).
+	fences, damageStops []int64
+	// leaderStops are the spans this node's process, sound, still named as
+	// leader one that had stopped on an injected fault, damage it found or
+	// a disk call's error (leaderStopped): a write it forwarded to that
+	// leader waits, as etcd's does, until the request timeout (7 s) drops
+	// it, past a client's own deadline (checkLive, #1058, #1065).
+	leaderStops []leaderStop
+	// faultDowns are the spans the node was down for a fault it met: from
+	// a damage stop or a fence until it, or its replacement, started
+	// again, the last open until then. Kept when an operator replaces it:
+	// a call refused in one found no process to answer (#995).
+	faultDowns [][2]int64
 	// catchUp, for a member an operator added in a fenced node's place,
 	// is the entry it must apply before the end of stalls[catchUpWin] is
 	// set, 0 once it did.
@@ -557,6 +581,9 @@ type node struct {
 	// inactive is a member not yet added, or a process stopped because
 	// it was removed. Cold recovery must still read that process's disk.
 	inactive bool
+	// outAt is when the node last went out for good, fenced or inactive
+	// on its removal, 0 if it never did while the run ran (recovered).
+	outAt int64
 	// rotted is set when the run flipped a bit of a value of entry
 	// rotEntry, in segment rotSeg, file rotFile, on the disk of this
 	// running node. It stays set even if recovery no longer names that
@@ -673,6 +700,10 @@ type Sim struct {
 	end       chan struct{}
 	ended     bool
 	wg, procs sync.WaitGroup
+	// stuckRun is set once a start found a node's last process had not
+	// returned from Run within runEndLimit (ran): the shutdown then waits
+	// for the processes no longer than that.
+	stuckRun bool
 
 	healAt, stopAt, endAt int64
 	// wallStacks is every goroutine's stack when the run passed its limit
@@ -803,7 +834,10 @@ type Sim struct {
 	// chunks where the run's records keep their older bytes (arena).
 	pages, chunks *keptPages
 	stats         Stats
-	uncached      atomic.Int64 // the reads Faults.Uncached sent off the loop
+	// slowReads, if set by a test, holds every read of one node's log
+	// segments until the test lets them go (file.ReadAt).
+	slowReads atomic.Pointer[slowReads]
+	uncached  atomic.Int64 // the reads Faults.Uncached sent off the loop
 	// snaps is how far the snapshot streams the nodes served got
 	// (progress).
 	snaps snapProgress
@@ -946,8 +980,12 @@ type Stats struct {
 	// SlowWatchers counts the watch clients that turned slow.
 	SlowWatchers int
 	// Uncached counts the wl nodes' reads that found their bytes out of
-	// the page cache (Faults.Uncached).
-	Uncached int
+	// the page cache (Faults.Uncached), and UncachedEntries the entries
+	// a leader read off its loop so for a follower's append.
+	// UnappliedEntryReads counts the entries past Raft's applied index
+	// wl nodes read back from the log on their loops, but for a start's
+	// replay, which ReplayEntryReads counts (#1060's rulings).
+	Uncached, UncachedEntries, UnappliedEntryReads, ReplayEntryReads int
 	// Replaced counts the nodes fenced for good that an operator replaced,
 	// and QuorumLostAt is when a majority of the voters was fenced for
 	// good (Config.LoseQuorum), or the last fence for good of a run that
@@ -1082,7 +1120,9 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		if err != nil {
 			// A failed formation is the run's failure, with its report.
 			res := &Result{Clients: cfg.Clients + cfg.V3Clients, nodes: f.nodes, Report: f.report()}
-			f.shutdown()
+			if se := f.shutdown(); se != nil {
+				err = errors.Join(err, se)
+			}
 			// Every goroutine of the formation has ended.
 			res.Stats, res.Trace, res.stacks = f.stats, f.trace, f.wallStacks
 			err = fmt.Errorf("forming the cluster: %w", err)
@@ -1091,7 +1131,13 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 			}
 			return res, err
 		}
-		f.shutdown()
+		if se := f.shutdown(); se != nil {
+			// A process of the formation that never returned would run on
+			// the disks the run starts from.
+			res := &Result{Clients: cfg.Clients + cfg.V3Clients, nodes: f.nodes, Report: f.report()}
+			res.Stats, res.Trace, res.stacks = f.stats, f.trace, f.wallStacks
+			return res, fmt.Errorf("forming the cluster: %w", se)
+		}
 	}
 	s, err := newSimFrom(cfg, f)
 	if err != nil {
@@ -1162,10 +1208,13 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		err = inspect(s)
 	}
 	res.Report = s.report()
-	s.shutdown()
+	se := s.shutdown()
 	res.Trace = s.trace
 	if err == nil {
 		err = s.failure()
+	}
+	if se != nil && !errors.Is(err, se) {
+		err = errors.Join(err, se)
 	}
 	if s.pages != nil {
 		res.Stats.KeptPages = s.pages.puts
@@ -1682,7 +1731,18 @@ func (s *Sim) fenceFollower() {
 		n.why = "the run damaged its log to fence it"
 		s.crash(n)
 		if !s.flipWLRecord(n) {
-			s.fail("FenceAt: node %d has no synced record to damage", n.id)
+			// The log holds no record a sync's mark claims yet, as right
+			// after a sync with no mark past the checkpoint's offset:
+			// damage there reads as the torn last sync (wlClaimed). The
+			// node starts again and the fence is tried 100 ms later, while
+			// the clients run (#1074's Opus re-check).
+			if s.now() >= s.stopAt {
+				s.fail("FenceAt: node %d's log held no record a sync's mark claims to damage by the clients' stop at %d ms", n.id, s.stopAt/Millisecond)
+				return
+			}
+			s.tracef("node %d: no record a mark claims to damage to fence it yet", n.id)
+			s.restartLater(n, 1)
+			s.after(100*Millisecond, s.fenceFollower)
 			return
 		}
 		n.corrupted = true
@@ -1710,6 +1770,12 @@ var lagAtEndKey = []byte("lag-at-end")
 func (s *Sim) holdBack() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if at := s.stopAt + s.cfg.ClientTimeout + 100*Millisecond; s.now() < at {
+		// The clients' stop moved since this was set (extendLiveness):
+		// they still call the follower (#1004's Astra review).
+		s.at(at, s.holdBack)
+		return
+	}
 	lead := s.leaderIdx()
 	var lagged, other *node
 	for _, n := range s.nodes {
@@ -2112,7 +2178,7 @@ func (s *Sim) start(n *node) error {
 	wait := s.rng.Int64N(TickTime)
 	ran := n.ran
 	s.mu.Unlock()
-	if !s.sleep(wait) || !s.ran(ran) {
+	if !s.sleep(wait) || !s.ran(n, ran) {
 		s.mu.Lock()
 		n.starting = false
 		s.mu.Unlock()
@@ -2136,20 +2202,47 @@ func (s *Sim) start(n *node) error {
 	return nil
 }
 
-// ran waits for a node's last process to return from its Run, if it had
-// one: nothing of it then runs on the disk the next one starts from. It
-// reports false if the run ended meanwhile.
-func (s *Sim) ran(ran <-chan struct{}) bool {
+// ran waits for node n's last process to return from its Run, if it had
+// one: nothing of it then runs on the disk the next one starts from. A
+// wait shows in the trace, and one past runEndLimit fails the run, which
+// names the node, rather than a check later on the node left down (#945).
+// It reports false if the run ended or failed meanwhile.
+func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 	if ran == nil {
 		return true
 	}
 	select {
 	case <-ran:
 		return true
+	default:
+	}
+	s.mu.Lock()
+	s.tracef("node %d: its start waits for its last process to end", n.id)
+	from := s.now()
+	s.mu.Unlock()
+	t := time.NewTimer(time.Duration(runEndLimit))
+	defer t.Stop()
+	select {
+	case <-ran:
+		s.mu.Lock()
+		s.tracef("node %d: its last process ended, %s after its start began to wait", n.id, seconds(s.now()-from))
+		s.mu.Unlock()
+		return true
+	case <-t.C:
+		s.mu.Lock()
+		s.fail("node %d: its last process did not return from Run within %s, so the node cannot start again", n.id, seconds(runEndLimit))
+		s.stuckRun = true
+		s.mu.Unlock()
+		return false
 	case <-s.end:
 		return false
 	}
 }
+
+// runEndLimit is how long a start waits for the node's last process to
+// return from its Run: its stop ends what it started, and the simulator
+// cut its network, so seconds are already far past what one takes.
+const runEndLimit = 30 * Second
 
 // refusesDamage reports whether err is recovery refusing a log it read
 // damaged, or a wl node's checkpoint. A segment's header has no checksum of its own, so damage to its
@@ -2189,6 +2282,20 @@ func (s *Sim) restartLater(n *node, d int64) {
 func (s *Sim) exited(p *proc, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.exitedLocked(p, err)
+}
+
+// exitedLocked is exited with the lock held: a test that reads the nodes
+// and stops a process in one hold of the lock, so that no turn runs
+// between them, calls it (#1072).
+func (s *Sim) exitedLocked(p *proc, err error) {
+	// The process's last turn kept its store (wl.TurnState.State), which
+	// the end's comparison reads only of live processes: kept past the
+	// exit, every stopped node's store stayed on the heap, as its log
+	// values once did (TestWLStoppedNodesAreLetGo).
+	if p.wl != nil {
+		p.wl.turn.State = nil
+	}
 	n := p.n
 	if n.proc != p {
 		return
@@ -2205,6 +2312,7 @@ func (s *Sim) exited(p *proc, err error) {
 		// end, it stays down, as an operator would replace its disk, and
 		// the checks at the end leave it out.
 		s.stats.RotStops++
+		s.damageStopped(n)
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
 			s.crash(n)
@@ -2216,13 +2324,16 @@ func (s *Sim) exited(p *proc, err error) {
 		// failed fetch, and recovery found the damage and ended the
 		// process, as a start on this disk refuses it. The restart
 		// fences it.
+		s.damageStopped(n)
 		s.stopNode(n)
 	case s.cfg.Membership && (core.FailureOf(err) == core.Leave || errors.Is(err, wl.ErrRemoved)):
 		if w := &s.membership; n.id == w.id && errors.Is(err, wl.ErrRemoved) {
 			w.stoppedAt, w.stoppedCommit = s.now(), n.hs.commit
 		}
 		n.inactive = true
+		n.outAt = s.now()
 		s.down(n)
+		s.outAfterHealing()
 	case injected(err):
 		// Only injected faults may fail; the node stops at once and never
 		// retries, as a failed fsync leaves the file in an unknown state.
@@ -2236,6 +2347,15 @@ func (s *Sim) exited(p *proc, err error) {
 		n.disk.Fault = nil
 		// A short write that stopped the node made no NOSPACE to disarm.
 		n.shortArmed = false
+		// A write a peer forwarded to the process it named as leader is lost
+		// with it, whatever that process's role by now (#1065). A process
+		// that had not recovered yet is one no peer named: those that name
+		// its node name the process before it, whose own stop opened their
+		// spans if it was one that does, and none if it was a kill
+		// (#1067's Opus review).
+		if p.wl.recovered {
+			s.leaderStopped(n, s.now())
+		}
 		if s.cfg.syncFaultExits || s.rng.IntN(2) == 0 {
 			// The process exits and starts again on a machine that keeps
 			// its page cache, where a failed sync left bytes that never
@@ -2557,6 +2677,7 @@ func (s *Sim) down(n *node) {
 		n.disk.Fault = nil
 	}
 	n.proc, n.duringInstall = nil, nil
+	n.leaderKnown(s.now(), 0, 0)
 	n.since = s.now()
 	if n.why == "" {
 		n.why = "the run took it down"
@@ -2593,7 +2714,8 @@ func (s *Sim) lateStop() {
 	if s.healed && s.now() <= s.recovered() {
 		// The guaranteed disk fault fired after healing. The liveness
 		// rule starts once the node is back (check.go); the clients keep
-		// going for 3 s more than that, so the rule has calls to check.
+		// going under it for Heal less LiveAfter, at least 3 s
+		// (extendLiveness), so the rule has calls to check.
 		// Only a stop before the rule would have started counts, so the
 		// bound stays fixed:
 		// a node that keeps stopping later fails the rule. A run with a
@@ -2710,15 +2832,44 @@ func (s *Sim) checkRequestedQuorumLoss(atHealing bool) {
 	}
 }
 
+// markHealed marks the run healed: every link's window grows
+// (conn.window), and the writers and pollers the old one held go on
+// (growWindows). It returns the writers' wakes, for the caller to close
+// after the lock. The lock is held.
+func (s *Sim) markHealed() []chan struct{} {
+	s.healed = true
+	return s.growWindows()
+}
+
+// outAfterHealing extends the clients' run once a node went out for good
+// after healing, fenced or inactive on its removal, while they still run:
+// the rule's start moves then (recovered), past what healing's
+// extendLiveness saw. One that goes out after the clients stopped moves
+// neither (#1004's reviews). The lock is held.
+func (s *Sim) outAfterHealing() {
+	if s.healed && s.now() < s.stopAt {
+		s.extendLiveness()
+	}
+}
+
 // heal ends the faults: every link comes up, half-open links and disk
 // stalls end, and every node that is down starts.
 func (s *Sim) heal() {
 	s.mu.Lock()
-	s.healed = true
+	wakes := s.markHealed()
 	s.tracef("healing")
+	// A node fenced by now moves the rule's start (recovered). A run whose
+	// start did not move by healing keeps its stop (#1004's Astra review);
+	// a node that goes out later moves it then (outAfterHealing).
+	if s.liveFrom() > s.healAt+s.cfg.LiveAfter {
+		s.extendLiveness()
+	}
 	s.checkRequestedQuorumLoss(true)
 	if s.err != nil {
 		s.mu.Unlock()
+		for _, w := range wakes {
+			wakeUp(w)
+		}
 		return
 	}
 	if !s.grayOnce || s.grayDropped {
@@ -2760,6 +2911,9 @@ func (s *Sim) heal() {
 		}
 	}
 	s.mu.Unlock()
+	for _, w := range wakes {
+		wakeUp(w)
+	}
 	for _, n := range down {
 		if err := s.start(n); err != nil {
 			s.mu.Lock()
@@ -2816,17 +2970,76 @@ func (s *Sim) thaw() {
 }
 
 // shutdown ends the run: every process goes down and every goroutine of
-// the run ends.
-func (s *Sim) shutdown() {
+// the run ends. It returns the error naming each node whose last process
+// did not return from Run, nil if every one did.
+func (s *Sim) shutdown() error {
 	s.mu.Lock()
 	s.stop()
 	for _, n := range s.nodes {
 		s.down(n)
 	}
+	bounded := s.stuckRun
 	s.mu.Unlock()
-	s.wg.Wait()
-	s.procs.Wait()
+	if !bounded {
+		// No start found a stuck process: the shutdown waits as before,
+		// with no goroutine or timer of its own. Bounded on every run, its
+		// goroutine and timer moved the run's scheduling, and seed 483 of
+		// TestScenarios failed (#978's ruling (a)). A process stuck with
+		// no start having waited the full limit for it holds the shutdown,
+		// as before: the test's own timeout ends it, naming no node.
+		s.wg.Wait()
+		s.procs.Wait()
+		return nil
+	}
+	// A start found a process stuck (ran): every goroutine and process is
+	// waited for no longer than a start would wait for one (runEndLimit),
+	// each node whose last process did not return from Run is named in the
+	// trace and in the run's failure, and the error naming them is
+	// returned, for the callers that read no failure of the run. Waited
+	// for with no bound, the stuck process held the shutdown, and the
+	// failure, for good (#978's reviews).
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		s.procs.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-time.After(time.Duration(runEndLimit)):
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var stuck []error
+	for _, n := range s.nodes {
+		if n.ran == nil {
+			continue
+		}
+		select {
+		case <-n.ran:
+		default:
+			e := fmt.Errorf("node %d: its last process did not return from Run within %s of the run's shutdown", n.id, seconds(runEndLimit))
+			s.tracef("%v", e)
+			stuck = append(stuck, e)
+		}
+	}
+	if len(stuck) == 0 {
+		stuck = append(stuck, fmt.Errorf("the run's goroutines did not end within %s of its shutdown", seconds(runEndLimit)))
+		s.tracef("%v", stuck[0])
+	}
+	err := errors.Join(stuck...)
+	s.fail("%w", err)
+	return err
 }
 
 // applied is the index p's node applied.
 func (p *proc) applied() uint64 { return p.wl.turn.Applied }
+
+// slowReads holds node n's reads of its log segments until release is
+// closed, as a disk behind other writes does (#1060); held counts them.
+type slowReads struct {
+	n       *node
+	held    atomic.Int64
+	release chan struct{}
+}

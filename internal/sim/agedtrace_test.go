@@ -32,6 +32,84 @@ import (
 // it, and one whose old process still runs waits. A killed leader's leave
 // ends once the kill cuts its connection to the peer it hands the
 // leadership to, instead of after 5 s.
+// #915 changed both (trace acb60125d77f6460, history f6f2cbf7aa5e1458
+// before): a start reads its log's segments with a seek and in chunks,
+// not whole. The fork's traces are the same up to 4087 ms, where node 3
+// refuses a misread log either way, but the misread's flipped byte, drawn
+// from the run's random stream as the segment is read, lands in another
+// record. The aging's trace is the same.
+// #915's follow-up changed both (trace da49d004eb38222e, history
+// a71a4c0a9b94f717 before): each sync's mark goes first in the next sync,
+// in a place the sync before left zeroed, and the marked file is 8 bytes
+// longer. With the mark last and #977's shorter file, the run gives the
+// pin before.
+// #1017's review changed both again (trace c66b30f9bc8a2d0b, history
+// 3bc885424ac0fb13 before): a run's first sync opens with a mark, and a
+// job with no records ends at the log's data, not past the next sync's
+// mark. With neither, the run gives the pin before.
+// #998's key cap changed both in the fork alone (trace 41268f62b7217d7c,
+// history 93fcbf48b3ad0503 before); the aging is unchanged. The fork's
+// nodes run with a drawn memory budget, which each now announces in its
+// member attributes and its checkpoints keep (fieldBudget), and an idle
+// node goes on with a move of the key arena every turn (idleTrim). Control
+// on the final head: with the field never written, announces() not
+// comparing budgets and idleTrim reporting only the trim, the fork gave
+// 41268f62b7217d7c again. With the field never written but the
+// comparison kept, a node re-announced each second, and the fork moved
+// elsewhere.
+// #1040's review changed both (trace c0822f9e34fc6975, history
+// 39ea8d58efaaa0ee before): a move of the history down runs a turn after
+// the apply that makes it due, not in it. With the move in the apply, as
+// before, the run gives the pin before.
+// #1039's review changed the trace (57af712b298cf4bb before; the
+// history is unchanged): a start counts the backlog of the entries its log
+// holds past its applied index (seedBacklog), which the fork's restarts
+// hold. With the start counting none, as before, the run gives the pin
+// before.
+// #1039's ruling on Opus's check changed the trace (af0b15e38eadb643
+// before; the history is unchanged): a checkpoint keeps the mark of a
+// member of the bootstrap conf state (member.seed, fieldSeed). With the
+// mark left out of the checkpoint, as before, the run gives the pin
+// before.
+// #960's healing fix changed both (trace b86df211388bc440, history
+// eae85ac13562f2c9 before): a leader no longer sends an append again
+// while the copy before it is unanswered (peerOut.holds), and its
+// heartbeats keep their own connection until those are answered
+// (noteLanes). With holds off and the lane cleared at any answer, as
+// before, the run gives the pin before.
+// #976 changed both (trace 03c1b3f70a59076d, history d05b88ea2be64af2
+// before): Raft's let-go entries are read with a read that must not
+// wait, and one the fork asks for finds its record out of the page cache
+// (Faults.Uncached): Entries answers short, and the record is read off
+// the loop (#704, #1060). The node log's stats line also counts the
+// entries read off the loop. With the entries read on the loop as
+// before, the history is the one before; with that and the stats line's
+// old wording, the run gives the pin before.
+// #976's Astra review changed the trace (cfc48a737073e52f before; the
+// history is unchanged): the stats line counts the entries past Raft's
+// applied index read back on the loop, those of the start's replay
+// apart. With the line's old wording, the run gives the pin before.
+// #1060's ruling on the fault cases changed the trace (0a3609ad35f55088
+// before; the history is unchanged): the start's replay runs to the last
+// entry the start recovered, not its commit, and the stats line counts
+// the reads past that commit with it. With the replay to the commit, the
+// run gives the pin before.
+// #976's Opus review changed both (trace 99f8746598f6b54c, history
+// 52ebe365766549cf before): Raft taking a fetched entry lets it go at
+// once, not at the next fetch, so the fork's leader reads one again where
+// it kept it before. With a taken entry kept until the next fetch, the run
+// gives the pin before.
+// #1004 changed both (trace 14a961e2eda59c88, history 0ca44babd4388cae
+// before): #851's whole liveness window and #925's large window once
+// healed. A node is fenced at healing in this fork, so the clients run the
+// rule's whole window, and once healed every link moves its bytes as a
+// window of 4 MiB lets it. With both changes off, the run gives the pin
+// before.
+// #1004's Astra review changed both (trace 670596baf91a4572, history
+// 149af70e6262e75c before): healing moves the clients' stop only for a
+// run whose rule's start moved, a fence after healing moves it, LagAtEnd
+// waits for the moved stop, and healing wakes the writers the old window
+// held. With those four off, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -45,7 +123,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace acb60125d77f6460 history f6f2cbf7aa5e1458"
+			const want = "seed 1000: trace f609cc4f422bd2ef history e54ae62569858f15"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
