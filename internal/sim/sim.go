@@ -97,9 +97,10 @@ type Config struct {
 	// that time until healing.
 	StallLeaderAt int64
 	// DeposeLeaderAt, if set, pauses whichever node leads at that time
-	// for 2 s, past an election, so that it comes back a follower of
-	// another, and 7 s after that pause began pauses it again until
-	// healing (B10's case: only a deposed leader keeps lease deadlines on
+	// for deposePause, past an election, so that it comes back a follower
+	// of another, and 7 s after that pause began pauses it again until
+	// healing, if the process it paused runs as a follower of another
+	// leader (B10's case: only a deposed leader keeps lease deadlines on
 	// a follower; the second pause gives it more chances to fall behind
 	// the log past a lease's TTL).
 	DeposeLeaderAt int64
