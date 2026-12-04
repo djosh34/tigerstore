@@ -119,6 +119,10 @@ import (
 // contexts select at other points, which under gosim yield.
 // With #940's shutdown never armed (interruptOn a no-op) and the
 // goroutines on Run's context again, the run gives the pin before.
+// #950's fence changed the trace (e6918739444e087f before; the history
+// is unchanged): a voter removed now fences its removal until the
+// survivors know the commit, and the fork replaces a member. With main's
+// wl under #992's simulator, the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -132,7 +136,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace e6918739444e087f history 53b5aea134b2c010"
+			const want = "seed 1000: trace 6761c8cfa333c15a history 53b5aea134b2c010"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}

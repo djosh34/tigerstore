@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -51,8 +52,11 @@ func (n *node) ready() error {
 	if f := testHoldApply.Load(); len(n.heldApplies) > 0 && (f == nil || !(*f)(n)) {
 		held := n.heldApplies
 		n.heldApplies = nil
-		for _, m := range held {
-			if err := n.storageApply(m); err != nil {
+		for _, h := range held {
+			if err := n.reload(h); err != nil {
+				return err
+			}
+			if err := n.storageApply(h.m); err != nil {
 				return err
 			}
 		}
@@ -432,22 +436,23 @@ const slowSync = time.Second
 
 // testHoldApply, if set, holds node n's applies while it reports true;
 // they run in order once it reports false
-// (TestAForwardedTokenWaitsForTheLeadersApply). Each is held as holdApply
-// holds one, its entries' data copied: a follower's lie in the receive
-// ring, whose sweep lets a stable entry's span go, applied or not. Held
-// as they were, a hold long enough for the ring to come round had them
-// written over, and the node skipped them as no batch once they ran: it
-// held 876 Txns fewer than its peers at the same applied index (#1042).
+// (TestAForwardedTokenWaitsForTheLeadersApply). Each reads its entries
+// back as it runs, as a held apply does (reload): a follower's lie in the
+// receive ring, whose sweep lets a stable entry's span go, applied or
+// not. Run with the data it was handed, a hold long enough for the ring
+// to come round had them written over, and the node skipped them as no
+// batch: it held 876 Txns fewer than its peers at the same applied index
+// (#1042).
 var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
 	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
-		n.heldApplies = append(n.heldApplies, holdApply(m, 0).m)
+		n.heldApplies = append(n.heldApplies, holdApply(m, 0))
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
-		// No later apply can pass our committed removal, nor may it be
-		// acknowledged while the already-owned apply prefix is held.
+		// No later apply can pass our committed removal: the node leaves.
+		n.leaveApplied(m)
 		return nil
 	}
 	if len(n.notDurable) > 0 {
@@ -458,26 +463,55 @@ func (n *node) storageApply(m *pb.Message) error {
 	return n.storageApplyReady(m, 0)
 }
 
-// heldApply is an apply of Raft's, from its entry at from on, that waits
-// for the durable commit to cover that entry (waitsForDurable).
+// heldApply is an apply of Raft's, of its entries first to last, that
+// waits for the durable commit to cover the first (waitsForDurable), or
+// for testHoldApply. It keeps none of them: reload reads them back as it
+// resumes. first is 0 for an apply of no entry.
 type heldApply struct {
-	m    *pb.Message
-	from int
+	m           *pb.Message
+	first, last uint64
 }
 
-// holdApply holds m from its entry at from on, with those entries' data
-// copied to the heap. A follower's lies in the receive or the proposal
-// ring, whose sweep lets a stable entry's span go, applied or not
-// (spanFree): the ring would write over it before the apply resumes
-// (#933's review). The responses keep theirs: Raft reads only their
-// sizes.
+// holdApply holds apply m from its entry at from on. A follower's entries
+// lie in the receive or the proposal ring, whose sweep lets a stable
+// entry's span go, applied or not, and lets the storage read the entry
+// back from the log from then on (spanFree, letGo): the ring may write
+// over the bytes the apply was handed (#933's review). It keeps no entry,
+// neither Raft's nor one read back for an apply held again, while it
+// waits: those read back lay on the heap, outside the budget's worst case
+// (#936, #992's review).
 func holdApply(m *pb.Message, from int) heldApply {
-	ents := slices.Clone(m.GetEntries())
-	for i := from; i < len(ents); i++ {
-		ents[i] = proto.CloneOf(ents[i])
+	ents := m.GetEntries()
+	if from >= len(ents) {
+		m.Entries = nil
+		return heldApply{m: m}
 	}
-	m.Entries = ents
-	return heldApply{m: m, from: from}
+	h := heldApply{m: m, first: ents[from].GetIndex(), last: ents[len(ents)-1].GetIndex()}
+	m.Entries = nil
+	return h
+}
+
+// reload reads the entries of held apply h back from Raft's storage, as
+// it resumes, every one of them: the storage answers short, with no
+// error, for entries out of the page cache up to Raft's applied index
+// (errAway), and an apply of fewer than Raft handed would leave them out
+// (#992's review).
+func (n *node) reload(h heldApply) error {
+	if h.first == 0 {
+		return nil
+	}
+	got, err := n.storage.Entries(h.first, h.last+1, math.MaxUint64)
+	if err == nil {
+		err = n.storage.failed
+	}
+	if want := h.last - h.first + 1; err == nil && uint64(len(got)) != want {
+		err = fmt.Errorf("%d of entries %d to %d", len(got), h.first, h.last)
+	}
+	if err != nil {
+		return fmt.Errorf("read held entries back: %w", err)
+	}
+	h.m.Entries = got
+	return nil
 }
 
 // waitsForDurable reports whether committed entry idx is one whose apply
@@ -496,15 +530,22 @@ func (n *node) waitsForDurable(idx uint64) bool {
 func (n *node) resumeApplies() error {
 	for len(n.notDurable) > 0 && n.selfRemoval.apply == nil {
 		h := n.notDurable[0]
-		if n.waitsForDurable(h.m.GetEntries()[h.from].GetIndex()) {
+		if h.first > 0 && n.waitsForDurable(h.first) {
 			return nil
 		}
 		n.notDurable = n.notDurable[1:]
-		if err := n.storageApplyReady(h.m, h.from); err != nil {
+		if err := n.reload(h); err != nil {
+			return err
+		}
+		if err := n.storageApplyReady(h.m, 0); err != nil {
 			return err
 		}
 	}
-	// A removal of our own holds what came after it (storageApply).
+	// A removal of our own holds what came after it: the node leaves
+	// (storageApply).
+	for _, h := range n.notDurable {
+		n.leaveApplied(h.m)
+	}
 	n.notDurable = nil
 	return nil
 }
@@ -520,6 +561,14 @@ func (n *node) dropHeldApplies() {
 		}
 	}
 	n.notDurable = nil
+	// Those testHoldApply holds came after them; released after the
+	// install, they would read entries it compacted away.
+	for _, h := range n.heldApplies {
+		for _, r := range h.m.Responses {
+			_ = n.rn.Step(r)
+		}
+	}
+	n.heldApplies = nil
 }
 
 func (n *node) storageApplyReady(m *pb.Message, from int) error {
@@ -578,6 +627,9 @@ func (n *node) storageApplyReady(m *pb.Message, from int) error {
 	for _, r := range m.Responses {
 		_ = n.rn.Step(r)
 	}
+	// A replay that ends without fencing our removal stops on the notices
+	// kept meanwhile.
+	n.stopOnNotices()
 	return n.afterApply()
 }
 
@@ -660,6 +712,9 @@ const msgHdr = 1 + 1 + 8*7 + 4
 
 // sendPeer writes m into the send buffer of its peer.
 func (n *node) sendPeer(m *pb.Message) {
+	if n.fencedPastAChange() {
+		return
+	}
 	if n.silent {
 		// A leader on a stalled disk (silent.go). A snapshot it does
 		// not send failed, so that Raft sends it again later.

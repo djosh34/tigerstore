@@ -144,7 +144,13 @@ func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) 
 		cfg.Duration = 3 * Second
 		var under, want, stoppedAt, healAt int64
 		res, err := runWith(t, cfg, func(s *Sim) error {
-			stoppedAt, healAt = s.membership.stoppedAt, s.healAt
+			// When the added member went out on its removal.
+			for _, n := range s.nodes {
+				if n.id == s.membership.id && n.inactive {
+					stoppedAt = n.outAt
+				}
+			}
+			healAt = s.healAt
 			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
 			return nil
 		})

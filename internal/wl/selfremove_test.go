@@ -48,11 +48,14 @@ func TestRemovingLeaderWaitsForSurvivingCommitKnowledge(t *testing.T) {
 	if err := n.storageApply(m); err != nil {
 		t.Fatal(err)
 	}
-	if n.selfRemoval.apply != m || n.selfRemoval.index != 10 || n.selfRemoval.offset != 1 || n.applied != 9 || n.memberAt(n.id) < 0 {
-		t.Fatal("the barrier copied, applied, or lost its already-owned prefix")
+	// The fence keeps the parsed change and its index, and none of the
+	// apply's entries (#992's review).
+	if n.selfRemoval.apply == nil || len(n.selfRemoval.apply.GetEntries()) != 0 || n.selfRemoval.index != 10 || n.selfRemoval.change.GetNodeId() != n.id || n.applied != 9 || n.memberAt(n.id) < 0 {
+		t.Fatal("the barrier kept its apply's entries, applied the removal, or lost it")
 	}
+	fence := n.selfRemoval.apply
 	later := &pb.Message{Entries: []*pb.Entry{{Index: new(uint64(11))}}}
-	if err := n.storageApply(later); err != nil || n.applied != 9 || n.selfRemoval.apply != m {
+	if err := n.storageApply(later); err != nil || n.applied != 9 || n.selfRemoval.apply != fence {
 		t.Fatal("later work passed or replaced the removal prefix")
 	}
 	seq := n.selfRemoval.seq
@@ -450,7 +453,7 @@ func TestSelfRemovalDrainDoesNotCheckpoint(t *testing.T) {
 }
 
 func TestSelfRemovalBarrierDoesNotChangeOtherMembershipWork(t *testing.T) {
-	for _, mode := range []string{"follower", "other-member", "single-voter", "update", "corrupt"} {
+	for _, mode := range []string{"learner", "other-member", "single-voter", "update", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			n := gateNode(t)
 			n.rn, n.lead = newTestRawNode(t), n.id
@@ -460,8 +463,11 @@ func TestSelfRemovalBarrierDoesNotChangeOtherMembershipWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch mode {
-			case "follower":
+			case "learner":
+				// A voter that does not lead fences its removal too
+				// (TestARemovedFollowerWaitsForTheLeadersNotice).
 				n.lead = 2
+				n.members[0].learner = true
 			case "other-member":
 				cc.NodeId = new(uint64(3))
 			case "single-voter":
@@ -587,7 +593,7 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.members[2].learner = true // voters 1 and 2, learner 3
 	n.rn = newTestRawNode(t)
-	n.applied, n.recoveredLast = 8, 10
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, 10, 10
 	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
 	n.removalNotice(3)
 	if n.stopErr != nil {
@@ -602,5 +608,220 @@ func TestARestartKeepsAnEarlyNoticeUntilItsRemovalReplays(t *testing.T) {
 	n.removalNotice(2)
 	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
 		t.Fatalf("the voter's notice did not release the replayed removal: %v", err)
+	}
+}
+
+// replayingNode is a voter of members, as a start finds them in its
+// checkpoint at index 8, that replays the log it recovered committed up to
+// last: it does not lead.
+func replayingNode(t *testing.T, members []member, last uint64) *node {
+	t.Helper()
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = members
+	n.rn = newTestRawNode(t)
+	n.applied, n.recoveredLast, n.recoveredCommit = 8, last, last
+	n.wal.durableHS = &pb.HardState{Commit: new(last)}
+	return n
+}
+
+// memberChange is entry index, a change of member id of kind typ.
+func memberChange(t *testing.T, index uint64, typ pb.ConfChangeType, id uint64) *pb.Entry {
+	t.Helper()
+	data, err := proto.Marshal(&pb.ConfChange{Type: typ.Enum(), NodeId: new(id), Context: ccContext(0, 0, &member{id: id})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pb.Entry{Index: new(index), Term: new(uint64(2)), Type: pb.EntryConfChange.Enum(), Data: data}
+}
+
+// #935, first ordering: node 1's checkpoint has voter 1 and learner 3, and
+// the log it replays adds voter 2, then removes node 1. The learner's
+// notice comes before the replay reaches the add: node 1 must not count
+// itself one voter of one and stop, as voter 2 still needs its vote. It
+// fences its removal under the voters at the removal, 1 and 2.
+func TestAReplayCountsTheVotersAtItsRemoval(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 3, learner: true}}, 10)
+	n.removalNotice(3)
+	if n.stopErr != nil {
+		t.Fatalf("a learner's notice stopped node 1 before its replay reached voter 2's add: %v", n.stopErr)
+	}
+	m := &pb.Message{Entries: []*pb.Entry{memberChange(t, 9, pb.ConfChangeAddNode, 2), memberChange(t, 10, pb.ConfChangeRemoveNode, 1)}}
+	if err := n.storageApply(m); err != nil {
+		t.Fatal(err)
+	}
+	if n.selfRemoval.apply == nil || n.selfRemoval.ready || n.selfRemoval.quorum != 2 {
+		t.Fatalf("the removal was not fenced under voters 1 and 2 (fenced %v, ready %v, quorum %d)", n.selfRemoval.apply != nil, n.selfRemoval.ready, n.selfRemoval.quorum)
+	}
+	n.removalNotice(2)
+	if !n.selfRemoval.ready {
+		t.Fatal("voter 2's notice did not release the removal")
+	}
+}
+
+// #935, second ordering: a learner replays its own removal, and gets one
+// voter's notice of two. No one waits for its vote: it stops, and does
+// not fence the removal waiting for the other voter.
+func TestAReplayingLearnerStopsOnItsRemoval(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1, learner: true}, {id: 2}, {id: 3}}, 10)
+	n.removalNotice(2)
+	err := n.storageApply(removalApply(t, n.id))
+	if !errors.Is(err, ErrRemoved) || n.selfRemoval.apply != nil {
+		t.Fatalf("a learner replaying its removal: %v, fenced %v; want it stopped", err, n.selfRemoval.apply != nil)
+	}
+}
+
+// #935, third ordering: node 1, one of five voters, was down while the
+// cluster removed it, then 3, 4 and 5. It starts with its five voters and
+// replays no removal of its own; only member 2 is left to tell it. That
+// notice stops it: a quorum of its out-of-date voters never comes.
+func TestARemovedVoterStopsOnOneNoticeAfterItsReplay(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}, {id: 4}, {id: 5}}, 8)
+	n.removalNotice(2)
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("a voter removed while it was down did not stop on the notice")
+	}
+}
+
+// #935: a notice that comes during the replay is kept; a replay that ends
+// without reaching the node's own removal stops it then.
+func TestAReplayWithoutItsRemovalStopsOnTheNoticesKept(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}, {id: 3}}, 9)
+	n.removalNotice(2)
+	if n.stopErr != nil {
+		t.Fatalf("a notice stopped node 1 during its replay: %v", n.stopErr)
+	}
+	if err := n.storageApply(&pb.Message{Entries: []*pb.Entry{{Index: new(uint64(9)), Term: new(uint64(2))}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("a replay that ended without its removal did not stop on the notice kept")
+	}
+}
+
+// TestARemovedFollowerWaitsForTheLeadersNotice is #950: of two voters, the
+// follower learns its removal's commit and applies it while the leader's
+// own commit is not durable yet, so the leader has not applied it (#823).
+// The follower must not stop: if the leader crashes then, it starts again
+// with both voters and needs the follower's vote. It fences the removal
+// until the leader, having applied it, says so.
+func TestARemovedFollowerWaitsForTheLeadersNotice(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	n.rn, n.lead = newTestRawNode(t), 2
+	n.applied = 8
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(10))}
+	if err := n.storageApply(removalApply(t, n.id)); err != nil {
+		t.Fatalf("a removed follower stopped at its removal's apply: %v", err)
+	}
+	if n.selfRemoval.apply == nil || n.selfRemoval.ready || n.removed[n.id] {
+		t.Fatal("a removed follower applied its removal before the leader knew the commit")
+	}
+	n.removalNotice(2)
+	if err := n.resumeSelfRemoval(); err != nil || !n.removed[n.id] || n.selfRemoval.drainBy.IsZero() {
+		t.Fatalf("the leader's notice did not release the follower's removal: %v", err)
+	}
+}
+
+// TestAFencedFollowerCanCampaign is #950's seed 6: a follower whose removal
+// is committed and fenced must still be able to lead. Raft refuses a
+// campaign while a committed change is not applied; the fence tells Raft
+// the apply is done (leaveApplied), and Raft keeps the node among the
+// voters until the removal's apply.
+func TestAFencedFollowerCanCampaign(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = n.members[:2] // voters 1 and 2
+	ms := raft.NewMemoryStorage()
+	if err := ms.ApplySnapshot(&pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: new(uint64(1)), Term: new(uint64(1)), ConfState: &pb.ConfState{Voters: []uint64{1, 2}}}}); err != nil {
+		t.Fatal(err)
+	}
+	removal := memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)
+	removal.Term = new(uint64(1))
+	if err := ms.Append([]*pb.Entry{removal}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.SetHardState(&pb.HardState{Term: new(uint64(1)), Commit: new(uint64(2))}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := raftConfig(n.id, ms, sizeFor(0), 2)
+	cfg.Applied = 1
+	rn, err := raft.NewRawNode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.rn, n.applied = rn, 1
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(2))}
+	var apply *pb.Message
+	for _, m := range rn.Ready().Messages {
+		if m.GetTo() == raft.LocalApplyThread {
+			apply = m
+		}
+	}
+	if apply == nil || len(apply.GetEntries()) != 1 {
+		t.Fatal("Raft handed no apply of the removal")
+	}
+	if err := n.storageApply(apply); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced: %v", err)
+	}
+	if err := rn.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	if st := rn.BasicStatus().RaftState; st != raft.StatePreCandidate {
+		t.Fatalf("a fenced follower could not campaign: %v", st)
+	}
+}
+
+// TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval is #992's review of #935:
+// voters 1 and 2 and learner 3. Node 1 logged its own removal at 2 and
+// crashed before its commit of it was durable, so it starts at commit 1.
+// The learner, which applied the removal, tells it so: node 1 must keep
+// the notice until its replay reaches the removal, which voter 2 may not
+// know yet, and fence it there. Stopped at the recovered commit, it left
+// voter 2 waiting for its vote.
+func TestAReplayKeepsNoticesUpToItsOwnLoggedRemoval(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members[2].learner = true // voters 1 and 2, learner 3
+	n.rn = newTestRawNode(t)
+	l := n.storage.log.(*memLog)
+	for _, e := range []*pb.Entry{{Index: new(uint64(1)), Term: new(uint64(2))}, memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)} {
+		if err := n.storage.append([]*pb.Entry{e}, []int64{addRecord(l, e)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n.commit, n.applied, n.recoveredLast, n.recoveredCommit = 1, 0, 2, 1
+	if index, voters, learner := n.pendingRemoval(); index != 2 || !slices.Equal(voters, []uint64{1, 2}) || learner {
+		t.Errorf("the pending removal is at %d with voters %v, learner %v; want node 1's own at 2 with voters 1 and 2", index, voters, learner)
+	}
+	n.applied = 1
+	n.removalNotice(3)
+	if n.stopErr != nil {
+		t.Fatalf("a learner's notice stopped node 1 at its recovered commit, below its own logged removal: %v", n.stopErr)
+	}
+	n.wal.durableHS = &pb.HardState{Commit: new(uint64(2))}
+	if err := n.storageApply(&pb.Message{Entries: []*pb.Entry{memberChange(t, 2, pb.ConfChangeRemoveNode, n.id)}}); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced once its commit came again: %v", err)
+	}
+}
+
+// TestAReplayStopsOnTheNoticesOfAQuorum is #992's TestSelfRemovalOneVoterMembership
+// seed 11: of voters 1 and 2, node 1 logged its own removal at 2 and
+// starts at commit 1. Voter 2 applied the removal, so it refuses node 1
+// and never commits it again for it: voter 2's notice, a quorum with node
+// 1's own, stops node 1 before its replay reaches the removal, as it
+// would release the fence there.
+func TestAReplayStopsOnTheNoticesOfAQuorum(t *testing.T) {
+	n := replayingNode(t, []member{{id: 1}, {id: 2}}, 1)
+	n.applied = 1
+	logEntries(t, n, memberChange(t, 2, pb.ConfChangeRemoveNode, n.id))
+	n.removalNotice(2)
+	if !errors.Is(n.stopErr, ErrRemoved) {
+		t.Fatal("the notice of voter 2, which applied node 1's removal, did not stop node 1 before its replay reached it")
 	}
 }

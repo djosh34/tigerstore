@@ -12,8 +12,9 @@ import (
 )
 
 // A member whose applies testHoldApply holds while its receive ring comes
-// round applies them whole once they run: the hold copies their entries'
-// data, as holdApply does (#1042). Held as they were, the ring's sweep let
+// round applies them whole once they run: each reads its entries back
+// as it runs, as a held apply does (reload). Run with the data it was
+// handed (#1042), the ring's sweep let
 // their spans go, stable but not applied, the writes after them took the
 // room, and the member skipped them as no batch: it held 876 Txns fewer
 // than its peers at the same applied index, in 2 of 5 runs of #1039's
@@ -83,9 +84,12 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 	// them, not that the held one did (#1045's review).
 	value := strings.Repeat("v", 256<<10)
 	heldData := func(n *node) (k int) {
-		for _, m := range n.heldApplies {
-			for _, e := range m.Entries {
-				if e.GetType() == pb.EntryNormal && len(e.GetData()) > 0 {
+		// A held apply keeps its entries' indexes: the storage knows
+		// their kinds and sizes.
+		s := n.storage
+		for _, h := range n.heldApplies {
+			for i := max(h.first, s.snapIndex+1); h.first > 0 && i <= min(h.last, s.lastIndex()); i++ {
+				if e := s.ents[i-s.snapIndex-1]; e.typ == pb.EntryNormal && e.n > 0 {
 					k++
 				}
 			}

@@ -72,6 +72,13 @@ func (n *node) memberRequest(c *client, s *stream, msg []byte) error {
 // waited for the leader's applies once (waited) does not wait again: as
 // etcd's isLearnerReady, it waits for what was committed when it came.
 func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, waited bool) error {
+	if n.fenced() {
+		// The node leaves; it proposes no change meanwhile (fenced). The
+		// client gets what a write that timed out gets, and may try
+		// another member.
+		n.replyError(c, s.id, codeUnavailable, msgTimeout)
+		return nil
+	}
 	var id uint64
 	var urls []string
 	learner := false
