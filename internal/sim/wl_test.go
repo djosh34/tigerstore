@@ -338,12 +338,14 @@ func TestWLStalledLeaderIsReplaced(t *testing.T) {
 // then pauses it, a follower, until healing, past every lease's TTL
 // (wlDeposedLeaderConfig, B10's case): once it resumes it applies the log
 // to the same state as the others, as it takes no lease's expiry but from
-// the log, and every check passes.
+// the log, and every check passes. The second pause comes only once the
+// node names another leader, so two pauses say it was deposed (#982's
+// Astra review).
 func TestWLDeposedLeaderKeepsTheLog(t *testing.T) {
 	simrun.Each(t, []uint64{1, 2, 3}, func(t *testing.T, seed uint64) Stats {
 		res := run(t, wlDeposedLeaderConfig(seed))
-		if res.Stats.Pauses < 2 {
-			t.Fatalf("seed %d: the leader was paused %d times, want twice", seed, res.Stats.Pauses)
+		if res.Stats.Pauses != 2 {
+			t.Fatalf("seed %d: the leader was paused %d times, want twice: once, then again as a follower of another", seed, res.Stats.Pauses)
 		}
 		checkers(t, res)
 		return res.Stats

@@ -284,7 +284,9 @@ func (s *Sim) stallLeader() {
 }
 
 // deposeLeader pauses the node that leads now for 2 s, and 7 s after
-// that pause began, again until healing (Config.DeposeLeaderAt).
+// that pause began, again until healing (Config.DeposeLeaderAt): the
+// second pause only if the node runs, a follower that names another
+// leader, deposed (#982's Astra review).
 func (s *Sim) deposeLeader() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,9 +304,14 @@ func (s *Sim) deposeLeader() {
 	s.after(7*Second, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if !s.healed {
-			pause(s.healAt)
+		if s.healed {
+			return
 		}
+		if n.proc == nil || n.proc.leader() == 0 || n.proc.leader() == n.id {
+			s.tracef("node %d: not deposed by its pause, not paused again", n.id)
+			return
+		}
+		pause(s.healAt)
 	})
 }
 
