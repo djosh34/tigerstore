@@ -677,10 +677,11 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 // rawLimit as too large before it reaches a batch, an Alarm as etcd
 // refuses one past --max-request-bytes; it never makes an entry larger
 // than the ring holds (#946's review). Auth requests are refused so in
-// proposeAuth, downgrades in downgradeRequest.
+// proposeAuth, downgrades in downgradeRequest. A keepalive is logged as
+// its lease ID alone (leaseKeepAlive).
 func rawWrite(kind uint8) bool {
 	switch kind {
-	case kAlarm, kLeaseKeepAlive, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
+	case kAlarm, kMemberAdd, kMemberRemove, kMemberUpdate, kMemberPromote:
 		return true
 	}
 	return false

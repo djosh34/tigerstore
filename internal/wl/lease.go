@@ -338,9 +338,27 @@ func (n *node) sawRenewed(id int64) {
 // ---- requests
 
 // leaseKeepAlive proposes a renewal; the stream stays open for the next.
+// etcd renews a lease with no proposal (LeaseRenew), so only gRPC's limit
+// applies to a keepalive: the log takes its lease ID alone, whatever else
+// the message held (#988's re-check).
 func (n *node) leaseKeepAlive(c *client, s *stream, msg []byte) {
+	e, err := keepAliveEntry(msg)
+	if err != nil {
+		n.reject(c, s, badRequest(err))
+		return
+	}
 	n.openStream(c, s)
-	n.addOp(mkHandle(c, s.id), kLeaseKeepAlive, msg)
+	n.addOp(mkHandle(c, s.id), kLeaseKeepAlive, e)
+}
+
+// keepAliveEntry is what the log takes for a keepalive msg: its lease ID,
+// field 1, as every reader of the log reads it (leaseID, logread).
+func keepAliveEntry(msg []byte) ([]byte, error) {
+	id, err := leaseID(msg)
+	if err != nil {
+		return nil, err
+	}
+	return appendVarintField(nil, 1, uint64(id)), nil
 }
 
 // leaseTimeToLive answers from this node's leases, once its ReadIndex is

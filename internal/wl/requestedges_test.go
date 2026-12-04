@@ -14,7 +14,9 @@ import (
 	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	raftpb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // halfRingCluster is a one-node cluster whose requests are limited to
@@ -238,31 +240,65 @@ func peerURLs(from, size int) []string {
 var longName = strings.Repeat("c", 300)
 
 // TestADowngradeIsSizedAsEtcdProposesIt is #988's review (Astra 1, Opus
-// 2): etcd proposes a downgrade as an InternalRaftRequest of the caller's
-// header and DowngradeInfoSet, the target "3.6.0", and refuses one past
-// --max-request-bytes. wl sized none: an ENABLE whose header alone passes
-// a limit of 256 bytes was applied. It is refused; one from a short name
-// is taken, its prerelease of 300 KiB not counted, and so is a CANCEL.
+// 2) and re-check (A, C): etcd proposes an ENABLE as an InternalRaftRequest
+// of the caller's header and DowngradeInfoSet, the target "3.6.0", and
+// refuses one past --max-request-bytes; wl sized none. The limit here is
+// that request's size from a name of 300 bytes: an ENABLE from it is taken,
+// and one from a name a byte longer refused. etcd answers a CANCEL with
+// the cluster version whatever its proposal did, logging the error
+// (downgradeCancel): one past the limit, with no downgrade on or with one,
+// is answered so and leaves the downgrade as it was.
 func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
+	sized := func(name string, d *membershippb.DowngradeInfoSetRequest) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header:           &etcdpb.RequestHeader{ID: math.MaxUint64, Username: name, AuthRevision: 1},
+			DowngradeInfoSet: d,
+		})
+	}
+	enable := &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: "3.6.0"}
+	limit := sized(longName, enable)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-		tc.config = func(c *Config) { c.MaxRequestBytes = 256 }
+		tc.config = func(c *Config) { c.MaxRequestBytes = limit }
 	})
 	c := tc.client(t)
-	long := tc.certClient(t, tc.endpoints[0], longName, "", "")
+	at := tc.certClient(t, tc.endpoints[0], longName, "", "")
+	past := tc.certClient(t, tc.endpoints[0], longName+"c", "", "")
+	// A CANCEL from this name is past the limit too.
+	cancelName := longName + strings.Repeat("c", 16)
+	if sized(cancelName, &membershippb.DowngradeInfoSetRequest{}) <= limit {
+		t.Fatalf("a CANCEL from a name of %d bytes stays under the limit of %d", len(cancelName), limit)
+	}
+	cancels := tc.certClient(t, tc.endpoints[0], cancelName, "", "")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	sized := proto.Size(&etcdpb.InternalRaftRequest{
-		Header:           &etcdpb.RequestHeader{ID: math.MaxUint64, Username: longName, AuthRevision: 1},
-		DowngradeInfoSet: &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: "3.6.0"},
-	})
-	if _, err := long.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0"); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
-		t.Errorf("an ENABLE of %d bytes as etcd proposes it, past the limit of 256: %v; want %v", sized, err, rpctypes.ErrRequestTooLarge)
+	version := func(r *clientv3.DowngradeResponse) string {
+		if r == nil {
+			return ""
+		}
+		return r.Version
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0-"+strings.Repeat("a", 300<<10)); err != nil {
-		t.Errorf("an ENABLE with a prerelease of 300 KiB from a short name, under the limit of 256: %v; want it taken", err)
+	downgrading := func() bool {
+		t.Helper()
+		st, err := c.Status(ctx, tc.endpoints[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return (*etcdpb.StatusResponse)(st).GetDowngradeInfo().GetEnabled()
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil {
-		t.Errorf("a CANCEL from a short name, under the limit of 256: %v; want it taken", err)
+	if r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.7" || downgrading() {
+		t.Errorf("a CANCEL past the limit of %d, with no downgrade on: %v, version %q, downgrade on %v; want version 3.7, as etcd answers it, and none on", limit, err, version(r), downgrading())
+	}
+	if _, err := past.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0"); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("an ENABLE of %d bytes as etcd proposes it, past the limit of %d: %v; want %v", sized(longName+"c", enable), limit, err, rpctypes.ErrRequestTooLarge)
+	}
+	if _, err := at.Downgrade(ctx, clientv3.DowngradeEnable, "3.6.0"); err != nil || !downgrading() {
+		t.Fatalf("an ENABLE of %d bytes as etcd proposes it, the limit: %v; want it taken", limit, err)
+	}
+	if r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || !downgrading() {
+		t.Errorf("a CANCEL past the limit of %d, with a downgrade on: %v, version %q, downgrade on %v; want version 3.6, as etcd answers it, and the downgrade on", limit, err, version(r), downgrading())
+	}
+	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || downgrading() {
+		t.Errorf("a CANCEL under the limit: %v, downgrade on %v; want it taken", err, downgrading())
 	}
 }
 
@@ -271,6 +307,8 @@ func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
 // --max-request-bytes applies to a keepalive, only gRPC's limit. wl
 // counted the caller's header, and refused a keepalive from a name of
 // 300 bytes under a limit of 256. It renews it.
+//
+// TestAPaddedKeepAliveIsLoggedAsItsLease tests the limit itself.
 func TestALeaseKeepAliveIsNotSizedAsAProposal(t *testing.T) {
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 		tc.config = func(c *Config) { c.MaxRequestBytes = 256 }
@@ -340,5 +378,64 @@ func TestARawWriteIsCheckedForAuthFirst(t *testing.T) {
 	u := tc.certClient(t, tc.endpoints[0], "x", "u", "upw")
 	if _, err := u.MemberAddAsLearner(ctx, peerURLs(0, 65<<10)); !errors.Is(err, rpctypes.ErrPermissionDenied) {
 		t.Errorf("a learner of 65 KiB of peer URLs, past half the ring, from a user without root: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// TestAPaddedKeepAliveIsLoggedAsItsLease is #988's re-check (B): etcd
+// renews a lease without proposing it, so a keepalive takes only gRPC's
+// limit, --max-request-bytes and 512 KiB. wl logged the message as it
+// came, unknown fields and all, bounded only by half the ring: under a
+// --max-request-bytes of 64 KiB, a keepalive padded to 128 KiB went into
+// the log whole. It is renewed, and the log takes its lease ID alone.
+func TestAPaddedKeepAliveIsLoggedAsItsLease(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = 64 << 10 }
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l, err := c.Grant(ctx, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ka, err := etcdpb.NewLeaseClient(c.ActiveConnection()).LeaseKeepAlive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	req.ProtoReflect().SetUnknown(protoreflect.RawFields(appendBytesField(nil, 99, make([]byte, 128<<10))))
+	if err := ka.Send(req); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := ka.Recv(); err != nil || r.GetTTL() <= 0 {
+		t.Fatalf("a keepalive padded to %d bytes, under a --max-request-bytes of 64 KiB: TTL %d, %v; want it renewed, as etcd renews it", proto.Size(req), r.GetTTL(), err)
+	}
+	_ = ka.CloseSend()
+	tc.stop(t)
+	lg, err := ReadLog(nil, tc.dataDir(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, e := range lg.Entries {
+		if e.GetType() != raftpb.EntryNormal || len(e.GetData()) == 0 {
+			continue
+		}
+		b, err := ParseBatch(e.GetData())
+		if err != nil {
+			continue
+		}
+		for _, op := range b.Ops {
+			if op.Kind != kLeaseKeepAlive {
+				continue
+			}
+			found++
+			if id, err := leaseID(op.Req); err != nil || id != int64(l.ID) || len(op.Req) > 11 {
+				t.Errorf("a keepalive logged as %d bytes, lease %x (%v); want lease %x alone, at most 11 bytes", len(op.Req), id, err, l.ID)
+			}
+		}
+	}
+	if found != 1 {
+		t.Errorf("%d keepalives in the log; want 1", found)
 	}
 }

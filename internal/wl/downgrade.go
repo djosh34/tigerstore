@@ -133,6 +133,13 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 		d = &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: fmt.Sprintf("3.%d.0", minor)}
 	}
 	if proto.Size(&etcdpb.InternalRaftRequest{DowngradeInfoSet: d})+headerField(n.headerBytes(c, s)) > n.requestLimit() {
+		if r.action == downgradeCancel {
+			// etcd answers a CANCEL with the cluster version whatever its
+			// proposal did, logging the error (downgradeCancel), and
+			// proposes none with no downgrade on (#988's re-check).
+			n.replyDowngrade(c, s, n.clusterVersion())
+			return nil
+		}
 		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}
