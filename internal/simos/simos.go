@@ -512,6 +512,7 @@ func (o *OS) Shutdown(fd int) error {
 	if err != nil {
 		return err
 	}
+	s.shut.Store(true)
 	return s.c.Close()
 }
 
@@ -543,9 +544,18 @@ type socket struct {
 	c        Conn
 	blocking bool
 	timeout  time.Duration
+	shut     atomic.Bool // its connection closed by Shutdown
 }
 
-func (s *socket) close() error { return s.c.Close() }
+// close releases the descriptor; one shut down closed its connection
+// already, and its close succeeds, as the system's does.
+func (s *socket) close() error {
+	err := s.c.Close()
+	if s.shut.Load() {
+		return nil
+	}
+	return err
+}
 
 func (n *Node) ConnFD(nc net.Conn) (int, error) {
 	c, ok := nc.(Conn)

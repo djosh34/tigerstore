@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 // snapshot's copy: its loop's stop closes the copies still being sent,
 // held here by a client that reads only the first byte (#943).
 func TestAStopClosesASnapshotBeingSent(t *testing.T) {
+	loopOf := watchLoops(t)
 	tc := newTestCluster(t)
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -49,8 +51,33 @@ func TestAStopClosesASnapshotBeingSent(t *testing.T) {
 	if len(openFilesIn(t, dir)) == 0 {
 		t.Fatal("no copy of the snapshot is open while it is sent")
 	}
+	// The copies the loop sends, held here: one the stop leaves open
+	// must not be closed by its finalizer instead, once the loop drops it.
+	l := loopOf(tc.ids[0])
+	if l == nil {
+		t.Fatal("node 1's loop was not observed")
+	}
+	var sent []file
+	took := make(chan struct{})
+	l.post(func() error {
+		for _, cs := range l.n.clientSnaps {
+			sent = append(sent, cs.f)
+		}
+		close(took)
+		return nil
+	})
+	select {
+	case <-took:
+	case <-ctx.Done():
+		t.Fatal("node 1's loop did not show its copies")
+	}
+	if len(sent) == 0 {
+		t.Fatal("node 1's loop sends no copy of the snapshot")
+	}
 	tc.stopNode(t, 0)
+	runtime.GC()
 	if open := openFilesIn(t, dir); len(open) > 0 {
 		t.Fatalf("the snapshot's copy is still open after node 1 stopped: %v", open)
 	}
+	runtime.KeepAlive(sent)
 }

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -452,6 +453,9 @@ func (l *loop) peerHello(h *handoff) {
 	}
 	// The node's stop ends a read or write a peer holds up (#940).
 	release := interruptOn(l.ctx, h.fd)
+	if f := testPeerHelloRead.Load(); f != nil {
+		(*f)(l)
+	}
 	pass := l.readPeerHello(h)
 	release()
 	if !pass {
@@ -468,6 +472,10 @@ func (l *loop) peerHello(h *handoff) {
 	}
 	l.handOver(h)
 }
+
+// testPeerHelloRead, if set, runs in peerHello right before it reads the
+// hello, with the stop's shutdown armed.
+var testPeerHelloRead atomic.Pointer[func(l *loop)]
 
 // readPeerHello reads the hello on h's blocking socket, and serves there
 // what ends in the accept goroutine: a member list asked for, a forwarded

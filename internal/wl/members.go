@@ -566,6 +566,11 @@ func RemoteMembers(ctx context.Context, sys Sys, cfg *tls.Config, addrs []string
 		if err == nil {
 			return ms, cluster, nil
 		}
+		// A cancel shuts the socket down, which a read reports as the
+		// peer's end: the lookup was canceled, and asks no other member.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, 0, fmt.Errorf("ask %s for the member list: %w", addr, cerr)
+		}
 		errs = append(errs, fmt.Errorf("%s: %w", addr, err))
 	}
 	return nil, 0, fmt.Errorf("no member answered with the member list: %w", errors.Join(errs...))

@@ -3,7 +3,6 @@ package wl
 import (
 	"context"
 	"crypto/tls"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -17,13 +16,23 @@ func TestALeavingLeaderTakesConnections(t *testing.T) {
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	st, err := c.Status(ctx, tc.endpoints[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	lead := slices.Index(tc.ids, st.Leader)
-	if lead < 0 {
-		t.Fatalf("leader %x is no node of the cluster", st.Leader)
+	// The node that says it leads: a write's quorum need not have
+	// told every node of its leader.
+	lead := -1
+	for lead < 0 {
+		for i, ep := range tc.endpoints {
+			if st, err := c.Status(ctx, ep); err == nil && st.Leader == st.Header.MemberId && st.Leader == tc.ids[i] {
+				lead = i
+				break
+			}
+		}
+		if lead < 0 {
+			select {
+			case <-ctx.Done():
+				t.Fatal("no node says it leads")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
 	}
 	// Right after the leader began its leave, on its loop, which holds
 	// the leave until the connection is made.
