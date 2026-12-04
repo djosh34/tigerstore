@@ -52,11 +52,11 @@ func (n *node) ready() error {
 	if f := testHoldApply.Load(); len(n.heldApplies) > 0 && (f == nil || !(*f)(n)) {
 		held := n.heldApplies
 		n.heldApplies = nil
-		for _, m := range held {
-			if err := n.reload(heldApply{m: m}); err != nil {
+		for _, h := range held {
+			if err := n.reload(h); err != nil {
 				return err
 			}
-			if err := n.storageApply(m); err != nil {
+			if err := n.storageApply(h.m); err != nil {
 				return err
 			}
 		}
@@ -447,7 +447,7 @@ var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
 	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
-		n.heldApplies = append(n.heldApplies, m)
+		n.heldApplies = append(n.heldApplies, holdApply(m, 0))
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
@@ -457,37 +457,60 @@ func (n *node) storageApply(m *pb.Message) error {
 	}
 	if len(n.notDurable) > 0 {
 		// The apply is in order: it waits behind the one held.
-		n.notDurable = append(n.notDurable, heldApply{m: m})
+		n.notDurable = append(n.notDurable, holdApply(m, 0))
 		return nil
 	}
 	return n.storageApplyReady(m, 0)
 }
 
-// heldApply is an apply of Raft's, from its entry at from on, that waits
-// for the durable commit to cover that entry (waitsForDurable).
+// heldApply is an apply of Raft's, of its entries first to last, that
+// waits for the durable commit to cover the first (waitsForDurable), or
+// for testHoldApply. It keeps none of them: reload reads them back as it
+// resumes. first is 0 for an apply of no entry.
 type heldApply struct {
-	m    *pb.Message
-	from int
+	m           *pb.Message
+	first, last uint64
+}
+
+// holdApply holds apply m from its entry at from on. A follower's entries
+// lie in the receive or the proposal ring, whose sweep lets a stable
+// entry's span go, applied or not, and lets the storage read the entry
+// back from the log from then on (spanFree, letGo): the ring may write
+// over the bytes the apply was handed (#933's review). It keeps no entry,
+// neither Raft's nor one read back for an apply held again, while it
+// waits: those read back lay on the heap, outside the budget's worst case
+// (#936, #992's review).
+func holdApply(m *pb.Message, from int) heldApply {
+	ents := m.GetEntries()
+	if from >= len(ents) {
+		m.Entries = nil
+		return heldApply{m: m}
+	}
+	h := heldApply{m: m, first: ents[from].GetIndex(), last: ents[len(ents)-1].GetIndex()}
+	m.Entries = nil
+	return h
 }
 
 // reload reads the entries of held apply h back from Raft's storage, as
-// it resumes. A follower's lie in the receive or the proposal ring, whose
-// sweep lets a stable entry's span go, applied or not, and lets the
-// storage read the entry back from the log from then on (spanFree,
-// letGo): the ring may have written over the bytes the apply was handed
-// (#933's review). Read back as it resumes, a held apply keeps no copy of
-// its entries while it waits (#936).
+// it resumes, every one of them: the storage answers short, with no
+// error, for entries out of the page cache up to Raft's applied index
+// (errAway), and an apply of fewer than Raft handed would leave them out
+// (#992's review).
 func (n *node) reload(h heldApply) error {
-	ents := h.m.GetEntries()
-	got, err := n.storage.Entries(ents[h.from].GetIndex(), ents[len(ents)-1].GetIndex()+1, math.MaxUint64)
+	if h.first == 0 {
+		return nil
+	}
+	got, err := n.storage.Entries(h.first, h.last+1, math.MaxUint64)
 	if err == nil {
 		err = n.storage.failed
+	}
+	if want := h.last - h.first + 1; err == nil && uint64(len(got)) != want {
+		err = fmt.Errorf("%d of entries %d to %d", len(got), h.first, h.last)
 	}
 	if err != nil {
 		return fmt.Errorf("read held entries back: %w", err)
 	}
-	ents = append(ents[:h.from:h.from], got...)
-	h.m.Entries = ents
+	h.m.Entries = got
 	return nil
 }
 
@@ -507,14 +530,14 @@ func (n *node) waitsForDurable(idx uint64) bool {
 func (n *node) resumeApplies() error {
 	for len(n.notDurable) > 0 && n.selfRemoval.apply == nil {
 		h := n.notDurable[0]
-		if n.waitsForDurable(h.m.GetEntries()[h.from].GetIndex()) {
+		if h.first > 0 && n.waitsForDurable(h.first) {
 			return nil
 		}
 		n.notDurable = n.notDurable[1:]
 		if err := n.reload(h); err != nil {
 			return err
 		}
-		if err := n.storageApplyReady(h.m, h.from); err != nil {
+		if err := n.storageApplyReady(h.m, 0); err != nil {
 			return err
 		}
 	}
@@ -540,8 +563,8 @@ func (n *node) dropHeldApplies() {
 	n.notDurable = nil
 	// Those testHoldApply holds came after them; released after the
 	// install, they would read entries it compacted away.
-	for _, m := range n.heldApplies {
-		for _, r := range m.Responses {
+	for _, h := range n.heldApplies {
+		for _, r := range h.m.Responses {
 			_ = n.rn.Step(r)
 		}
 	}
@@ -553,7 +576,7 @@ func (n *node) storageApplyReady(m *pb.Message, from int) error {
 		idx := e.GetIndex()
 		if n.waitsForDurable(idx) {
 			// Ahead of the applies that came after it.
-			n.notDurable = slices.Insert(n.notDurable, 0, heldApply{m: m, from: from + i})
+			n.notDurable = slices.Insert(n.notDurable, 0, holdApply(m, from+i))
 			n.flushEvents()
 			n.st.endApply()
 			n.serveReads()

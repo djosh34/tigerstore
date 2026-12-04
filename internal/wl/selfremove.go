@@ -64,6 +64,9 @@ func (n *node) deferSelfRemoval(m *pb.Message, offset int, cc *pb.ConfChange) bo
 	n.selfRemovalNotice(n.id)
 	n.askSelfRemovalRead()
 	n.leaveApplied(m)
+	// The change is parsed and the responses stepped: the fence keeps
+	// none of the apply's entries while it waits (#992's review).
+	n.selfRemoval.apply = &pb.Message{}
 	return true
 }
 

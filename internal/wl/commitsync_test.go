@@ -154,8 +154,8 @@ func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 		t.Fatalf("%d applies held, %d applied: want both held", len(n.notDurable), n.applied)
 	}
 	for i, h := range n.notDurable {
-		if !n.storage.holds(h.m.GetEntries()[h.from]) {
-			t.Fatalf("held apply %d keeps a copy of its entry, which the budget's worst case leaves out (#936)", i)
+		if k := len(h.m.GetEntries()); k != 0 {
+			t.Fatalf("held apply %d keeps %d entries while it waits, which the budget's worst case leaves out (#936)", i, k)
 		}
 	}
 	// The sweep lets the stable entries' spans go, and the ring wraps over

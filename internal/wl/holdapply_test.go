@@ -84,9 +84,12 @@ func TestAHeldMembersAppliesComeWholeOnceItsRingCameRound(t *testing.T) {
 	// them, not that the held one did (#1045's review).
 	value := strings.Repeat("v", 256<<10)
 	heldData := func(n *node) (k int) {
-		for _, m := range n.heldApplies {
-			for _, e := range m.Entries {
-				if e.GetType() == pb.EntryNormal && len(e.GetData()) > 0 {
+		// A held apply keeps its entries' indexes: the storage knows
+		// their kinds and sizes.
+		s := n.storage
+		for _, h := range n.heldApplies {
+			for i := max(h.first, s.snapIndex+1); h.first > 0 && i <= min(h.last, s.lastIndex()); i++ {
+				if e := s.ents[i-s.snapIndex-1]; e.typ == pb.EntryNormal && e.n > 0 {
 					k++
 				}
 			}
