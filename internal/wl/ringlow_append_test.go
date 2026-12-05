@@ -1,9 +1,7 @@
 package wl
 
 import (
-	"bytes"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -24,13 +22,21 @@ type ringLowFixture struct {
 
 // newRingLowFixture makes the fixture. Its cleanup aborts a checkpoint
 // left under way, so that its writer ends before the log closes, and fails
-// the test if a writer it started is still running after (#1024's review).
+// the test if that writer still runs after (#1024's review). A checkpoint
+// that ended before has ended its writer.
 func newRingLowFixture(t *testing.T) *ringLowFixture {
 	t.Helper()
-	before := ckptWriters()
+	// Cleanups run last first: the checkpoint left under way is taken,
+	// aborted, the log closed, and its writer checked.
+	var left *ckptWriter
 	t.Cleanup(func() {
-		if after := ckptWriters(); after > before {
-			t.Errorf("%d checkpoint writers run after the test, %d before", after, before)
+		if left == nil {
+			return
+		}
+		select {
+		case <-left.done:
+		default:
+			t.Error("the writer of the checkpoint the test left under way still runs after it")
 		}
 	})
 	was := segSize
@@ -42,8 +48,12 @@ func newRingLowFixture(t *testing.T) *ringLowFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.close)
-	// Cleanups run last first: the checkpoint ends before the log closes.
 	t.Cleanup(n.abortCkpt)
+	t.Cleanup(func() {
+		if n.ckpt != nil {
+			left = n.ckpt.w
+		}
+	})
 	n.wal, n.st.log, n.storage.log = w, w, w
 	n.ring, n.rx, n.side = newTestRing(t), newTestRing(t), newTestRing(t)
 	n.ckptLog = 1 << 30
@@ -60,18 +70,6 @@ func newRingLowFixture(t *testing.T) *ringLowFixture {
 	}
 	f.applyAll()
 	return f
-}
-
-// ckptWriters is how many checkpoint writers run in the process.
-func ckptWriters() int {
-	buf := make([]byte, 1<<20)
-	for {
-		k := runtime.Stack(buf, true)
-		if k < len(buf) {
-			return bytes.Count(buf[:k], []byte("(*ckptWriter).run("))
-		}
-		buf = make([]byte, 2*len(buf))
-	}
 }
 
 // appendSent appends the next entry, which the stage takes or keeps
@@ -244,6 +242,11 @@ func TestAQueuedAppendThatLeavesTheRingLowForcesACheckpoint(t *testing.T) {
 	}
 	w.inflight = false
 	syncWAL(t, w)
+	// The sync's mark alone must not take the ring low: the kept append
+	// does (#1024's re-check, Astra 1).
+	if w.ringLow() {
+		t.Fatalf("setup: the sync before the kept append is written took the ring low: %s; want the kept append to", f.state())
+	}
 	if err := n.unwait(); err != nil {
 		t.Fatal(err)
 	}
