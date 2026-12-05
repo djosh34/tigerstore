@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -756,15 +757,17 @@ func aFullLogRingRaisesNOSPACEThroughAFollower(t *testing.T, followerRing int64)
 	}
 }
 
-// TestARingTakesRequestsOfHalfItsSize is #797's limit on the fewest
-// segments a ring holds, eight of 16 KiB, as the simulator's: a node takes
-// requests of half its ring at most (requestLimit), so puts of 60 KiB are
-// each taken, through the leader and through a follower, as cuts give the
-// ring back, and a put past half the ring is refused at once as too large,
-// as etcd refuses a request past its limit, never as busy for good. So is
-// an auth request past it, a RoleAdd, which goes to the log as an auth op
-// with no checkRequest (#946's review), and the cluster takes puts after.
-func TestARingTakesRequestsOfHalfItsSize(t *testing.T) {
+// TestARingTakesRequestsUpToItsLimit is #797's limit on the fewest
+// segments a ring holds, eight of 16 KiB, as the simulator's: the test
+// cluster gives its nodes the largest request limit the ring takes
+// (RingRequestLimit, --max-request-bytes, cluster_test.go, #949), about 52
+// KiB, so puts near it are each taken, through the leader and through a
+// follower, as cuts give the ring back, and a put past the limit is
+// refused at once as too large, as etcd refuses a request past its limit,
+// never as busy for good. So is an auth request past it, a RoleAdd, which
+// goes to the log as an auth op with no checkRequest (#946's review), and
+// the cluster takes puts after.
+func TestARingTakesRequestsUpToItsLimit(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
@@ -772,23 +775,221 @@ func TestARingTakesRequestsOfHalfItsSize(t *testing.T) {
 	for i := range 3 {
 		c := tc.clientOf(t, tc.endpoints[i])
 		for k := range 3 {
-			took := takenWithin(t, c, fmt.Sprintf("/half/%d", k), strings.Repeat("v", 60<<10), fmt.Sprintf("a put of 60 KiB through node %d", i+1))
-			t.Logf("a put of 60 KiB through node %d taken in %v", i+1, took.Round(time.Millisecond))
+			took := takenWithin(t, c, fmt.Sprintf("/half/%d", k), strings.Repeat("v", RingRequestLimit(ringMinSegs*segSize)-256), fmt.Sprintf("a put near the limit through node %d", i+1))
+			t.Logf("a put near the limit through node %d taken in %v", i+1, took.Round(time.Millisecond))
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		start := time.Now()
-		_, err := c.Put(ctx, "/half/big", strings.Repeat("v", 65<<10))
+		_, err := c.Put(ctx, "/half/big", strings.Repeat("v", RingRequestLimit(ringMinSegs*segSize)+1))
 		cancel()
 		if !errors.Is(err, rpctypes.ErrRequestTooLarge) || time.Since(start) > time.Second {
-			t.Fatalf("a put of 65 KiB through node %d, past half the ring of 128 KiB: %v after %v; want it refused at once as too large", i+1, err, time.Since(start))
+			t.Fatalf("a put past the limit of the ring of 128 KiB through node %d: %v after %v; want it refused at once as too large", i+1, err, time.Since(start))
 		}
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 		start = time.Now()
-		_, err = c.RoleAdd(ctx, strings.Repeat("r", 65<<10))
+		_, err = c.RoleAdd(ctx, strings.Repeat("r", RingRequestLimit(ringMinSegs*segSize)+1))
 		cancel()
 		if !errors.Is(err, rpctypes.ErrRequestTooLarge) || time.Since(start) > time.Second {
-			t.Fatalf("a RoleAdd of 65 KiB through node %d, past half the ring of 128 KiB: %v after %v; want it refused at once as too large", i+1, err, time.Since(start))
+			t.Fatalf("a RoleAdd past the limit of the ring of 128 KiB through node %d: %v after %v; want it refused at once as too large", i+1, err, time.Since(start))
 		}
 		takenWithin(t, c, "/half/after", "v", fmt.Sprintf("a put through node %d after the refusals", i+1))
 	}
+}
+
+// TestARingTooSmallForTheRequestLimitIsRefused is #949: the request limit
+// was half each node's own ring, so a node whose ring was larger than a
+// follower's took an entry the follower could never hold, and the
+// follower stayed behind for good. The limit is now --max-request-bytes,
+// one for the cluster, and a ring too small for it (RingRequestLimit: two
+// requests at the limit with their framing, a segment and a follower's
+// margin) is refused at start, by the config and, for a ring formatted
+// before, as the log opens: a ring of eight segments of 16 KiB takes a
+// limit of 53,158 bytes, and an explicit 0, and neither a byte more nor
+// etcd's 1.5 MiB, the default when none is set.
+func TestARingTooSmallForTheRequestLimitIsRefused(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	ring := int64(ringMinSegs) * segSize
+	// (131,072 − 16,384 − appendMargin 8,192)/2 − walEntHdr 26 − ringRecordSlack 64.
+	if got := RingRequestLimit(ring); got != 53158 {
+		t.Errorf("RingRequestLimit(%d) = %d; want 53158", ring, got)
+	}
+	for _, c := range []struct {
+		limit int
+		set   bool // RequestLimitsSet: 0 is 0, not etcd's default
+		bad   bool
+	}{{RingRequestLimit(ring), false, false}, {RingRequestLimit(ring) + 1, false, true}, {0, false, true}, {0, true, false}} {
+		cfg := startConfig([]Member{{ID: 1}}, false, 0)
+		cfg.LogRing, cfg.MaxRequestBytes, cfg.RequestLimitsSet = ring, c.limit, c.set
+		if err := cfg.check(); (c.bad && !errors.Is(err, ErrRingTooSmall)) || (!c.bad && err != nil) {
+			t.Errorf("a ring of %d bytes with a request limit of %d (set %v): %v", ring, c.limit, c.set, err)
+		}
+	}
+	// A ring formatted before keeps its size: a start that asks for a
+	// larger one, with etcd's limit, finds the small one, and is refused.
+	tc := newTestClusterWith(t, func(tc *testCluster) { tc.logRing = ring })
+	takenWithin(t, tc.clientOf(t, tc.endpoints[0]), "/cap/before", "v", "a put before the restart")
+	tc.stopNode(t, 0)
+	tc.config = func(c *Config) {
+		if c.Name == "n1" {
+			c.LogRing, c.MaxRequestBytes = 4<<20, 0
+		}
+	}
+	tc.startNode(t, 0)
+	select {
+	case err := <-tc.stopped[0]:
+		tc.cancels[0] = nil
+		if !errors.Is(err, ErrRingTooSmall) {
+			t.Fatalf("a start on a ring of %d bytes formatted before, with etcd's request limit: %v; want it refused", ring, err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("a start on a ring of %d bytes formatted before, with etcd's request limit, still runs after 30 s", ring)
+	}
+}
+
+// TestAnExplicitZeroLimitTakesASmallRing is #1018's review (Astra 5,
+// Opus 6): an explicit --max-request-bytes of 0 takes no client write, so
+// any ring takes it, at the config's check and as the log opens: a node
+// with a ring of eight segments of 16 KiB starts and serves reads. Taken
+// as etcd's default for 0, both checks refused it.
+func TestAnExplicitZeroLimitTakesASmallRing(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.logRing = int64(ringMinSegs) * segSize
+		tc.config = func(c *Config) { c.MaxRequestBytes, c.RequestLimitsSet = 0, true }
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// No write is taken: the client waits for the node to answer.
+	c := tc.rawClient(t, tc.endpoints[0])
+	for {
+		if _, err := c.Get(ctx, "/zero"); err == nil {
+			break
+		} else if ctx.Err() != nil {
+			t.Fatalf("a node with a ring of %d bytes and an explicit request limit of 0 serves no read: %v", tc.logRing, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := c.Put(ctx, "/zero", "v"); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a put with an explicit request limit of 0: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// TestAFollowerOfASmallerRingKeepsUp is #949 on rings of different
+// sizes, as #1018's review measured: node 1 leads with a ring of 1 MiB,
+// node 2 follows with one of 128 KiB, node 3 is stopped, so every write
+// needs node 2. With the cluster's one request limit, writes at it, two
+// at a time, are all taken, and a small one after. With the limit half
+// the smaller ring, node 2's cut stopped at the segment the entry before
+// started in, it had no room for the next and the margin its appends
+// keep, and it dropped the leader's appends for good. Each pair's first
+// entry starts a few bytes before the end of a segment in node 2's log,
+// where its framing costs most (#1018's re-check, Opus 1): a limit 90
+// bytes looser, without walEntHdr and ringRecordSlack, stalls there.
+func TestAFollowerOfASmallerRingKeepsUp(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	loopOf := watchLoops(t)
+	tc := newTestClusterWith(t, func(tc *testCluster) {
+		tc.logRing = 8 * segSize
+		tc.config = func(c *Config) {
+			if c.Name != "n2" {
+				c.LogRing = 64 * segSize
+			}
+		}
+	})
+	all := tc.clientOf(t, tc.endpoints[:3]...)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// leader is the leader node 1 knows, 0 for none yet; each call is
+	// bounded by the wait's deadline.
+	leader := func() uint64 {
+		s, err := all.Status(ctx, tc.endpoints[0])
+		if err != nil {
+			return 0
+		}
+		return s.Leader
+	}
+	moved := false
+	for lead := leader(); lead != tc.ids[0]; lead = leader() {
+		if ctx.Err() != nil {
+			t.Fatalf("node 1 does not lead within 30 s (it knows %x as leader)", lead)
+		}
+		if at := slices.Index(tc.ids, lead); at >= 0 && !moved {
+			if _, err := tc.clientOf(t, tc.endpoints[at]).MoveLeader(ctx, tc.ids[0]); err != nil {
+				t.Fatalf("move the leadership to node 1: %v", err)
+			}
+			moved = true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var limit int
+	if !onLoop(loopOf(tc.ids[0]), func() { limit = loopOf(tc.ids[0]).n.requestLimit() }) {
+		t.Fatal("node 1's loop ran nothing posted")
+	}
+	tc.stopNode(t, 2)
+	if lead := leader(); lead != tc.ids[0] {
+		t.Fatalf("node 1 knows %x as leader after node 3 stopped; want itself", lead)
+	}
+	c := tc.clientOf(t, tc.endpoints[0])
+	put := func(key string, size int) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := c.Put(ctx, key, string(make([]byte, size))); err != nil {
+			t.Fatalf("a put of %d bytes, the limit %d, with node 2's ring of %d bytes and node 3 stopped: %v", size, limit, 8*segSize, err)
+		}
+	}
+	// A put of key and value is the limit exactly, with the test
+	// client's header: a byte more is refused as too large.
+	key, value := putAtLimit(t, limit, &etcdpb.RequestHeader{ID: math.MaxUint64, Username: "node", AuthRevision: 1})
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := c.Put(ctx, key, string(make([]byte, value+1)))
+		cancel()
+		if !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+			t.Fatalf("a put a byte past the limit %d: %v; want it refused as too large", limit, err)
+		}
+	}
+	// end is where node 2's log writes next.
+	end := func() int64 {
+		t.Helper()
+		var off int64
+		if !onLoop(loopOf(tc.ids[1]), func() { off = loopOf(tc.ids[1]).n.wal.off }) {
+			t.Fatal("node 2's loop ran nothing posted")
+		}
+		return off
+	}
+	// A put's entry in node 2's log takes its value and this much more.
+	before := end()
+	put("/smaller/pad", 1000)
+	over := end() - before - 1000
+	for round, short := range []int64{20, 40, 60, 80, 100, 120} {
+		// Puts pad node 2's log until the pair's first entry starts within
+		// 8 bytes of short before a segment's end. Other records, a hard
+		// state or a checkpoint's, may land between, so each pad measures
+		// its own cost again and a pad that misses is followed by another.
+		at := end()
+		for try := 0; segSize-at%segSize < short-8 || segSize-at%segSize > short+8; try++ {
+			if try == 8 {
+				t.Fatalf("round %d: node 2's log is at %d bytes before a segment's end after %d pads; want %d", round, segSize-at%segSize, try, short)
+			}
+			gap := segSize - short - at%segSize
+			if gap <= over {
+				gap += segSize
+			}
+			put("/smaller/pad", int(gap-over))
+			was := at
+			at = end()
+			over = at - was - (gap - over)
+		}
+		t.Logf("round %d: the pair's first put starts %d bytes before a segment's end in node 2's log", round, segSize-at%segSize)
+		put(key, value)
+		put(key, value)
+	}
+	put("/smaller/after", 1)
 }

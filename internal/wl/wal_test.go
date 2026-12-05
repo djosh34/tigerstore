@@ -25,12 +25,12 @@ func syncWAL(t *testing.T, w *wal) {
 	w.pending = append(w.pending, walJob{end: w.off})
 	w.kick()
 	deadline := time.Now().Add(10 * time.Second)
-	for w.done.Load() < w.off {
+	for w.done.Load() < w.dataOff() {
 		if err := w.failed.Load(); err != nil {
 			t.Fatal(*err)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the log is durable to %d of %d after 10 s", w.done.Load(), w.off)
+			t.Fatalf("the log is durable to %d of %d after 10 s", w.done.Load(), w.dataOff())
 		}
 		time.Sleep(time.Millisecond)
 	}

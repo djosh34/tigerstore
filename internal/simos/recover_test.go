@@ -139,6 +139,19 @@ func (f *lockedFile) ReadAll() (b []byte, err error) {
 	return b, err
 }
 
+// Size forwards the file's length under the disk's lock, as the campaign's
+// disk does: without it, the length came from ReadAll, which took a
+// misread armed for the next read (#975's review).
+func (f *lockedFile) Size() (n int64, err error) {
+	s, ok := f.h.(interface{ Size() (int64, error) })
+	if !ok {
+		b, err := f.ReadAll()
+		return int64(len(b)), err
+	}
+	err = f.l.do(func() error { n, err = s.Size(); return err })
+	return n, err
+}
+
 func (f *lockedFile) ReadAt(p []byte, off int64) (n int, err error) {
 	err = f.l.do(func() error { n, err = f.h.ReadAt(p, off); return err })
 	return n, err

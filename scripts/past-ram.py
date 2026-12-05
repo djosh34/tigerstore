@@ -69,6 +69,35 @@ def reclaim_near_timeout(samples, memory, exited):
     return True
 
 
+# The driver's refusal for tigerstore's key cap (cmd/pastram's
+# preloadFailure): NOSPACE with no NOSPACE alarm raised, which only the key
+# cap answers, from a server with a memory budget.
+KEY_CAP_REFUSAL = "with no NOSPACE alarm raised: tigerstore's key cap, at its memory budget of "
+NOSPACE = "etcdserver: mvcc: database space exceeded"
+
+
+def key_cap_limit(result, progress):
+    """Whether a tigerstore max run ended at its key cap (#1036's ruling).
+
+    Its tables are bounded, so max mode's limit is the key cap's NOSPACE,
+    not an OOM kill. Every condition holds: no member OOM, the driver's
+    refusal naming the key cap and ending in NOSPACE, nothing past the
+    preload, and the values acknowledged past 3.1 times the memory.
+    """
+    groups = result.get("final_cgroups", [])
+    last = progress[-1] if progress else {}
+    failure = last.get("failure", "")
+    return (result["kind"] == "tigerstore" and result["mode"] == "max"
+            and not result.get("censored") and not result["kills"]
+            and "mixed_start" not in result and "checker_exit" not in result
+            and len(groups) == 3 and not any(g["events"]["oom_kill"] for g in groups)
+            and result["failure"] == "driver exited 1; see progress.jsonl and driver.log"
+            and last.get("phase") == "preload-failed"
+            and KEY_CAP_REFUSAL in failure and failure.endswith(": " + NOSPACE)
+            and all(row["phase"] in ("preload", "preload-failed") for row in progress)
+            and last.get("live_bytes", 0) > result["memory"] * 31 // 10)
+
+
 def classify(result, progress, samples=()):
     """Keep test failures distinct from measured, cgroup-confirmed limits."""
     # A kill after the last poll shows only in the final counters.
@@ -76,6 +105,9 @@ def classify(result, progress, samples=()):
         result["failure"] = "a member was OOM-killed"
     result["outcome"] = "failed" if result["failure"] else "passed"
     if not result["failure"] or result.get("censored"):
+        return
+    if key_cap_limit(result, progress):
+        result.update(outcome="capacity-limit", limit="key-cap", termination=result["failure"], failure=None)
         return
     groups = result.get("final_cgroups", [])
     ack = result.get("last_acknowledged", {})
@@ -112,7 +144,9 @@ def classify(result, progress, samples=()):
             return
     if any(row["phase"] not in ("preload", "preload-failed") for row in progress):
         return
-    if result["mode"] == "max":
+    if result["mode"] == "max" and result["kind"] != "tigerstore":
+        # Tigerstore's tables are bounded by its key cap (#1036's ruling):
+        # an OOM kill in max mode broke its budget, a failure.
         outcome = "capacity-limit"
     elif (result["kind"] == "etcd" and result["mode"] == "proof"
           and result["preload_bytes"] == 0
@@ -124,11 +158,30 @@ def classify(result, progress, samples=()):
     result.update(outcome=outcome, limit=limit, termination=failure, failure=None)
 
 
+def memory_bytes(text):
+    """GOMEMLIMIT's form: a byte count with an optional B, KiB, MiB or GiB."""
+    for suffix, shift in (("GiB", 30), ("MiB", 20), ("KiB", 10), ("B", 0)):
+        if text.endswith(suffix):
+            return int(text[:-len(suffix)]) << shift
+    return int(text)
+
+
+def server_budget(args):
+    """Tigerstore's memory budget: the flag, else GOMEMLIMIT; etcd has none."""
+    if args.kind != "tigerstore":
+        return 0
+    return args.memory if args.go_memory == "off" else memory_bytes(args.go_memory)
+
+
 def driver_command(args, endpoints, out):
     # The proof target is independent of where either reference limit stops.
+    # The values scale (#1036's ruling (a)): the same value bytes in fewer
+    # keys, under tigerstore's key cap; the driver names the budget if the
+    # cap refuses the preload anyway.
     return [str(Path(args.driver).resolve()), "-endpoints", endpoints,
             "-mode", args.mode, "-bytes", str(args.preload_bytes or args.memory * 31 // 10),
-            "-duration", f"{args.seconds}s", "-out", str(out)]
+            "-duration", f"{args.seconds}s", "-out", str(out),
+            "-value-scale", str(args.value_scale), "-budget", str(server_budget(args))]
 
 
 def main():
@@ -145,6 +198,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=180)
     parser.add_argument("--preload-bytes", type=int, default=0, help="nonzero is a small adapter control, not the past-RAM proof")
     parser.add_argument("--limit-seconds", type=int, default=2700)
+    parser.add_argument("--value-scale", type=int, default=1, help="multiply every value's size: the same bytes in fewer keys, under tigerstore's key cap")
     args = parser.parse_args()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=False)

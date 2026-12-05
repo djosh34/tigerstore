@@ -35,7 +35,7 @@ func TestNoSpaceOperators(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(s.shutdown)
+			t.Cleanup(func() { _ = s.shutdown() })
 			for _, n := range s.nodes {
 				if err := s.start(n); err != nil {
 					t.Fatal(err)
@@ -129,7 +129,7 @@ func TestAnAlarmListThroughACutOffFollower(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.shutdown)
+	t.Cleanup(func() { _ = s.shutdown() })
 	for _, n := range s.nodes {
 		if err := s.start(n); err != nil {
 			t.Fatal(err)

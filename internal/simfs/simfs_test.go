@@ -402,6 +402,32 @@ func TestMisread(t *testing.T) {
 	}
 }
 
+// TestSizeReadsNoSector checks that a file's size, as lseek(SEEK_END)
+// takes it, reads no sector: a bad one fails only a read of it, and a
+// misread due stays due (#975's review).
+func TestSizeReadsNoSector(t *testing.T) {
+	d := simfs.New()
+	f := create(t, d, "f")
+	ok(t, d.SyncDir())
+	write(t, f, bytes.Repeat([]byte{'x'}, 3000))
+	ok(t, f.Sync())
+	if !d.BadSector(rand.New(rand.NewPCG(1, 1)), "f") {
+		t.Fatal("no bad sector")
+	}
+	if !d.Misread(rand.New(rand.NewPCG(1, 2)), "f") {
+		t.Fatal("no misread")
+	}
+	if size, err := f.(interface{ Size() (int64, error) }).Size(); size != 3000 || err != nil {
+		t.Fatalf("the size of a file with a bad sector: %d, %v; want 3000", size, err)
+	}
+	if d.Counts.Misreads != 0 || d.Counts.BadReads != 0 {
+		t.Fatalf("the size read the file: %d misreads, %d bad reads", d.Counts.Misreads, d.Counts.BadReads)
+	}
+	if _, err := f.ReadAll(); !errors.Is(err, simfs.ErrBadSector) {
+		t.Fatalf("a read of the bad sector: %v, want %v", err, simfs.ErrBadSector)
+	}
+}
+
 // TestLoseWrite checks that a lost write zeros one synced sector.
 func TestLoseWrite(t *testing.T) {
 	d := simfs.New()

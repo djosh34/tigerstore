@@ -167,6 +167,48 @@ func TestRecordLogUnsentDialErrorsShareEntry(t *testing.T) {
 	}
 }
 
+// Each refusal of a request past a node's gRPC limit gets a fresh
+// messageTooLargeError (refusedUnread): equal ones must share one
+// record-log entry, keep the server's description, and stay apart from
+// the bare status (#1022's review, Astra 2).
+func TestRecordLogMessageTooLargeErrorsShareEntry(t *testing.T) {
+	l, err := newRecordLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const desc = "grpc: received message larger than max (1048583 vs. 577446)"
+	refused := func() error { return &messageTooLargeError{status.Error(codes.ResourceExhausted, desc)} }
+	const refusals = 64
+	for i := range refusals {
+		err := refused()
+		if err := l.add(&Record{Call: int64(i), Err: err, Ambiguous: ambiguous(err)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(l.errs) != 1 {
+		t.Fatalf("%d identical refusals past the gRPC limit occupy %d error entries, want 1", refusals, len(l.errs))
+	}
+	bare := status.Error(codes.ResourceExhausted, desc)
+	if err := l.add(&Record{Err: bare, Ambiguous: ambiguous(bare)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.errs) != 2 {
+		t.Fatalf("a refusal and the bare status occupy %d entries, want 2", len(l.errs))
+	}
+	recs, err := l.records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range recs[:refusals] {
+		if r.Ambiguous || ambiguous(r.Err) || !messageTooLarge(r.Err) || status.Convert(r.Err).Message() != desc {
+			t.Fatalf("refusal %d changed after decoding: %+v (message %q)", i, r, status.Convert(r.Err).Message())
+		}
+	}
+	if !recs[refusals].Ambiguous || messageTooLarge(recs[refusals].Err) {
+		t.Fatal("the bare status became a refusal past the gRPC limit during recording")
+	}
+}
+
 // Sticky ambiguity wrappers must also intern in constant space, retain
 // raw/status error formatting, and stay distinct from a first rejection.
 func TestRecordLogAmbiguousRetryErrorsShareEntry(t *testing.T) {
