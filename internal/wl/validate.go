@@ -2,6 +2,7 @@ package wl
 
 import (
 	"bytes"
+	"math"
 	"slices"
 )
 
@@ -34,26 +35,48 @@ const (
 func invalid(msg string) error { return requestErr(codeInvalidArgument, msg) }
 
 // raftRequestBytes is what etcd's InternalRaftRequest adds around a
-// write of n bytes: its header, field 100 with a request ID of 10 bytes,
-// etcd's longest, and the write's tag, one byte, and length.
-func raftRequestBytes(n int) int { return 2 + 1 + 1 + 10 + 1 + sizeVarint(uint64(n)) }
+// write of n bytes: its header of hdr bytes (headerBytes), and the
+// write's tag, one byte, and length.
+func raftRequestBytes(n, hdr int) int { return headerField(hdr) + 1 + sizeVarint(uint64(n)) }
 
-// identityBytes is what a client's name adds to etcd's InternalRaftRequest:
-// with --client-cert-auth, etcd puts the name of the client's certificate
-// in every write's header as its user, with auth revision 1 (#99).
-func identityBytes(cn string) int {
-	if cn == "" {
-		return 0
+// headerField is the size of an InternalRaftRequest's header of hdr
+// bytes: field 100, two bytes of tag, and its length.
+func headerField(hdr int) int { return 2 + sizeVarint(uint64(hdr)) + hdr }
+
+// requestID is the request ID the header is sized with: 10 bytes, etcd's
+// longest. etcd's ID is its member ID's low 16 bits, then 48 bits of time
+// and count (idutil.Generator), so its width depends on etcd's member ID,
+// a hash of the peer URLs and the cluster token for a member it started
+// with: 10 bytes whenever bit 15 of it is set. A tigerstore member's ID
+// can't match it, so wl counts the longest; the difftest's etcd takes 10
+// bytes (#988).
+const requestID = math.MaxUint64
+
+// headerBytes is what the header of etcd's InternalRaftRequest holds for
+// a write of s: the request ID (requestID), and the caller's name and
+// auth revision. With auth on, that is the identity authAllows found, a
+// token's user too; with it off, a client certificate's name, with
+// --client-cert-auth (#952). An identity found while auth was on counts
+// no more once it is off (#988's review).
+func (n *node) headerBytes(c *client, s *stream) int {
+	who := 0
+	if n.auth.enabled {
+		who = int(s.who)
 	}
-	return sizeBytesField(2, len(cn)) + sizeVarintField(3, 1)
+	if name := c.nameOf(s); !n.auth.enabled && name != "" {
+		// etcd's AuthInfoFromTLS: the certificate's name and the auth
+		// store's revision, whatever it reached while auth was on.
+		who = sizeBytesField(2, len(name)) + sizeVarintField(3, n.auth.revision)
+	}
+	return sizeVarintField(1, requestID) + who
 }
 
 // checkRequest checks a write or a Txn of kind before it is proposed. As
 // etcd's server, it limits the size of the request as etcd would
-// replicate it, with identity, what the client's name adds, to limit
+// replicate it, with hdr, its header (headerBytes), to limit
 // (node.requestLimit), and a Txn to maxOps operations (--max-txn-ops).
-func checkRequest(kind uint8, msg []byte, identity, limit, maxOps int) error {
-	if raftRequestBytes(len(msg))+len(msg)+identity > limit {
+func checkRequest(kind uint8, msg []byte, hdr, limit, maxOps int) error {
+	if raftRequestBytes(len(msg), hdr)+len(msg) > limit {
 		return invalid(msgTooLarge)
 	}
 	switch kind {

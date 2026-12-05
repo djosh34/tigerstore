@@ -1,9 +1,13 @@
 package wl
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/coreos/go-semver/semver"
+	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
+	"go.etcd.io/etcd/api/v3/membershippb"
+	"google.golang.org/protobuf/proto"
 )
 
 // Downgrades, as etcd v3.7.2's (v3_server.go's Downgrade): VALIDATE
@@ -113,6 +117,33 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 	}
 	if r.action == downgradeValidate {
 		n.replyDowngrade(c, s, n.clusterVersion())
+		return nil
+	}
+	// As etcd's, the log takes what the request decides, not the
+	// message: an ENABLE's target minor version ("3."+minor, without a
+	// prerelease of any length) or that a CANCEL cancels, dropping its
+	// Version (#952). etcd proposes that as a DowngradeInfoSet with the
+	// caller's header, and refuses it past the limit as any proposal
+	// (#988's review).
+	msg = appendVarintField(nil, 1, r.action)
+	d := &membershippb.DowngradeInfoSetRequest{}
+	if r.action == downgradeEnable {
+		minor, _ := n.downgradeTarget(r.version)
+		msg = appendBytesField(msg, 2, []byte(fmt.Sprintf("3.%d", minor)))
+		d = &membershippb.DowngradeInfoSetRequest{Enabled: true, Ver: fmt.Sprintf("3.%d.0", minor)}
+	}
+	if proto.Size(&etcdpb.InternalRaftRequest{DowngradeInfoSet: d})+headerField(n.headerBytes(c, s)) > n.requestLimit() {
+		if r.action == downgradeCancel {
+			// etcd answers a CANCEL with the cluster version whatever its
+			// proposal did, logging the error (downgradeCancel), and
+			// proposes none with no downgrade on (#988's re-check): the
+			// version as of a linearizable read, which etcd's
+			// DowngradeCancel makes first (serveReads, #988's narrow
+			// check).
+			n.queueRead(mkHandle(c, s.id), kDowngrade, nil)
+			return nil
+		}
+		n.reject(c, s, invalid(msgTooLarge))
 		return nil
 	}
 	n.addOp(mkHandle(c, s.id), kDowngrade, msg)

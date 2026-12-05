@@ -795,6 +795,16 @@ func (n *node) rawLimit(kind uint8) int {
 	return n.requestLimit()
 }
 
+// rawHeader is the header a raw write of s is sized with: an Alarm's is
+// the caller's, as etcd proposes it; a member change, a ConfChange,
+// carries none, so the caller's name adds nothing to it (#988's review).
+func (n *node) rawHeader(c *client, s *stream) int {
+	if s.kind == kAlarm {
+		return n.headerBytes(c, s)
+	}
+	return 0
+}
+
 // txnOps is the most operations a Txn may have: --max-txn-ops.
 func (n *node) txnOps() int {
 	if n.limitsSet {

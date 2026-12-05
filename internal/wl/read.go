@@ -147,6 +147,10 @@ func (n *node) serveReads() {
 				case kMemberList:
 					n.replyMembers(c, s)
 					continue
+				case kDowngrade:
+					// A CANCEL past the limit (downgradeRequest).
+					n.replyDowngrade(c, s, n.clusterVersion())
+					continue
 				case kLeaseTTL:
 					if err := n.leaseTimeToLive(c, s, msg); err != nil {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")

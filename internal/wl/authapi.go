@@ -3,7 +3,6 @@ package wl
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"math"
 	"math/big"
 	"time"
 
@@ -107,15 +106,6 @@ func (c *client) nameOf(s *stream) string {
 	return c.cn
 }
 
-// identityOf is what the certificate name of the client of s adds to the
-// size of its writes.
-func (c *client) identityOf(s *stream) int {
-	if s.byCaller {
-		return identityBytes(s.caller)
-	}
-	return c.identity
-}
-
 // authRequest takes an Auth call.
 func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 	m := authMethods[s.kind]
@@ -163,14 +153,14 @@ func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 // proposeAuth puts an auth request into the turn's batch, or refuses one
 // past requestLimit as too large, as etcd refuses a request whose
 // InternalRaftRequest passes --max-request-bytes: etcd's carries its ID
-// in the header too, counted at its longest (#946's review).
+// in the header too, counted at 10 bytes (requestID).
 func (n *node) proposeAuth(h handle, r *etcdpb.InternalRaftRequest) error {
 	b, err := proto.Marshal(r)
 	if err != nil {
 		return err
 	}
 	hdr := r.Header
-	r.Header = &etcdpb.RequestHeader{ID: math.MaxUint64, Username: hdr.GetUsername(), AuthRevision: hdr.GetAuthRevision()}
+	r.Header = &etcdpb.RequestHeader{ID: requestID, Username: hdr.GetUsername(), AuthRevision: hdr.GetAuthRevision()}
 	size := proto.Size(r)
 	r.Header = hdr
 	if size > n.requestLimit() {

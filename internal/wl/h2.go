@@ -120,6 +120,10 @@ type stream struct {
 	// its copies interrupted by log cuts; both start anew with the stream.
 	snapRequested bool
 	snapRetries   uint8
+	// who is what the caller's identity, as authAllows found it, adds to
+	// the header of its writes (headerBytes); it fits the padding before
+	// began, so slots keep their size.
+	who int32
 	// began is the turn of the call's request, for its time; readonly
 	// says a Txn has no write, etcd's ReadonlyTxn.
 	began    time.Time
@@ -188,10 +192,8 @@ type client struct {
 	unacked  int
 	node     *node
 	flow     flow
-	// identity is what the name of the client's certificate adds to the
-	// size of its writes as etcd counts it; cn is that name.
-	identity int
-	cn       string
+	// cn is the name of the client's certificate.
+	cn string
 	// paused is set while its send buffer is over its share (backedUp):
 	// the node reads nothing more of it until a flush brings the buffer
 	// under half the share.
@@ -292,7 +294,7 @@ var errTooManyRequests = requestErr(codeResourceExhausted, "etcdserver: too many
 func newClient(h *handoff, n *node) *client {
 	c := &client{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: &n.stats, pool: &n.cpool, outPool: &n.cout, loose: &n.looseGrown, outBase: clientOutBuf,
-		hdrCache: map[string]hdrInfo{}, flow: newFlow(), identity: identityBytes(h.cn), cn: h.cn, node: n,
+		hdrCache: map[string]hdrInfo{}, flow: newFlow(), cn: h.cn, node: n,
 	}
 	if len(h.left) > 0 {
 		// What its handshake read past its end is taken with no check
