@@ -9,9 +9,11 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"io"
 	"math"
 	"net"
+	"strings"
 	"time"
 
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
@@ -143,11 +145,38 @@ func selfClient(sys sysEnv, addr string, dial *tls.Config, tries uint) (*clientv
 	})
 }
 
-func newSideServers(cli *clientv3.Client) *sideServers {
+// newSideServers is the health server; the Lock and Election servers
+// come with their client of the node, at the first call that needs them
+// (sideServersFor).
+func newSideServers() *sideServers {
 	h := health.NewServer()
 	// etcd's: serving for every service, named by "".
 	h.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	return &sideServers{lock: v3lock.NewLockServer(cli), election: v3election.NewElectionServer(cli), health: h}
+	return &sideServers{health: h}
+}
+
+// sideServersFor is the side servers for a call of m: the Lock and
+// Election servers and their client of the node (sideSelf) are made at the
+// first call of either, so a node that serves none, as the simulator's,
+// runs no client of its own for them (#1099's ci: a client made at the
+// start moved the simulator's pin). It runs on the loop, so they are
+// made once (sideMade); shut closes the client. A node that is stopping,
+// as a leader that leaves, makes none: the call gets etcd's answer of a
+// stopped server.
+func (l *loop) sideServersFor(m *sideMethod) (*sideServers, error) {
+	if l.side.lock != nil || strings.HasPrefix(m.path, "/grpc.health.v1.Health/") {
+		return l.side, nil
+	}
+	if l.stop != nil && l.stop.Err() != nil {
+		return nil, rpctypes.ErrGRPCStopped
+	}
+	cli, err := selfClient(l.n.sys, l.selfAddr, l.selfTLS, 1)
+	if err != nil {
+		return nil, err
+	}
+	l.sideSelf, l.sideMade = cli, l.sideMade+1
+	l.side.lock, l.side.election = v3lock.NewLockServer(cli), v3election.NewElectionServer(cli)
+	return l.side, nil
 }
 
 // sideRequest keeps the request of side call s until its client ends
@@ -293,7 +322,12 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 			ctx = metadata.AppendToOutgoingContext(ctx, "token", "Bearer "+s.token)
 		}
 	}
-	impl := m.impl(l.side)
+	side, err := l.sideServersFor(m)
+	if err != nil {
+		l.post(func() error { l.n.sideEnd(h, m.unary != nil, nil, err); return nil })
+		return cancel
+	}
+	impl := m.impl(side)
 	l.goes.Go(func() {
 		var reply []byte
 		var err error
