@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -157,6 +158,9 @@ type stream struct {
 	token    string
 	caller   string
 	byCaller bool
+	// hasToken: the call named a token, token, empty or not
+	// (AuthInfoFromCtx, #1096).
+	hasToken bool
 	// callerCerted: a side call's client showed a certificate that names
 	// it, caller's, possibly empty.
 	callerCerted bool
@@ -180,6 +184,9 @@ type client struct {
 	hdrEnc   string // the grpc-encoding of the block being decoded
 	hdrPath  string
 	hdrToken string // the auth token of the block being decoded
+	// hdrTokenFrom is the key hdrToken came from: tokenNone, tokenAuth
+	// (authorization), or tokenKey (token), which comes first.
+	hdrTokenFrom uint8
 	// hdrCaller is the side caller header of the block (side.go), and
 	// hdrGateway whether it holds Grpcgateway-Accept.
 	hdrCaller  string
@@ -324,8 +331,16 @@ func newClient(h *handoff, n *node) *client {
 			c.hdrPath = f.Value
 		case "grpc-encoding":
 			c.hdrEnc = f.Value
-		case "token", "authorization":
-			c.hdrToken = f.Value
+		case "token":
+			// etcd's AuthInfoFromCtx: the token key's first value, or else
+			// the authorization key's (#1096).
+			if c.hdrTokenFrom != tokenKey {
+				c.hdrToken, c.hdrTokenFrom = f.Value, tokenKey
+			}
+		case "authorization":
+			if c.hdrTokenFrom == tokenNone {
+				c.hdrToken, c.hdrTokenFrom = f.Value, tokenAuth
+			}
 		case sideCallerHeader:
 			c.hdrCaller = f.Value
 		case "grpcgateway-accept":
@@ -932,14 +947,21 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 		}
 	}
 	if !ok {
-		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller, c.hdrGateway = "", "", "", "", false
+		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller, c.hdrGateway, c.hdrTokenFrom = "", "", "", "", false, tokenNone
 		if ok, err := c.decodeBlock(block, false); err != nil || !ok {
 			return cmp.Or[error](err, errProtocol)
 		}
-		info.kind, info.token, info.gateway = paths[c.hdrPath], c.hdrToken, c.hdrGateway
+		info.kind, info.gateway = paths[c.hdrPath], c.hdrGateway
+		info.token, info.hasToken = strings.TrimPrefix(c.hdrToken, "Bearer "), c.hdrTokenFrom != tokenNone
 		if who, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
 			info.byCaller = true
-			info.caller, info.callerCerted = strings.CutPrefix(who, "!")
+			if name, ok := strings.CutPrefix(who, "!"); ok {
+				// base64, so that a name of any bytes is printable ASCII
+				// (#1096).
+				if b, err := base64.StdEncoding.DecodeString(name); err == nil {
+					info.caller, info.callerCerted = string(b), true
+				}
+			}
 		}
 		switch c.hdrEnc {
 		case "", "identity":
@@ -970,7 +992,7 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	}
 	kind := info.kind
 	s := c.newStream(sid, kind)
-	s.gzip, s.token = info.gzip, info.token
+	s.gzip, s.token, s.hasToken = info.gzip, info.token, info.hasToken
 	s.caller, s.byCaller, s.callerCerted, s.gateway = info.caller, info.byCaller, info.callerCerted, info.gateway
 	if !info.badEnc {
 		// etcd answers a call it cannot decode with no token checked.
@@ -1011,7 +1033,15 @@ type hdrInfo struct {
 	byCaller     bool
 	callerCerted bool
 	gateway      bool
+	hasToken     bool
 }
+
+// The keys a call's token came from (client.hdrTokenFrom).
+const (
+	tokenNone = iota
+	tokenAuth
+	tokenKey
+)
 
 // unknownMethod is grpc-go's answer to a path no service serves.
 func unknownMethod(path string) string {

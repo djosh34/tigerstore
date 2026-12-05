@@ -472,3 +472,29 @@ func TestARestartedNodesGatewayRefusesANamedCert(t *testing.T) {
 		t.Errorf("a restarted node's first gateway put from a certificate named x: status %d; want 400", status)
 	}
 }
+
+// gatewayCall is a gateway put on node 0 as a client of a certificate with
+// no name, with an Accept header and, if set, an Authorization header of
+// auth. It returns the status and body.
+func gatewayCall(t *testing.T, ctx context.Context, tc *testCluster, auth string) (int, string) {
+	t.Helper()
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		Certificates: []tls.Certificate{issue(t, tc, "")}, RootCAs: tc.ca.Pool, MinVersion: tls.VersionTLS13,
+	}}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+tc.endpoints[0]+"/v3/kv/put", strings.NewReader(`{"key":"Z3c=","value":"MQ=="}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "*/*")
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, string(b)
+}
