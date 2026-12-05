@@ -440,6 +440,27 @@ func TestATxnPastTheRingIsTooLarge(t *testing.T) {
 	}, nil)
 }
 
+// TestATxnPastTheGRPCLimitIsRefused is #1015: a bulk load's Txn of four
+// values of 256 KiB, 1 MiB, passes the gRPC message limit of
+// DefaultConfig's nodes, their request limit (53,158 bytes on a ring of
+// 128 KiB) and 512 KiB. The node refuses it before reading it, as grpc-go
+// does ("received message larger than max", ResourceExhausted): it is
+// never applied, and the load ends on it. Before, the load retried it every
+// 100 ms until its limit, 0 of 4 values in, and recorded each attempt as
+// possibly applied; and with a fixed limit of etcd's 2 MiB, the refusal of
+// a message under 2 MiB stayed possibly applied, and was retried.
+func TestATxnPastTheGRPCLimitIsRefused(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Duration, cfg.BulkBytes = 10*Second, bulkPerTxn*bulkValue
+		res, err := runSeed(t, cfg)
+		if !messageTooLarge(err) {
+			t.Fatalf("a Txn of 1 MiB past the gRPC limit of a ring of 128 KiB: %v; want it refused as larger than the limit", err)
+		}
+		return res.Stats
+	}, nil)
+}
+
 // memAvailable is the runner's MemAvailable, in bytes.
 func memAvailable(t *testing.T) int64 {
 	b, err := os.ReadFile("/proc/meminfo")
