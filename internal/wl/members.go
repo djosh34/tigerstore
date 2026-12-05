@@ -570,6 +570,7 @@ func (n *node) takeMembers(cm *ckptMembers) error {
 	n.downgrade = cm.downgrade
 	n.format, n.formatEpoch = cm.format, cm.formatEpoch
 	n.auth = cm.auth
+	n.authChanged()
 	clear(n.tokens)
 	n.alarmsChanged()
 	if n.format > maxFormat {

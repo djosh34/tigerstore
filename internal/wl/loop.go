@@ -380,6 +380,10 @@ func run(ctx context.Context, cfg Config) error {
 	n.linePinned = cfg.TablesLine
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
 	n.maxRequest, n.maxTxnOps, n.limitsSet = cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet
+	n.clientCertAuth = cfg.ClientCertAuth
+	// Whether auth is on, as recovered, before any client is served: the
+	// gateway's 400 reads it (#1095's re-check).
+	n.authChanged()
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
 		n.maxStreams = cfg.MaxStreams
@@ -392,7 +396,10 @@ func run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	api := &httpAPI{m: n.metrics, prom: prom, set: set, cors: cfg.CORS, hosts: cfg.HostWhitelist, pprof: cfg.Pprof, raftStatus: l.raftStatus, read: l.healthRead}
+	api := &httpAPI{
+		m: n.metrics, prom: prom, set: set, cors: cfg.CORS, hosts: cfg.HostWhitelist, pprof: cfg.Pprof, raftStatus: l.raftStatus, read: l.healthRead,
+		clientCertAuth: cfg.ClientCertAuth, authOn: &n.metrics.authOn,
+	}
 	if l.http1, err = startHTTP1(ctx, l.self.ActiveConnection(), api); err != nil {
 		return err
 	}
@@ -1633,6 +1640,9 @@ type counters struct {
 	heldReplies uint64
 	// bigWatches counts the watch responses sent in pieces (bigwatch.go).
 	bigWatches uint64
+	// hdrHits counts the header blocks a client's cache answered
+	// (client.hdrCache).
+	hdrHits uint64
 
 	// What the batches carried, and how the peers named or carried them.
 	opsByKind, bytesByKind [kinds]int

@@ -300,6 +300,8 @@ type node struct {
 	// (requestBytes, txnOps).
 	maxRequest, maxTxnOps int
 	limitsSet             bool
+	// clientCertAuth is --client-cert-auth (Config.ClientCertAuth).
+	clientCertAuth bool
 	// progressEvery is --experimental-watch-progress-notify-interval,
 	// and progressAt when the next notifications go.
 	progressEvery time.Duration
