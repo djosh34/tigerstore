@@ -660,6 +660,16 @@ func (st *store) relimit() {
 	}
 }
 
+// limitText is the slab's limit as the stats line shows it: off with no
+// budget, where nothing reads the limit relimit computes, a number below
+// zero (#916).
+func (st *store) limitText() string {
+	if st.budget <= 0 {
+		return "off"
+	}
+	return fmt.Sprintf("%d MB", st.limit>>20)
+}
+
 // goShare is the least of the budget kept for Go's heap and runtime: an
 // eighth, and the entries Raft's storage holds.
 func goShare(budget int64) int64 { return budget/8 + heldFor(budget) }
