@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -104,7 +105,7 @@ func selfTLS(tlsCfg *tls.Config) *tls.Config {
 
 // sideCallerHeader names the client a call of the side calls' own client
 // is for: the node's secret, a colon, and, if the client's certificate
-// names it, "!" and that certificate's name, possibly empty.
+// names it, "!" and that certificate's name, possibly empty, in base64.
 const sideCallerHeader = "tigerstore-side-caller"
 
 // newSideSecret is a node's secret for sideCallerHeader.
@@ -274,10 +275,10 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 		// (#1095's review).
 		who := ""
 		if l.n.clientCertAuth && c.certedOf(s) {
-			who = "!" + c.nameOf(s)
+			who = "!" + base64.StdEncoding.EncodeToString([]byte(c.nameOf(s)))
 		}
 		ctx = metadata.AppendToOutgoingContext(ctx, sideCallerHeader, l.n.sideSecret+":"+who)
-		if s.token != "" {
+		if s.hasToken {
 			ctx = metadata.AppendToOutgoingContext(ctx, "token", s.token)
 		}
 	}

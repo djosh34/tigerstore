@@ -78,7 +78,7 @@ type authLogin struct {
 // false without one.
 func (n *node) identify(c *client, s *stream) (authInfo, bool, error) {
 	a := n.auth
-	if a.enabled && s.token != "" {
+	if a.enabled && s.hasToken {
 		if n.jwt != nil {
 			user, rev, err := n.jwt.Info(s.token)
 			if err != nil {
