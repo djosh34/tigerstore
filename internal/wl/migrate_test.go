@@ -14,6 +14,8 @@ import (
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // A store of another engine, written with WriteSnapshot, restores into a
@@ -85,12 +87,21 @@ func TestASnapshotOfAnotherEngineRestores(t *testing.T) {
 	// Authenticate is a write through Raft, and the client may send it to
 	// any of the three: one that has not yet heard from the new leader
 	// answers "no leader" (#1103). So every member must know a leader
-	// first; a change of leader after that is retried, no other error.
+	// first, which a member's Status shows (an Unavailable is a member not
+	// answering yet; any other error fails): that wait is the fix. A change
+	// of leader after it is retried for this Authenticate alone, and root's
+	// client takes its token, so neither the client nor its watch logs in
+	// again (#1106's review). A member makes the token as it applies the
+	// login's entry, the index the token names, and refuses at once one
+	// past its log (tokenwait.go): so every member applies it first.
 	for _, ep := range restored.endpoints {
 		for {
 			s, err := c.Status(ctx, ep)
 			if err == nil && s.Leader != 0 {
 				break
+			}
+			if err != nil && status.Code(err) != codes.Unavailable {
+				t.Fatalf("the status of %s after the restore: %v", ep, err)
 			}
 			if ctx.Err() != nil {
 				t.Fatalf("%s knows no leader 30 s after the restore: %v", ep, err)
@@ -98,20 +109,41 @@ func TestASnapshotOfAnotherEngineRestores(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
+	var token string
 	for retries := 0; ; retries++ {
-		_, err := c.Authenticate(ctx, "root", "rootpw")
+		resp, err := c.Authenticate(ctx, "root", "rootpw")
 		if err == nil {
 			if retries > 0 {
 				t.Logf("root authenticated after %d retries on no leader", retries)
 			}
+			token = resp.Token
 			break
 		}
-		if (!errors.Is(err, rpctypes.ErrNoLeader) && !errors.Is(err, rpctypes.ErrGRPCNoLeader)) || ctx.Err() != nil {
+		if !errors.Is(err, rpctypes.ErrNoLeader) || ctx.Err() != nil {
 			t.Fatalf("root's password did not restore, after %d retries on no leader: %v", retries, err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	root, err := clientv3.New(clientv3.Config{Endpoints: restored.endpoints, Username: "root", Password: "rootpw", DialTimeout: 5 * time.Second, TLS: restored.clientTLS()})
+	login := tokenIndex(token)
+	if login == 0 {
+		t.Fatalf("root's token %q names no entry", token)
+	}
+	for _, ep := range restored.endpoints {
+		for {
+			s, err := c.Status(ctx, ep)
+			if err == nil && s.RaftAppliedIndex >= login {
+				break
+			}
+			if err != nil && status.Code(err) != codes.Unavailable {
+				t.Fatalf("the status of %s after root's login: %v", ep, err)
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("%s has not applied root's login, entry %d, 30 s after the restore: %v", ep, login, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	root, err := clientv3.New(clientv3.Config{Endpoints: restored.endpoints, Token: token, DialTimeout: 5 * time.Second, TLS: restored.clientTLS()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +170,12 @@ func TestASnapshotOfAnotherEngineRestores(t *testing.T) {
 	wc := root.Watch(ctx, "/m/", clientv3.WithPrefix(), clientv3.WithRev(6))
 	var seen []string
 	for len(seen) < 3 {
-		wr := <-wc
+		wr, ok := <-wc
+		if !ok {
+			// The watch ends with the test's context: a closed channel gives
+			// empty responses for good (#1106's review).
+			t.Fatalf("the watch from 6 ended after %v: %v", seen, ctx.Err())
+		}
 		if err := wr.Err(); err != nil {
 			t.Fatal(err)
 		}
