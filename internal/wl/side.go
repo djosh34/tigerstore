@@ -9,12 +9,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"io"
 	"math"
 	"net"
 	"strings"
 	"time"
+
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
