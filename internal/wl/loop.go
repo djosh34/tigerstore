@@ -309,6 +309,13 @@ func run(ctx context.Context, cfg Config) error {
 	}()
 	n.storage.log = n.wal
 	n.st.log = n.wal
+	if r := n.wal.ring; r != nil {
+		// A ring formatted before keeps its size, whatever the
+		// configuration asks for now.
+		if err := ringTakes(r.segs*r.segSize, cfg.requestBytes()); err != nil {
+			return err
+		}
+	}
 	if err := n.st.checkLogValues(from); err != nil {
 		return err
 	}

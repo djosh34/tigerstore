@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"cmp"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -206,6 +207,11 @@ func (c *Config) check() error {
 	case c.MaxTxnOps < 0 || c.MaxTxnOps > MaxTxnOpsCeiling:
 		return fmt.Errorf("%w: a Txn limit of %d operations: wl takes up to %d", errConfig, c.MaxTxnOps, MaxTxnOpsCeiling)
 	}
+	if r := logRing(c); r > 0 {
+		if err := ringTakes(ringSegs(r)*segSize, c.requestBytes()); err != nil {
+			return err
+		}
+	}
 	for _, m := range c.Members {
 		if err := CheckMemberID(m.ID); err != nil {
 			return fmt.Errorf("%w: %w", errConfig, err)
@@ -233,4 +239,14 @@ func (m Member) member() (member, error) {
 		}
 	}
 	return member{id: m.ID, name: m.Name, peerURLs: m.PeerURLs, clientURLs: m.ClientURLs}, nil
+}
+
+// requestBytes is the request limit the configuration gives, as the node
+// takes it (node.requestBytes): MaxRequestBytes, 0 included when
+// RequestLimitsSet, else etcd's default for 0.
+func (c *Config) requestBytes() int {
+	if c.RequestLimitsSet {
+		return c.MaxRequestBytes
+	}
+	return cmp.Or(c.MaxRequestBytes, maxRequestBytes)
 }

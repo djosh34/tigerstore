@@ -69,7 +69,9 @@ type testCluster struct {
 	members []Member
 	ids     []uint64
 	joins   []bool
-	// logRing is each node's Config.LogRing, 0 for no ring.
+	// logRing is each node's Config.LogRing, 0 for no ring; a test that
+	// gives some nodes larger rings keeps it the smallest, which sizes the
+	// cluster's request limit.
 	logRing int64
 	// budget is each node's MemoryBudget, 0 for none.
 	budget int64
@@ -180,6 +182,12 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		// The tests' clients are known by their certificates' names, as
 		// with --client-cert-auth, unless a test turns it off.
 		ClientCertAuth: true,
+	}
+	if tc.logRing > 0 {
+		// One request limit for the cluster, the largest its smallest
+		// ring, tc.logRing as wl formats it, takes (RingRequestLimit,
+		// #949).
+		cfg.MaxRequestBytes = min(MaxRequestBytes, RingRequestLimit(ringSegs(tc.logRing)*segSize))
 	}
 	cfg.Members = tc.members
 	var err error

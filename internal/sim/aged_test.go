@@ -417,21 +417,24 @@ func TestBulkLoad(t *testing.T) {
 	}, nil)
 }
 
-// TestATxnPastTheRingIsTooLarge is #797: the bulk load's Txn of four
-// values of 256 KiB, 1 MiB, on DefaultConfig's log ring of 128 KiB, which
-// no cut makes room for. A node takes requests of half its ring at most
-// (wl's requestLimit), so it refuses the Txn at once as too large, as etcd
-// refuses a request past its limit, and the load ends on it. Before, the
-// Txn was refused as busy until the load's limit, 0 of 4 values in; and
-// before #814 its append waited for room for good, and the cluster
-// elected no leader for the rest of the run.
+// TestATxnPastTheRingIsTooLarge is #797: a bulk load's Txn of one value of
+// 256 KiB on DefaultConfig's log ring of 128 KiB, which no cut makes room
+// for. The run's nodes take requests of 53,158 bytes at most, the limit
+// the ring takes (wl.RingRequestLimit, the simulator's --max-request-bytes,
+// #949), so they refuse the Txn at once as too large, as etcd refuses a
+// request past its limit, and the load ends on it. Before, the Txn was
+// refused as busy until the load's limit; and before #814 its append
+// waited for room for good, and the cluster elected no leader for the rest
+// of the run. One value: a Txn of four, 1 MiB, passes the gRPC message
+// limit as well (the request limit and 512 KiB), which refuses it as gRPC
+// does, before any check of the request.
 func TestATxnPastTheRingIsTooLarge(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
-		cfg.Duration, cfg.BulkBytes = 10*Second, bulkPerTxn*bulkValue
+		cfg.Duration, cfg.BulkBytes = 10*Second, bulkValue
 		res, err := runSeed(t, cfg)
 		if !errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) {
-			t.Fatalf("a Txn of 1 MiB on a ring of 128 KiB: %v; want it refused as too large", err)
+			t.Fatalf("a Txn of 256 KiB on a ring of 128 KiB: %v; want it refused as too large", err)
 		}
 		return res.Stats
 	}, nil)

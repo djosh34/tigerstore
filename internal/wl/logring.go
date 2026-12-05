@@ -765,17 +765,46 @@ func (n *node) alarmRefusal(kind uint8, msg []byte) error {
 }
 
 // requestLimit is the largest request this node takes, and the most a
-// batch grows to (batchApart): etcd's maxRequestBytes, or half the log's
-// ring when that is less, as on the simulator's and the tests' small
-// rings. So the largest entry, a batch, or one request with its framing,
-// fits the ring once a cut gave back the rest of it, and a request larger
-// is refused at once as too large, as etcd refuses one past its
-// --max-request-bytes. Before, it was refused as busy for good, and
-// before #814 its append waited for room for good (#797). A ring of real
-// segments, of at least 512 MiB, takes etcd's limit.
-func (n *node) requestLimit() int { return n.ringLimit(n.requestBytes()) }
+// batch grows to (batchApart): --max-request-bytes (Config.MaxRequestBytes,
+// requestBytes), etcd's 1.5 MiB by default. A request larger is refused at
+// once as too large, as etcd refuses one. Every member's ring takes it
+// (RingRequestLimit), or the member is refused at start (ringTakes), so
+// the largest entry fits every member's ring once a cut gave back the rest
+// of it. The limit is the cluster's when every member is given the same, as
+// etcd's is. It was half the node's own ring, so a node whose ring was
+// larger than a follower's took an entry the follower could never hold,
+// and the follower stayed behind for good (#949).
+func (n *node) requestLimit() int { return n.requestBytes() }
 
-// ringLimit is limit, or half the log's ring when that is less.
+// ErrRingTooSmall is a log ring too small for the request limit
+// (ringTakes).
+var ErrRingTooSmall = errors.New("the log's ring is too small for the request limit")
+
+// RingRequestLimit is the largest request limit a log ring of ring bytes
+// takes, with segments of the size this build writes: two entries at the
+// limit, each with its framing (walEntHdr, ringRecordSlack), a segment, and
+// the margin a follower keeps past its appends (appendMargin). After an
+// entry at the limit is checkpointed, a follower's cut can only reach the
+// segment that entry starts in, so that segment, the entry and the next
+// one, with the margin, must fit; with half the ring, a follower's ring
+// smaller than its leader's dropped the next for good (#1018's review).
+// It is 0 or less for a ring too small for any request.
+func RingRequestLimit(ring int64) int {
+	return int((ring-segSize-appendMargin)/2 - walEntHdr - ringRecordSlack)
+}
+
+// ringTakes refuses a log ring of ring bytes too small for requests of
+// limit bytes (RingRequestLimit): a node with it would hold no entry its
+// peers take (#949). A limit of 0 takes no client write, and any ring.
+func ringTakes(ring int64, limit int) error {
+	if most := RingRequestLimit(ring); limit > max(most, 0) {
+		return fmt.Errorf("%w: %w: a log ring of %d bytes is too small for requests of up to %d bytes, which it must hold two of with their framing, a segment and a follower's margin; set --max-request-bytes to at most %d, the same on every member", errConfig, ErrRingTooSmall, ring, limit, max(most, 0))
+	}
+	return nil
+}
+
+// ringLimit is limit, or half the log's ring when that is less: the bound
+// of a membership change (rawLimit), which takes no --max-request-bytes.
 func (n *node) ringLimit(limit int) int {
 	if w := n.wal; w != nil && w.ring != nil {
 		return int(min(int64(limit), w.ring.segs*w.ring.segSize/2))

@@ -994,7 +994,7 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 	s.mu.Lock()
 	seed := s.rng.Uint64()
 	s.mu.Unlock()
-	r, err := newSimFrom(Config{Seed: seed, Nodes: s.cfg.Nodes, Membership: s.cfg.Membership, MemoryBytes: s.cfg.MemoryBytes, snapshotWait: s.cfg.snapshotWait}, s)
+	r, err := newSimFrom(Config{Seed: seed, Nodes: s.cfg.Nodes, Membership: s.cfg.Membership, MemoryBytes: s.cfg.MemoryBytes, snapshotWait: s.cfg.snapshotWait, ring: s.ringSize()}, s)
 	if err != nil {
 		return err
 	}
