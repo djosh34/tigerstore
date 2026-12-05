@@ -184,9 +184,10 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		ClientCertAuth: true,
 	}
 	if tc.logRing > 0 {
-		// One request limit for the cluster, which its smallest ring,
-		// tc.logRing, holds two of (ringTakes, #949).
-		cfg.MaxRequestBytes = int(min(MaxRequestBytes, tc.logRing/2))
+		// One request limit for the cluster, the largest its smallest
+		// ring, tc.logRing as wl formats it, takes (RingRequestLimit,
+		// #949).
+		cfg.MaxRequestBytes = min(MaxRequestBytes, RingRequestLimit(ringSegs(tc.logRing)*segSize))
 	}
 	cfg.Members = tc.members
 	var err error

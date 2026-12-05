@@ -21,7 +21,8 @@ import (
 )
 
 // halfRingCluster is a one-node cluster whose requests are limited to
-// half a ring of 128 KiB, 64 KiB, as TestARingTakesRequestsOfHalfItsSize's.
+// the largest a ring of 128 KiB takes (RingRequestLimit), as
+// TestARingTakesRequestsUpToItsLimit's.
 func halfRingCluster(t *testing.T) *testCluster {
 	was := segSize
 	segSize = 16 << 10
@@ -55,7 +56,7 @@ func TestAPutIsSizedAsEtcdReplicatesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	// etcd's longest request ID, 10 bytes, as the difftest's etcd sends.
 	id := uint64(math.MaxUint64)
 	sized := func(key string, value int) int {
@@ -121,7 +122,7 @@ func TestAnAuthRequestIsSizedAsEtcdReplicatesIt(t *testing.T) {
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	id := uint64(math.MaxUint64) // etcd's longest request ID, 10 bytes
 	sized := func(name int) int {
 		return proto.Size(&etcdpb.InternalRaftRequest{
@@ -197,7 +198,7 @@ func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
 	if st.Enabled || st.AuthRevision < 128 {
 		t.Fatalf("auth on %v at revision %d; want it off past 127", st.Enabled, st.AuthRevision)
 	}
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	id := uint64(math.MaxUint64) // etcd's longest request ID, 10 bytes
 	sized := func(key string, value int) int {
 		return proto.Size(&etcdpb.InternalRaftRequest{

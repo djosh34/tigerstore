@@ -117,11 +117,11 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		HeldEntries: s.cfg.heldEntries,
 		TablesLine:  s.cfg.tablesLine,
 		LogRing:     s.ringSize(),
-		// One request limit for every node, which the run's ring holds two
-		// of (wl's ringTakes, #949): 64 KiB on the fewest segments. wl
-		// formats whole segments, so a ring asked for in between is
-		// smaller: the limit is half of what it formats.
-		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/wlSegSize*wlSegSize/2)),
+		// One request limit for every node, the largest the run's ring
+		// takes (wl.RingRequestLimit, #949): about 52 KiB on the fewest
+		// segments. wl formats whole segments, so a ring asked for in
+		// between is smaller: the limit is of what it formats.
+		MaxRequestBytes: min(wl.MaxRequestBytes, wl.RingRequestLimit(s.ringSize()/wlSegSize*wlSegSize)),
 		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
 		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
 		Hooks:           &wlHooks{s: s, p: p},

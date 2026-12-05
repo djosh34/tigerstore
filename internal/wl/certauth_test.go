@@ -100,7 +100,7 @@ func TestACertNameIsNotSizedWithoutClientCertAuth(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	waitLeader(t, ctx, tc)
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	key, v := putAtLimit(t, limit, &etcdpb.RequestHeader{ID: math.MaxUint64})
 	if _, err := long.Put(ctx, key, string(make([]byte, v))); err != nil {
 		t.Errorf("a put of %d bytes as etcd replicates it, the limit, from a certificate of a 300-byte name without --client-cert-auth: %v; want it taken", limit, err)
@@ -125,7 +125,7 @@ func TestANamelessCertIsSizedWithTheRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	waitLeader(t, ctx, tc)
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	key, v := putAtLimit(t, limit, &etcdpb.RequestHeader{ID: math.MaxUint64, AuthRevision: 1})
 	if _, err := nameless.Put(ctx, key, string(make([]byte, v))); err != nil {
 		t.Errorf("a put of %d bytes as etcd replicates it, the limit, from a certificate with no name: %v; want it taken", limit, err)
@@ -224,7 +224,7 @@ func TestAGatewayCallIsSizedWithNoCert(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	waitLeader(t, ctx, tc)
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	key, v := putAtLimit(t, limit, &etcdpb.RequestHeader{ID: math.MaxUint64})
 	body := func(n int) string {
 		return fmt.Sprintf(`{"key":%q,"value":%q}`, base64.StdEncoding.EncodeToString([]byte(key)), base64.StdEncoding.EncodeToString(make([]byte, n)))
@@ -281,7 +281,7 @@ func TestANamelessCertsAuthRequestIsSizedWithTheRevision(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	waitLeader(t, ctx, tc)
-	limit := int(ringMinSegs * segSize / 2)
+	limit := RingRequestLimit(ringMinSegs * segSize)
 	sized := func(name int) int {
 		return proto.Size(&etcdpb.InternalRaftRequest{
 			Header:      &etcdpb.RequestHeader{ID: math.MaxUint64, AuthRevision: 1},
