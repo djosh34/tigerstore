@@ -210,3 +210,32 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
 	}
 }
+
+// The least budget of a cluster keeps every budget above it, past 8
+// followers too: with 95, 3052 MiB kept and 3072 MiB, whose stage
+// doubles, did not (#786). Each budget above it has an alarm's line no
+// lower than the least's, which seedLine counts a member whose budget is
+// not announced at (#958's review, Opus 1): on main, with 95 followers,
+// 3072 MiB had a line 1,926,223 bytes below 3052 MiB's. Every MiB is
+// checked up to 256 MiB past steadyBudget or the least, whichever is
+// more: from 104 followers the least is past steadyBudget and 256 MiB,
+// where the scan ended, and it checked no budget (#958's review, Astra
+// 3). Every count from none is checked, the clusters seedLine serves most
+// among them (#958's re-check, Opus 2).
+func TestTheLeastBudgetKeepsEveryBudgetAboveIt(t *testing.T) {
+	for f := 0; f <= 128; f++ {
+		least := leastBudget(f)
+		if keeps(least-1<<20, f) {
+			t.Errorf("%d followers: %d MiB, below the least of %d MiB, keeps its buffers too", f, (least-1<<20)>>20, least>>20)
+		}
+		line := alarmLineOf(least, f)
+		for b := least; b <= max(steadyBudget, least)+256<<20; b += 1 << 20 {
+			if got := alarmLineOf(b, f); got < line {
+				t.Fatalf("%d followers: %d MiB, past the least of %d MiB, has an alarm's line of %d bytes, %d below the least's", f, b>>20, least>>20, got, line-got)
+			}
+			if !keeps(b, f) {
+				t.Fatalf("%d followers: %d MiB, past the least of %d MiB, does not keep its buffers", f, b>>20, least>>20)
+			}
+		}
+	}
+}

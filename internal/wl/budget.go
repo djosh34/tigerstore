@@ -98,20 +98,40 @@ func keeps(budget int64, followers int) bool {
 const emptyTables = hashStart * 8
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers: 140 MiB for a cluster of three. For up to 8 followers
-// it keeps every budget above it, and every smaller cluster
+// with followers, and every budget above it: 140 MiB for a cluster of
+// three. For up to 8 followers it keeps every smaller cluster too
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.
 // The send buffers' floors, a backlog and a message of each follower's,
 // do not shrink with the budget, so each follower more needs about 28 MiB
-// more (#760).
+// more (#760). Below steadyBudget the rings, the stage and the kept
+// buffers grow in steps, and a budget can keep less than a smaller one:
+// with 95 followers, 3052 MiB keeps and 3072 MiB, whose stage doubles,
+// does not (#786). So every budget up to it is checked; past it every
+// size grows with the budget or stays, and a budget keeps whatever a
+// smaller one does, until the key cap's scaling overflows (tablesLineOf's
+// room*1000, #1104). Measured from the least a GiB at a time, with no
+// followers every GiB keeps up to 13,114,648,382,406,656 bytes and the
+// next, about 11,927 TiB, does not; with 2, 8 or 95 followers, up to
+// 14,753,553,051,549,696 bytes or more, and none a GiB further, about
+// 13,418 TiB (#958's review, Astra 2, and its re-check).
 func leastBudget(followers int) int64 {
-	b := int64(1 << 20)
-	for !keeps(b, followers) {
-		b += 1 << 20
+	least := int64(1 << 20)
+	for b := least; b <= steadyBudget; b += 1 << 20 {
+		if !keeps(b, followers) {
+			least = b + 1<<20
+		}
 	}
-	return b
+	for !keeps(least, followers) {
+		least += 1 << 20
+	}
+	return least
 }
+
+// steadyBudget is the budget from which sizeFor's steps stop: the rings
+// reach ringMax, the stage its last doubling, and the kept buffers their
+// 64.
+const steadyBudget = max(48*ringMax, 64*(48<<20))
 
 // startFollowers is the most followers a node that starts with members
 // is checked for (Config.check): the other members, and, on a node that

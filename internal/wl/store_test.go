@@ -2,13 +2,17 @@ package wl
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/protobuf/proto"
@@ -660,3 +664,78 @@ func TestKeysOnlyRangesReadNoValue(t *testing.T) {
 		t.Fatalf("a keys-only range sorted by value: %d values read, %v", st.loads-loads, err)
 	}
 }
+
+// With no budget the stats line, a node's logStats, shows the slab's
+// limit off, not the number below zero relimit computes, which nothing
+// reads (#916); with a budget, its limit in MB, as the store has it as
+// the line is written: below zero too when the process's live heap takes
+// the budget's room, which counts it (#958's re-check, Astra 1). The line
+// itself is read, from the node's logger (#958's review, Astra 4).
+func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
+	// A node with a budget sets the process's memory limit: the test's
+	// process keeps its own after it (#958's re-check, Astra 2).
+	before := debug.SetMemoryLimit(-1)
+	defer func() {
+		if after := debug.SetMemoryLimit(-1); after != before {
+			t.Errorf("the process's memory limit is %d after the test, %d before", after, before)
+		}
+	}()
+	for _, budget := range []int64{0, 256 << 20} {
+		t.Run(fmt.Sprintf("budget %d MiB", budget>>20), func(t *testing.T) {
+			// Registered before the node starts, so run after it stops.
+			t.Cleanup(func() { debug.SetMemoryLimit(before) })
+			loopOf := watchLoops(t)
+			var mu sync.Mutex
+			var out bytes.Buffer
+			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+				tc.budget = budget
+				tc.config = func(cfg *Config) {
+					cfg.Logger = log.New(writerFunc(func(p []byte) (int, error) {
+						mu.Lock()
+						defer mu.Unlock()
+						return out.Write(p)
+					}), "", 0)
+				}
+			})
+			// The loop takes posts once its start is done, which a read it
+			// serves shows: it registers before (testLoops).
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cl := tc.rawClient(t, tc.endpoints[0])
+			for {
+				if _, err := cl.Get(ctx, "/stats"); err == nil {
+					break
+				} else if ctx.Err() != nil {
+					t.Fatalf("the node serves no read 30 s after its start: %v", err)
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			l := loopOf(tc.ids[0])
+			want := ", limit off,"
+			if !onLoop(l, func() {
+				if budget > 0 {
+					want = fmt.Sprintf(", limit %d MB,", l.n.st.limit>>20)
+				}
+				l.logStats()
+			}) {
+				t.Fatal("the node's loop ran nothing posted")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			var line string
+			for s := range strings.Lines(out.String()) {
+				if strings.HasPrefix(s, "budget: ") {
+					line = strings.TrimSpace(s)
+				}
+			}
+			if !strings.Contains(line, want) {
+				t.Fatalf("with a budget of %d MiB the stats line is %q, want %q", budget>>20, line, want)
+			}
+		})
+	}
+}
+
+// writerFunc is a function as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

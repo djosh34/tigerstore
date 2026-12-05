@@ -111,7 +111,14 @@ func (n *node) inFlightAllowance() int64 {
 // those still members (a member removed since lowers it). It is not ok
 // while one a ConfChange added has no budget announced, or no member is
 // known. The line is kept for the counts it was found for: leastBudget
-// tries each MiB up, too slow for every admission.
+// tries each MiB up, too slow for every admission. A member started by a
+// build before #958, whose leastBudget took the first MiB that kept, may
+// run on less than this least: with 95 followers, the one count that
+// changed, on 3052 to 3084 MiB against 3085 MiB, whose line is 326,263,592
+// bytes. On 3052 to 3061 MiB, which keep, its line is lower by up to
+// 3,599,345 bytes; on 3072 to 3084 MiB, which do not keep (#786), by up
+// to 5,525,568; 3062 to 3071 MiB are higher (#958's review, Astra 1, and
+// its re-check).
 func (n *node) seedLine() (int64, bool) {
 	seeds := 0
 	for i := range n.members {
