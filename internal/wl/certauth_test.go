@@ -10,6 +10,8 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,12 +201,10 @@ func TestAGatewayRefusesANamedCert(t *testing.T) {
 			t.Errorf("a gateway put from a certificate named x, Accept %v: %d %s; want 400, as etcd answers it", accept, status, got)
 		}
 	}
-	// Twice: the second call's headers come from the hpack cache of the
-	// gateway's connection to its node.
-	for range 2 {
-		if status, got := gatewayPut(t, ctx, tc, issue(t, tc, ""), true, put); status == http.StatusOK || !strings.Contains(got, "user name is empty") {
-			t.Errorf("a gateway put from a certificate with no name, with Accept: %d %s; want user name is empty, as etcd answers it", status, got)
-		}
+	// (The gateway's calls never repeat a header block, so they never
+	// reach the hpack cache: TestTheHeaderCacheKeepsWhoACallIsFor.)
+	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, ""), true, put); status == http.StatusOK || !strings.Contains(got, "user name is empty") {
+		t.Errorf("a gateway put from a certificate with no name, with Accept: %d %s; want user name is empty, as etcd answers it", status, got)
 	}
 	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, ""), false, put); status != http.StatusOK {
 		t.Errorf("a gateway put from a certificate with no name, without Accept: %d %s; want it taken as the node's name, as etcd takes it", status, got)
@@ -303,10 +303,13 @@ func TestANamelessCertsAuthRequestIsSizedWithTheRevision(t *testing.T) {
 	}
 }
 
-// TestAnUnverifiedCertNamesNoUser is #1095's review (5): etcd takes a
-// certificate's name from a verified chain only (AuthInfoFromTLS). With a
-// ClientTLS that asks for a certificate and verifies none, a certificate
-// of another CA named root, with no token, named root in wl.
+// TestAnUnverifiedCertNamesNoUser: etcd takes a certificate's name from
+// a verified chain only (AuthInfoFromTLS). With a ClientTLS that asks for
+// a certificate and verifies none, a certificate of another CA named
+// root, with no token, named root in wl. This pins #1095's review fix 2,
+// that a certificate counts only as certed, verified; fix 5, the name
+// from the verified chain, is defence in depth with no effect of its own:
+// a verified chain's leaf is PeerCertificates[0] (#1095's re-check, D).
 func TestAnUnverifiedCertNamesNoUser(t *testing.T) {
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 		tc.config = func(c *Config) {
@@ -336,5 +339,112 @@ func TestAnUnverifiedCertNamesNoUser(t *testing.T) {
 	defer func() { _ = root.Close() }()
 	if _, err := root.Put(ctx, "/k", "v"); !errors.Is(err, rpctypes.ErrUserEmpty) {
 		t.Errorf("a put from an unverified certificate named root, with no token: %v; want %v", err, rpctypes.ErrUserEmpty)
+	}
+}
+
+// namedGatewayPut is a gateway put from a certificate named x, which with
+// --client-cert-auth and auth on gets etcd's 400 before the gateway
+// forwards it. It returns the status, or 0 if no answer came within d:
+// a request let through to the gateway waits for the loop.
+func namedGatewayPut(t *testing.T, tc *testCluster, d time.Duration) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		Certificates: []tls.Certificate{issue(t, tc, "x")}, RootCAs: tc.ca.Pool, MinVersion: tls.VersionTLS13,
+	}}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+tc.endpoints[0]+"/v3/kv/put", strings.NewReader(`{"key":"Z3c=","value":"MQ=="}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestTheGatewaySeesAuthAsItApplies is #1095's re-check (A): the
+// gateway's 400 reads whether auth is on, which the loop published only as
+// a turn ended. A turn that applied an AuthEnable and went on, here held
+// (testHoldApply) at the next apply of the same turn, let a named
+// certificate's request through to the gateway, whose call then waited for
+// the loop and ran with auth on. The 400 comes at once.
+func TestTheGatewaySeesAuthAsItApplies(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, step := range []func() error{
+		func() error { _, err := c.UserAdd(ctx, "root", "rootpw"); return err },
+		func() error { _, err := c.UserGrantRole(ctx, "root", "root"); return err },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var releasing atomic.Bool
+	blocked, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	hold := func(n *node) bool {
+		if !releasing.Load() {
+			return true
+		}
+		// The held applies run in one turn; past the AuthEnable's, the
+		// loop waits here, before the turn ends.
+		if n.auth.enabled {
+			once.Do(func() {
+				close(blocked)
+				<-resume
+			})
+		}
+		return false
+	}
+	testHoldApply.Store(&hold)
+	t.Cleanup(func() { testHoldApply.Store(nil) })
+	// The AuthEnable and a put after it commit as applies held apart.
+	go func() { _, _ = c.AuthEnable(ctx) }()
+	time.Sleep(500 * time.Millisecond)
+	go func() { _, _ = c.Put(ctx, "/after", "v") }()
+	time.Sleep(500 * time.Millisecond)
+	releasing.Store(true)
+	select {
+	case <-blocked:
+	case <-ctx.Done():
+		t.Fatal("the held applies did not run")
+	}
+	status := namedGatewayPut(t, tc, 3*time.Second)
+	close(resume)
+	if status != http.StatusBadRequest {
+		t.Errorf("a gateway put from a certificate named x, with the AuthEnable applied and the turn not over: status %d (0: no answer); want 400 at once", status)
+	}
+}
+
+// TestARestartedNodesGatewayRefusesANamedCert is #1095's re-check (A): a
+// node that restarts with auth on, in its checkpoint, refuses a named
+// certificate's gateway request from its first one. The loop publishes
+// whether auth is on before it serves any client.
+func TestARestartedNodesGatewayRefusesANamedCert(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.CheckpointLog = 32 << 10 }
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	root := tc.certClient(t, tc.endpoints[0], "x", "root", "rootpw")
+	// Past a checkpoint's worth of log, so that the checkpoint holds
+	// auth on.
+	for i := range 64 {
+		if _, err := root.Put(ctx, fmt.Sprintf("/fill/%d", i), string(make([]byte, 1<<10))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tc.stopNode(t, 0)
+	tc.startNode(t, 0)
+	if status := namedGatewayPut(t, tc, 10*time.Second); status != http.StatusBadRequest {
+		t.Errorf("a restarted node's first gateway put from a certificate named x: status %d; want 400", status)
 	}
 }

@@ -927,7 +927,9 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	c.lastSid = sid
 	info, ok := hdrInfo{}, false
 	if !continued {
-		info, ok = c.hdrCache[string(block)]
+		if info, ok = c.hdrCache[string(block)]; ok {
+			n.stats.hdrHits++
+		}
 	}
 	if !ok {
 		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller, c.hdrGateway = "", "", "", "", false

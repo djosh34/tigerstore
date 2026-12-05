@@ -381,6 +381,9 @@ func run(ctx context.Context, cfg Config) error {
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
 	n.maxRequest, n.maxTxnOps, n.limitsSet = cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet
 	n.clientCertAuth = cfg.ClientCertAuth
+	// Whether auth is on, as recovered, before any client is served: the
+	// gateway's 400 reads it (#1095's re-check).
+	n.authChanged()
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
 		n.maxStreams = cfg.MaxStreams
@@ -426,7 +429,6 @@ func run(ctx context.Context, cfg Config) error {
 		l.goes.Go(func() { l.accept(ln, cfg.PeerServerTLS, kindPeerIn, logger) })
 	}
 	n.metrics.learner.Store(n.isLearner())
-	n.metrics.authOn.Store(n.auth != nil && n.auth.enabled)
 	l.syncDials()
 	logger.Printf("node %s (id %d) up: clients %v, peers %v", cfg.Name, n.id, addrs(slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners)), addrs(cfg.PeerListeners))
 	return l.run()
@@ -1302,7 +1304,6 @@ func (l *loop) run() error {
 		if err := n.ready(); err != nil {
 			return err
 		}
-		n.metrics.authOn.Store(n.auth != nil && n.auth.enabled)
 		if len(n.tokenWaits) > 0 {
 			l.resumeTokenWaits()
 		}
@@ -1639,6 +1640,9 @@ type counters struct {
 	heldReplies uint64
 	// bigWatches counts the watch responses sent in pieces (bigwatch.go).
 	bigWatches uint64
+	// hdrHits counts the header blocks a client's cache answered
+	// (client.hdrCache).
+	hdrHits uint64
 
 	// What the batches carried, and how the peers named or carried them.
 	opsByKind, bytesByKind [kinds]int
