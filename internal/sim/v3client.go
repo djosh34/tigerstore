@@ -65,7 +65,21 @@ func v3Options(dial func(context.Context, string) (net.Conn, error)) []grpc.Dial
 		grpc.WithContextDialer(dial),
 		grpc.WithConnectParams(simConnect),
 		grpc.WithStatsHandler(retryPause{}),
+		grpc.WithChainUnaryInterceptor(sizeAttempts),
 	}
+}
+
+// sizeAttempts keeps, on a call the simulator follows (callTransport), the
+// size of each attempt's request message as clientv3 built it, which may
+// differ from the simulator's request (doV3): the size the node compares
+// with its gRPC limit, for callV3's refusedUnread (#1022's review).
+func sizeAttempts(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	if t, ok := ctx.Value(callTransportKey{}).(*callTransport); ok {
+		if m, ok := req.(proto.Message); ok {
+			t.sent.Store(int64(proto.Size(m)))
+		}
+	}
+	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
 // simConnect is how the run's gRPC clients dial again. gRPC's own backoff
@@ -146,7 +160,7 @@ func (c *client) callV3(req proto.Message) (proto.Message, error) {
 	defer cancel()
 	ctx, transport := observeCallTransport(ctx)
 	resp, err := c.doV3(ctx, req)
-	return resp, transport.finish(v3Error(err))
+	return resp, transport.finish(refusedUnread(int(transport.sent.Load()), v3Error(err), s.grpcLimit()))
 }
 
 func (c *client) doV3(ctx context.Context, req proto.Message) (proto.Message, error) {
@@ -274,6 +288,9 @@ var v3Errors = []struct{ v3, server error }{
 	{rpctypes.ErrDuplicateKey, rpctypes.ErrGRPCDuplicateKey},
 	{rpctypes.ErrEmptyKey, rpctypes.ErrGRPCEmptyKey},
 	{rpctypes.ErrNoSpace, rpctypes.ErrGRPCNoSpace},
+	// A request past the node's request limit, refused before it is
+	// proposed, so definite, as through callWL (#1022's review).
+	{rpctypes.ErrRequestTooLarge, rpctypes.ErrGRPCRequestTooLarge},
 	{rpctypes.ErrStopped, rpctypes.ErrGRPCStopped},
 	// A busy refusal, which busyAnswered counts by the server's error
 	// (#1046).

@@ -263,6 +263,10 @@ type callTransport struct {
 	// A rejection of a later attempt cannot erase that uncertainty.
 	prior   atomic.Bool
 	attempt atomic.Pointer[callAttempt]
+	// sent is the size of the request message of the call's last attempt,
+	// as clientv3 built it (sizeAttempts), 0 before one: what the node
+	// compares with its gRPC limit (refusedUnread).
+	sent atomic.Int64
 }
 
 // Each gRPC attempt has its own header/outcome evidence. A rejection
@@ -381,23 +385,33 @@ const grpcOverhead = 512 << 10
 
 // messageTooLargeError is a node's refusal of a request whose gRPC message
 // passes the node's gRPC limit: "received message larger than max",
-// answered before the request is read, so it never applies (#1015).
+// answered before the request is read, so it never applies (#1015). It
+// keeps the status, its description and the error chain, as
+// unsentDialError does.
 type messageTooLargeError struct{ error }
 
-func (e *messageTooLargeError) Unwrap() error { return e.error }
+func (e *messageTooLargeError) Unwrap() error              { return e.error }
+func (e *messageTooLargeError) GRPCStatus() *status.Status { return status.Convert(e.error) }
 
-// refusedUnread wraps err, the answer to req, in a messageTooLargeError when
-// req's message passes limit, the gRPC limit of the node that answered
-// (Sim.grpcLimit), and err is a ResourceExhausted that maps to no etcd
-// error: the refusal of the message itself. The same
+// Equal refusals must be equal both ways for recordLog's error interning,
+// without equating a bare status to a refusal past the limit.
+func (e *messageTooLargeError) Is(target error) bool {
+	other, ok := target.(*messageTooLargeError)
+	return ok && other != nil && errors.Is(e.error, other.error)
+}
+
+// refusedUnread wraps err, the answer to a request whose message was size
+// bytes, in a messageTooLargeError when size passes limit, the gRPC limit
+// of the node that answered (Sim.grpcLimit), and err is a ResourceExhausted
+// that maps to no etcd error: the refusal of the message itself. The same
 // code with no etcd error is also what a node answers once a write applied,
 // when its reply passes the limit ("trying to send message larger than
 // max", or a range sorted by value inside a Txn): those come for requests
 // within the limit, and stay possibly applied. "too many requests" and
 // NOSPACE map to etcd errors. clientv3 retries none of them
 // (isSafeRetryMutableRPC).
-func refusedUnread(req proto.Message, err error, limit int) error {
-	if err == nil || proto.Size(req) <= limit || status.Code(err) != codes.ResourceExhausted {
+func refusedUnread(size int, err error, limit int) error {
+	if err == nil || size <= limit || status.Code(err) != codes.ResourceExhausted {
 		return err
 	}
 	if _, ok := errors.AsType[rpctypes.EtcdError](rpctypes.Error(err)); ok {
@@ -407,7 +421,7 @@ func refusedUnread(req proto.Message, err error, limit int) error {
 }
 
 // messageTooLarge reports whether err is a node's refusal of a request past
-// its gRPC limit, read or not (refusedUnread).
+// its gRPC limit (refusedUnread).
 func messageTooLarge(err error) bool {
 	_, ok := errors.AsType[*messageTooLargeError](err)
 	return ok

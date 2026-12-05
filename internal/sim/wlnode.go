@@ -182,12 +182,6 @@ const wlSegSize = 16 << 10
 // could check (B04a, #751's CI).
 const wlRingFree = 64 * wlSegSize
 
-// ringSize is a node's log ring in this run: as a disk budget sizes it
-// (wl's logRing), half the budget, and at least wlRing. A fixed wlRing
-// gave kubeConfig's nodes, with a budget of 16 MiB or more, 128 KiB: its
-// writes filled it at once, the nodes answered NOSPACE, and seeds of
-// TestKubernetesLoad did too little to test anything (main's race-sim on
-// ae01b0a4).
 // requestLimit is every node's request limit (--max-request-bytes), the
 // largest the run's ring takes (wl.RingRequestLimit, #949), etcd's 1.5 MiB
 // at most: 53,158 bytes on the fewest segments. wl formats whole segments,
@@ -201,6 +195,12 @@ func (s *Sim) requestLimit() int {
 // the 512 KiB etcd's server adds to it, as wl does (grpcOverhead).
 func (s *Sim) grpcLimit() int { return s.requestLimit() + grpcOverhead }
 
+// ringSize is a node's log ring in this run: as a disk budget sizes it
+// (wl's logRing), half the budget, and at least wlRing. A fixed wlRing
+// gave kubeConfig's nodes, with a budget of 16 MiB or more, 128 KiB: its
+// writes filled it at once, the nodes answered NOSPACE, and seeds of
+// TestKubernetesLoad did too little to test anything (main's race-sim on
+// ae01b0a4).
 func (s *Sim) ringSize() int64 {
 	if s.cfg.ring > 0 {
 		return s.cfg.ring
@@ -811,7 +811,7 @@ func (s *Sim) holdTurn(p *proc) {
 // past the node's gRPC limit as a messageTooLargeError (refusedUnread).
 func (s *Sim) callWL(p *proc, req proto.Message, ctx context.Context) (proto.Message, error) {
 	resp, err := s.callWLRPC(p, req, ctx)
-	return resp, refusedUnread(req, err, s.grpcLimit())
+	return resp, refusedUnread(proto.Size(req), err, s.grpcLimit())
 }
 
 // callWLRPC is callWL's call itself.
