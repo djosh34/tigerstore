@@ -386,9 +386,11 @@ func TestTheGatewaySeesAuthAsItApplies(t *testing.T) {
 		}
 	}
 	var releasing atomic.Bool
+	var held atomic.Int64 // the applies held, as the loop last saw them
 	blocked, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	hold := func(n *node) bool {
+		held.Store(int64(len(n.heldApplies)))
 		if !releasing.Load() {
 			return true
 		}
@@ -404,11 +406,22 @@ func TestTheGatewaySeesAuthAsItApplies(t *testing.T) {
 	}
 	testHoldApply.Store(&hold)
 	t.Cleanup(func() { testHoldApply.Store(nil) })
-	// The AuthEnable and a put after it commit as applies held apart.
+	// The AuthEnable and a put after it commit as applies held apart: the
+	// put goes once the AuthEnable's apply is held, and the release once
+	// the put's is too.
+	heldPast := func(k int64) {
+		t.Helper()
+		for held.Load() <= k {
+			if ctx.Err() != nil {
+				t.Fatalf("%d applies held; want more than %d", held.Load(), k)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	go func() { _, _ = c.AuthEnable(ctx) }()
-	time.Sleep(500 * time.Millisecond)
+	heldPast(0)
 	go func() { _, _ = c.Put(ctx, "/after", "v") }()
-	time.Sleep(500 * time.Millisecond)
+	heldPast(1)
 	releasing.Store(true)
 	select {
 	case <-blocked:
@@ -424,8 +437,10 @@ func TestTheGatewaySeesAuthAsItApplies(t *testing.T) {
 
 // TestARestartedNodesGatewayRefusesANamedCert is #1095's re-check (A): a
 // node that restarts with auth on, in its checkpoint, refuses a named
-// certificate's gateway request from its first one. The loop publishes
-// whether auth is on before it serves any client.
+// certificate's gateway request from its first one. Whether auth is on is
+// published as the checkpoint is taken, before the loop serves any client
+// (testLoops runs before its HTTP server and accept loops start); it was
+// published only after the accept loops started.
 func TestARestartedNodesGatewayRefusesANamedCert(t *testing.T) {
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 		tc.config = func(c *Config) { c.CheckpointLog = 32 << 10 }
@@ -443,7 +458,16 @@ func TestARestartedNodesGatewayRefusesANamedCert(t *testing.T) {
 		}
 	}
 	tc.stopNode(t, 0)
+	var seen, published atomic.Bool
+	testLoops = func(_ uint64, l *loop) { seen.Store(true); published.Store(l.n.metrics.authOn.Load()) }
+	t.Cleanup(func() { testLoops = nil })
 	tc.startNode(t, 0)
+	for deadline := time.Now().Add(10 * time.Second); !seen.Load() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !seen.Load() || !published.Load() {
+		t.Errorf("the restarted node's loop, before it serves a client: seen %v, auth on published %v; want it published", seen.Load(), published.Load())
+	}
 	if status := namedGatewayPut(t, tc, 10*time.Second); status != http.StatusBadRequest {
 		t.Errorf("a restarted node's first gateway put from a certificate named x: status %d; want 400", status)
 	}
