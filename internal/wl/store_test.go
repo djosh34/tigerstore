@@ -2,6 +2,7 @@ package wl
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -687,14 +688,20 @@ func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
 					}), "", 0)
 				}
 			})
-			// The node's loop registers once it runs.
-			l := loopOf(tc.ids[0])
-			for deadline := time.Now().Add(10 * time.Second); l == nil; l = loopOf(tc.ids[0]) {
-				if time.Now().After(deadline) {
-					t.Fatal("the node's loop does not run 10 s after its start")
+			// The loop takes posts once its start is done, which a read it
+			// serves shows: it registers before (testLoops).
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cl := tc.rawClient(t, tc.endpoints[0])
+			for {
+				if _, err := cl.Get(ctx, "/stats"); err == nil {
+					break
+				} else if ctx.Err() != nil {
+					t.Fatalf("the node serves no read 30 s after its start: %v", err)
 				}
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 			}
+			l := loopOf(tc.ids[0])
 			if !onLoop(l, l.logStats) {
 				t.Fatal("the node's loop ran nothing posted")
 			}
