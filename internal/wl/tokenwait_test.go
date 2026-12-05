@@ -152,7 +152,7 @@ func TestACallWaitsForTheEntryOfItsToken(t *testing.T) {
 	// An Authenticate with a token that names an entry not applied
 	// neither waits nor is refused for it: etcd checks no token of one.
 	s13 := c.newStream(21, kAuthenticate)
-	s13.token = "abc.99"
+	s13.token, s13.hasToken = "abc.99", true
 	if err := n.request(c, s13, appendBytesField(appendBytesField(nil, 1, []byte("alice")), 2, []byte("pw"))); err != nil {
 		t.Fatal(err)
 	}

@@ -89,16 +89,42 @@ type store struct {
 	mask    uint64
 	seed    maphash.Seed
 
-	kmem     *slab // key bytes
-	slab     *slab
-	hist     []histEnt
-	nhist    uint32
-	histFree uint32 // a list of free history slots, through prev
-	nfree    uint32 // the slots in histFree
+	kmem *slab // key bytes and directory paths (arena.go)
+	// amove is the key arena's move down in progress, if any (arenaMove).
+	amove *arenaMove
+	// histMoves counts the times the history was moved down (moveHist).
+	histMoves uint64
+	// histDue is whether a move of the history is due, made so on turn
+	// histDueTurn of turns, which stepHist counts (compactHist).
+	histDue            bool
+	histDueTurn, turns uint64
+	// histHeld is the end of a moved history's tail the system kept
+	// resident (moveHist), in slots.
+	histHeld uint32
+	// arenaMoves counts the times the arena was moved down (moveArena),
+	// carried across a snapshot's install.
+	arenaMoves uint64
+	slab       *slab
+	hist       []histEnt
+	nhist      uint32
+	histFree   uint32 // a list of free history slots, through prev
+	nfree      uint32 // the slots in histFree
 	// trimKey is the next key whose history compaction trims, while
 	// trimming.
 	trimKey  uint32
 	trimming bool
+	// trimVisited is the history states the last trim call visited
+	// (trimSome): a test's look at a turn's work.
+	trimVisited int
+	// trimAt is how far the trim walked trimKey's chain, past the states
+	// newer than the trim's revision: the last of them, 0 for none yet.
+	// trimCut is the chain of states the trim cut from a key and has not
+	// freed yet. A turn stops at trimStates inside a key's chain and goes
+	// on from these (#1053's Astra review).
+	trimAt, trimCut uint32
+	// trimmedSince is whether a turn's trim ran since the loop's last
+	// step (stepMoves), at an apply's end or an idle turn.
+	trimmedSince bool
 	// While a checkpoint is written, trimming and the change index keep
 	// everything from the revision it was compacted to, holdRev.
 	holding bool
@@ -127,6 +153,8 @@ type store struct {
 
 	leases map[int64]*lease
 	log    logReader
+	// slabCap is Config.slabCap: a test's cap on the slab's limit.
+	slabCap int64
 	// ckpts are the checkpoint files values may lie in, by the generation
 	// bit of their offsets: the newest one, and the one being written.
 	ckpts   [2]ckptFile
@@ -172,8 +200,11 @@ type store struct {
 	liveKeys int64
 
 	// changes is every change by revision, the index of watches from a
-	// past revision.
-	changes []change
+	// past revision. changesDead is how many changes retrim dropped from
+	// its front without a copy: the backing array still holds them, until
+	// a copy or an append's growth lets it go (addChange, retrim).
+	changes     []change
+	changesDead int
 
 	// Records replaced or deleted during an apply, freed once its
 	// replies and watch events are written.
@@ -282,6 +313,7 @@ func (st *store) intern(key []byte) (uint32, error) {
 	}
 	copy(st.kmem.mem[koff:], key)
 	st.keys[id] = keyEnt{koff: koff, klen: uint32(len(key)), dir: noDir}
+	st.arenaAlloc(koff, id)
 	putEntry(st.hash, maphash.Bytes(st.seed, key), id)
 	return id, nil
 }
@@ -616,9 +648,16 @@ func (st *store) setBudget(budget, mapped int64) {
 // most half the slab, whose size is fixed (slabBytes): past it the slab
 // filled before the records let go, and the node stopped (#776). The
 // slab's top then has room to grow past the limit with freed slots of
-// other sizes before shrinkSlab brings it down (topMax).
+// other sizes before shrinkSlab brings it down (topMax): the limit leaves
+// that room (slabSlack) out of what the budget leaves the slab, so that
+// the top stays within the budget (the manager's ruling (a)+(b) on
+// #1036; without it, as Go's need grew, the store held more than its
+// budget, TestTheSlabsTopStaysWithinTheBudget).
 func (st *store) relimit() {
-	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)
+	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
+	if st.slabCap > 0 {
+		st.limit = min(st.limit, st.slabCap)
+	}
 }
 
 // limitText is the slab's limit as the stats line shows it: off with no
@@ -644,8 +683,8 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // limit does not count: the rings and stages, the store's tables and its
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
-	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + int64(st.nhist)*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.top) + int64(st.slab.top)
+	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + st.histResident()*int64(unsafe.Sizeof(histEnt{})) +
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves
@@ -817,7 +856,7 @@ func (st *store) put(id uint32, value []byte, lease int64, rev int64, voff int64
 	k.rec, k.rlen = off, uint32(n)
 	k.create, k.mod, k.ver, k.lease = create, rev, ver, lease
 	k.voff, k.vlen, k.vsum = voff, uint32(len(value)), valueSum(value)
-	st.changes = append(st.changes, change{rev: rev, key: id})
+	st.addChange(change{rev: rev, key: id})
 	return prev, nil
 }
 
@@ -851,19 +890,47 @@ func (st *store) del(id uint32, rev int64, wantPrev bool) ([]byte, bool, error) 
 	k.rec, k.rlen = 0, 0
 	k.create, k.mod, k.ver, k.lease = 0, rev, 0, 0
 	k.voff, k.vlen, k.vsum = 0, 0, 0
-	st.changes = append(st.changes, change{rev: rev, key: id, del: true})
+	st.addChange(change{rev: rev, key: id, del: true})
 	return prev, true, nil
 }
 
 // endApply frees the records an apply replaced, keeps the rest within
-// the budget, and goes on with a compaction's trim.
+// the budget, goes on with a compaction's trim, and moves the key arena
+// down once enough of it is free (compactArena).
 func (st *store) endApply() {
 	for i := 0; i < len(st.freeLater); i += 2 {
 		st.slab.free(st.freeLater[i], int(st.freeLater[i+1]))
 	}
 	st.freeLater = st.freeLater[:0]
 	st.keepWithin()
-	st.trimSteps(trimStep)
+	st.trimTurn()
+	// The trim frees the slots of the keys and directories it drops: past a
+	// quarter of the arena's used extent free, the arena is moved down and
+	// its room given back to names of any length (#998), and once its
+	// trim is done and a quarter of the history is free, the history is
+	// moved down and its pages given back (#1036's ruling (b)).
+	st.compactArena()
+	st.compactHist()
+}
+
+// idleTrim goes on with a compaction's trim on a turn of the loop with
+// nothing else to do, a turn's worth (trimTurn: trimStep keys, at most
+// trimStates history states), starts a move of the key arena down
+// once enough of it is free (compactArena), and makes a move of the
+// history down due once enough of it is free (compactHist). It reports
+// whether there is more to do: the trim goes on, a move of the arena
+// does, which the loop steps a turn at a time (stepArena), or a move of
+// the history is due, which a later turn runs (stepHist). Only applies trimmed: once the keys were
+// deleted and compacted, an idle node kept their entries and slots, and
+// the key cap refused new keys until enough other writes applied (#998).
+// Waiting a tick a step, an idle node's largest move took some 28 s.
+func (st *store) idleTrim() bool {
+	if st.trimming {
+		st.trimTurn()
+		st.compactArena()
+		st.compactHist()
+	}
+	return st.trimming || st.amove != nil || st.histDue
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the
@@ -890,11 +957,16 @@ func (st *store) keepWithin() {
 // while the records stay within the limit, and without the bound filled
 // a slab whose limit the budget let pass it (#776).
 func (st *store) topMax() int64 {
-	return min(st.limit+st.budget/32, int64(len(st.slab.mem))*3/4)
+	return min(st.limit+slabSlack(st.budget), int64(len(st.slab.mem))*3/4)
 }
 
 // trimStep is the most keys one apply trims the history of.
 const trimStep = 4096
+
+// trimStates is the most history states a turn's trim visits, past the
+// key it ends on: some 20 ms at the 73 ns a state the 2 GiB cold-hot
+// layout's step took (#1051, TestAHistoryMoveFitsATurn).
+const trimStates = 1 << 18
 
 // compact drops what no read at rev or later needs: the change index
 // before it at once, and the key histories a few keys at a time after
@@ -1077,16 +1149,42 @@ func (st *store) heldReads() int {
 	return n
 }
 
+// changesDeadShare bounds the changes retrim dropped without a copy to a
+// quarter of those left (changesDead).
+const changesDeadShare = 4
+
 // retrim drops the change index before trimRev and starts trimming the
-// histories to it.
+// histories to it. It reslices, and copies what is left once the changes
+// dropped without a copy (changesDead) pass a quarter of it. A reslice
+// keeps the dropped prefix in the backing array, and retrims one after
+// another, each dropping half or less, held a multiple of the changes
+// left (#1041). A copy at every retrim would copy every change left at
+// each read's release; this copies at most changesDeadShare changes for
+// each one dropped.
 func (st *store) retrim() {
 	i, _ := slices.BinarySearchFunc(st.changes, st.trimRev(), func(ch change, r int64) int { return cmp.Compare(ch.rev, r) })
-	if i > len(st.changes)/2 {
-		st.changes = append([]change(nil), st.changes[i:]...)
-	} else {
-		st.changes = st.changes[i:]
+	st.changes, st.changesDead = st.changes[i:], st.changesDead+i
+	if st.changesDead > len(st.changes)/changesDeadShare {
+		st.changes, st.changesDead = append([]change(nil), st.changes...), 0
 	}
-	st.trimKey, st.trimming = 0, true
+	// A cut chain is no key's any more: it is freed still, from where the
+	// trim stopped. The walk starts again from the first key.
+	st.trimKey, st.trimAt, st.trimming = 0, 0, true
+}
+
+// addChange appends a change to the index. An append to a full slice
+// moves what it holds to a new array, without the dropped prefix.
+func (st *store) addChange(ch change) {
+	if len(st.changes) == cap(st.changes) {
+		st.changesDead = 0
+	}
+	st.changes = append(st.changes, ch)
+}
+
+// changesHeld is what the change index's backing array holds, in bytes:
+// the changes dropped without a copy, and its capacity past them.
+func (st *store) changesHeld() int64 {
+	return int64(st.changesDead+cap(st.changes)) * int64(unsafe.Sizeof(change{}))
 }
 
 // hold keeps everything a read at the compacted revision needs, while a
@@ -1101,14 +1199,54 @@ func (st *store) release() {
 }
 
 // trimSteps trims the histories of up to k keys.
-func (st *store) trimSteps(k int) {
-	for ; k > 0 && st.trimming; k-- {
+func (st *store) trimSteps(k int) { st.trimSome(k, math.MaxInt) }
+
+// trimTurn is a turn's trim, an apply's end's or an idle turn's: trimStep
+// keys, and no more than trimStates states past the key it ends on. By
+// keys alone, a step over 4,096 hot keys walked their whole chains, 486 ms
+// in one turn at 2 GiB's cap (#1051).
+func (st *store) trimTurn() {
+	st.trimmedSince = true
+	st.trimSome(trimStep, trimStates)
+}
+
+// trimSome trims the history of up to keys keys, from trimKey on, and
+// stops once it has visited states history states, inside a key's chain
+// or between keys: a chain cut from a key is freed first, and a key's walk
+// goes on from where the last call stopped. The trim ends when every key
+// is trimmed and every cut chain freed.
+func (st *store) trimSome(keys, states int) {
+	st.trimVisited = 0
+	for st.trimming && st.trimVisited < states {
+		if st.trimCut != 0 {
+			st.freeCut(states)
+			continue
+		}
+		if keys == 0 {
+			return
+		}
 		if st.trimKey >= st.nkeys {
 			st.trimming = false
 			return
 		}
-		st.trimHistory(st.trimKey)
-		st.trimKey++
+		if st.trimHistory(st.trimKey, states) {
+			st.trimKey++
+			keys--
+		}
+	}
+}
+
+// freeCut frees the states of the cut chain until it is gone or the trim
+// has visited states states.
+func (st *store) freeCut(states int) {
+	for st.trimCut != 0 && st.trimVisited < states {
+		cut := st.trimCut
+		st.trimVisited++
+		st.trimCut = st.hist[cut].prev
+		st.histBytes -= int64(st.hist[cut].vlen)
+		st.hist[cut] = histEnt{prev: st.histFree}
+		st.histFree = cut
+		st.nfree++
 	}
 }
 
@@ -1118,22 +1256,35 @@ func (st *store) trimSteps(k int) {
 // written keeps a deletion at the revision it holds. A key deleted at or
 // before the compacted revision leaves the tree, and one deleted before it
 // is freed: no read, watch or change names it.
-func (st *store) trimHistory(id uint32) {
+func (st *store) trimHistory(id uint32, states int) (done bool) {
 	k := &st.keys[id]
 	if k.klen == 0 {
-		return
+		st.trimAt = 0
+		return true
 	}
 	c := st.trimRev()
 	var cut uint32
 	if k.mod <= c {
 		cut, k.hist = k.hist, 0
 	} else {
-		link := &k.hist
-		for h := k.hist; h != 0; h = st.hist[h].prev {
+		// From the head, or past the newer states the last turn walked.
+		h := k.hist
+		if st.trimAt != 0 {
+			h = st.hist[st.trimAt].prev
+		}
+		for ; h != 0; h = st.hist[h].prev {
+			if st.trimVisited >= states {
+				return false
+			}
+			st.trimVisited++
 			e := &st.hist[h]
 			if e.mod > c {
-				link = &e.prev
+				st.trimAt = h
 				continue
+			}
+			link := &k.hist
+			if st.trimAt != 0 {
+				link = &st.hist[st.trimAt].prev
 			}
 			if e.deleted && (!st.holding || e.mod < c) {
 				cut, *link = h, 0
@@ -1147,14 +1298,10 @@ func (st *store) trimHistory(id uint32) {
 			break
 		}
 	}
-	for cut != 0 {
-		next := st.hist[cut].prev
-		st.histBytes -= int64(st.hist[cut].vlen)
-		st.hist[cut] = histEnt{prev: st.histFree}
-		st.histFree = cut
-		st.nfree++
-		cut = next
-	}
+	st.trimAt = 0
+	// The cut chain is freed from the next turn's start, or this one's
+	// rest (freeCut).
+	st.trimCut = cut
 	if k.create == 0 && k.hist == 0 && k.mod <= c {
 		if k.inTree {
 			st.tree.remove(id)
@@ -1166,6 +1313,7 @@ func (st *store) trimHistory(id uint32) {
 			st.freeKey(id)
 		}
 	}
+	return true
 }
 
 // at returns key id's record as it was at revision rev, built from the

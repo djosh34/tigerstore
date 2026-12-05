@@ -214,18 +214,20 @@ func fetchesOf(l *loop) int {
 // builds a record the budget let go again (store.load), and the turn lets
 // records go again once the slab is past its limit, as an apply does.
 // past-ram's cache mode, nearly all reads, grew each member's slab 64 MB
-// past its limit until its cgroup killed it. A node of one at 96 MiB
-// keeps about 52 MB of records, so the keys hold 131 MB (#760).
+// past its limit until its cgroup killed it. The keys hold one and a half
+// times the budget, 189 MB at one member's least, past twice what a node
+// of one keeps of them (#760).
 func TestReadsKeepTheSlabWithinItsLimit(t *testing.T) {
 	loopOf := watchLoops(t)
-	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = 96 << 20 })
+	budget := leastBudget(startFollowers(1, false))
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	const keys = 8000
 	value := strings.Repeat("v", 16<<10)
+	keys := int(budget * 3 / 2 / int64(len(value)))
 	for i := range keys {
-		if _, err := c.Put(ctx, fmt.Sprintf("/r/%04d", i), value); err != nil {
+		if _, err := c.Put(ctx, fmt.Sprintf("/r/%05d", i), value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,11 +243,11 @@ func TestReadsKeepTheSlabWithinItsLimit(t *testing.T) {
 		return r[0], r[1], uint64(r[2])
 	}
 	_, limit, loads := slab()
-	if limit > keys*int64(len(value))/2 {
+	if limit > int64(keys*len(value))/2 {
 		t.Fatalf("the slab's limit is %d bytes, which leaves most of the %d keys' records in memory", limit, keys)
 	}
 	for i := range keys {
-		if _, err := c.Get(ctx, fmt.Sprintf("/r/%04d", i), clientv3.WithSerializable()); err != nil {
+		if _, err := c.Get(ctx, fmt.Sprintf("/r/%05d", i), clientv3.WithSerializable()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -281,11 +283,11 @@ const fetchSharePuts, fetchShareReads = 2 * time.Minute, 3 * time.Minute
 // The ranges still get every value whole.
 func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	loopOf := watchLoops(t)
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
-	// 131 MB, past the about 52 MB of records a node of one keeps at
-	// this budget (#760).
+	// 131 MB, past the records a node of one keeps at this budget
+	// (#760).
 	const keys = 8000
 	value := func(i int) string { return fmt.Sprintf("%04d", i) + strings.Repeat("v", 16<<10) }
 	puts, cancelPuts := context.WithTimeout(context.Background(), fetchSharePuts)
@@ -336,7 +338,7 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 		go func() {
 			r, err := c.Get(reads, fmt.Sprintf("/f/%04d", first), clientv3.WithRange(fmt.Sprintf("/f/%04d", first+100)), clientv3.WithSerializable())
 			// Eighty replies of 1.6 MB at once pass the connection's
-			// share of a 96 MiB budget: the node refuses the next as etcd
+			// share of this budget: the node refuses the next as etcd
 			// does, and the client tries again (CI's coverage run).
 			for err != nil && strings.Contains(err.Error(), errTooManyRequests.Error()) && reads.Err() == nil {
 				time.Sleep(20 * time.Millisecond)
@@ -384,7 +386,7 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 
 // A watch catches up through values read off the loop when one turn's
 // catch-up needs more of them than the loop keeps (fetchedMax): here 600
-// values, 19 MiB, past the 3 MiB a budget of 96 MiB keeps. Trimmed before
+// values, 19 MiB, past the 3.75 MiB one member's least budget keeps. Trimmed before
 // the watch caught up, the values it needed went; the read off the loop
 // leaves them in the page cache, so here the watch read them there. On
 // the simulator's seam, whose page cache can hold nothing,
@@ -392,7 +394,7 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 // shows the watch fetching them for good without the fix (#689's area-3
 // review). The watch now catches up as the values come, before the trim.
 func TestAWatchCatchesUpThroughMoreValuesThanTheLoopKeeps(t *testing.T) {
-	const budget = 96 << 20
+	budget := leastBudget(startFollowers(1, false)) // one member's least
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])

@@ -36,11 +36,14 @@ type heldProp struct {
 	at time.Time
 }
 
-// heldMember is a client's request of a change, held since at.
+// heldMember is a client's request of a change that came at at. waited
+// says it is a promotion that waited for the leader's applies already
+// (memberRequestOf).
 type heldMember struct {
-	h   handle
-	msg []byte
-	at  time.Time
+	h      handle
+	msg    []byte
+	at     time.Time
+	waited bool
 }
 
 func (h *confHold) waiting() bool { return len(h.props) > 0 || len(h.reqs) > 0 }
@@ -67,6 +70,11 @@ func proposesConfChange(m *pb.Message) bool {
 // proposeConfChange steps a follower's proposal of a change, or holds it
 // while the leader's Raft would drop it.
 func (n *node) proposeConfChange(m *pb.Message, at time.Time) {
+	if n.fenced() {
+		// Dropped, as Raft drops a proposal it cannot take: its client
+		// times out and may try again (fenced).
+		return
+	}
 	if n.confBlocked() {
 		// The entries' data lie in the receive ring, which this turn
 		// lets go.
@@ -111,8 +119,15 @@ func (n *node) releaseConfChanges() error {
 		}
 		r := h.reqs[0]
 		h.reqs = h.reqs[1:]
+		if n.now.Sub(r.at) >= requestTimeout {
+			// Its deadline passed since the last tick: proposed now, it
+			// would apply after its client was told it timed out (#974's
+			// Opus re-check).
+			n.replyErrorH(r.h, codeUnavailable, msgTimeout)
+			continue
+		}
 		if c, s := n.clientOf(r.h); c != nil {
-			if err := n.memberRequest(c, s, r.msg); err != nil {
+			if err := n.memberRequestOf(c, s, r.msg, r.at, r.waited); err != nil {
 				return err
 			}
 		}

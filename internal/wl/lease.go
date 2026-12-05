@@ -107,11 +107,13 @@ func (n *node) newLeaseID() uint64 {
 func leaseID(msg []byte) (int64, error) {
 	id := int64(0)
 	for m := msg; len(m) > 0; {
-		num, _, v, _, rest, err := field(m)
+		num, typ, v, _, rest, err := field(m)
 		if err != nil {
 			return 0, err
 		}
-		if num == 1 {
+		// A field 1 of another wire type is unknown to protobuf-go, as to
+		// etcd, which keeps the varint's ID (#988's narrow check).
+		if num == 1 && typ == 0 {
 			id = int64(v)
 		}
 		m = rest
@@ -338,9 +340,27 @@ func (n *node) sawRenewed(id int64) {
 // ---- requests
 
 // leaseKeepAlive proposes a renewal; the stream stays open for the next.
+// etcd renews a lease with no proposal (LeaseRenew), so only gRPC's limit
+// applies to a keepalive: the log takes its lease ID alone, whatever else
+// the message held (#988's re-check).
 func (n *node) leaseKeepAlive(c *client, s *stream, msg []byte) {
+	e, err := keepAliveEntry(msg)
+	if err != nil {
+		n.reject(c, s, badRequest(err))
+		return
+	}
 	n.openStream(c, s)
-	n.addOp(mkHandle(c, s.id), kLeaseKeepAlive, msg)
+	n.addOp(mkHandle(c, s.id), kLeaseKeepAlive, e)
+}
+
+// keepAliveEntry is what the log takes for a keepalive msg: its lease ID,
+// field 1, as every reader of the log reads it (leaseID, logread).
+func keepAliveEntry(msg []byte) ([]byte, error) {
+	id, err := leaseID(msg)
+	if err != nil {
+		return nil, err
+	}
+	return appendVarintField(nil, 1, uint64(id)), nil
 }
 
 // leaseTimeToLive answers from this node's leases, once its ReadIndex is

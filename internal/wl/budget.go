@@ -83,13 +83,22 @@ func (z sizes) worst(budget int64, followers int) int64 {
 // keeps reports whether a node with budget bytes keeps it with followers:
 // its buffers at their worst leave the store at least a quarter of the
 // budget, for its tables and its slab, which takes what the tables leave
-// (store.relimit).
+// (store.relimit), and the tables' line (tablesLineOf) leaves a key cap
+// with room for keys past an empty store's tables (emptyTables) of at
+// least keyCapFloor, the room for updates the cap keeps past it. A smaller
+// cap would take fewer new keys than the updates it makes room for (the
+// manager's ruling C3, #1036).
 func keeps(budget int64, followers int) bool {
-	return budget-sizeFor(budget).worst(budget, followers) >= budget/4
+	return budget-sizeFor(budget).worst(budget, followers) >= budget/4 &&
+		keyCapOf(budget, followers)-emptyTables >= keyCapFloor
 }
 
+// emptyTables is what an empty store's tables take: the hash index at its
+// first size.
+const emptyTables = hashStart * 8
+
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers, and every budget above it: 110 MiB for a cluster of
+// with followers, and every budget above it: 140 MiB for a cluster of
 // three. For up to 8 followers it keeps every smaller cluster too
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.

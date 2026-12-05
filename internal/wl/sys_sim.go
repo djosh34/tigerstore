@@ -131,6 +131,7 @@ func sysPreadNoWait(fd int, p []byte, off int64) (int, error) {
 func sysPwrite(fd int, p []byte, off int64) (int, error) { return fds().Pwrite(fd, p, off) }
 func sysFsync(fd int) error                              { return fds().Fsync(fd) }
 func sysClose(fd int) error                              { return fds().Close(fd) }
+func sysShutdown(fd int) error                           { return fds().Shutdown(fd) }
 
 // sysCPU is 0 in the simulator, whose clock is virtual.
 func sysCPU() (process, thread int64) { return 0, 0 }

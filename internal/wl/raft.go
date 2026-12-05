@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -51,8 +52,11 @@ func (n *node) ready() error {
 	if f := testHoldApply.Load(); len(n.heldApplies) > 0 && (f == nil || !(*f)(n)) {
 		held := n.heldApplies
 		n.heldApplies = nil
-		for _, m := range held {
-			if err := n.storageApply(m); err != nil {
+		for _, h := range held {
+			if err := n.reload(h); err != nil {
+				return err
+			}
+			if err := n.storageApply(h.m); err != nil {
 				return err
 			}
 		}
@@ -144,6 +148,13 @@ func (n *node) ready() error {
 			n.serveReads()
 		}
 	}
+	// The entries Raft found out of the page cache, stepping a follower's
+	// answer, are read off the loop (#704).
+	if len(n.storage.away) > 0 {
+		if err := n.fetchEntries(); err != nil {
+			return err
+		}
+	}
 	// A sync's end, or a transport removal acknowledgement, need not
 	// produce a Raft Ready.
 	if err := n.resumeApplies(); err != nil {
@@ -178,7 +189,10 @@ func (n *node) storageAppend(m *pb.Message) error {
 		w.kick()
 		return nil
 	}
-	return n.appendNow(m)
+	if err := n.appendNow(m); err != nil {
+		return err
+	}
+	return n.ckptForRing()
 }
 
 // unwait writes the kept appends that fit now.
@@ -192,7 +206,33 @@ func (n *node) unwait() error {
 		w.waiting[k] = nil
 	}
 	w.waiting = append(w.waiting[:0], w.waiting[k:]...)
-	return nil
+	if k == 0 {
+		return nil
+	}
+	return n.ckptForRing()
+}
+
+// ckptForRing forces the checkpoint that frees the ring once an append
+// left it low: it starts the one due (maybeCkpt), or forces the one
+// running, if it has not placed its cut yet. A leader appends as it
+// proposes and applies only once a quorum has the entries, so appends
+// outrun applies: started only after an apply or on the tick, the forced
+// checkpoint came once the ring was already short, and the writes of that
+// moment were refused as busy (#951). A running checkpoint places its cut
+// as its scan of the keys ends (ckptScanning), and force matters only
+// then: one past it is left as it is, and the next append after it ends
+// starts the forced one.
+func (n *node) ckptForRing() error {
+	if !n.wal.ringLow() {
+		return nil
+	}
+	if r := n.ckpt; r != nil {
+		if !r.force && r.phase == ckptScanning {
+			r.force = true
+		}
+		return nil
+	}
+	return n.maybeCkpt()
 }
 
 // appendNow writes an append into the stage, and hands its entries to
@@ -243,10 +283,15 @@ func (n *node) appendNow(m *pb.Message) error {
 		return err
 	}
 	n.nameEntries(ents, spanStored)
+	n.noteBacklog(ents)
 	if st != nil {
 		n.term = st.GetTerm()
 		n.commit = st.GetCommit()
 		n.storage.setHardState(st)
+		// The history committed and not yet applied counts ahead: a
+		// node that lags in applying raises its alarm as the crossing is
+		// committed (inflight.go).
+		n.checkTables()
 	}
 	if skip {
 		// Its record goes durable with the next sync or the idle mark
@@ -266,8 +311,11 @@ func (n *node) appendNow(m *pb.Message) error {
 		n.wal.kick()
 		return nil
 	}
-	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.off, resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
-	if !n.wal.inflight && n.wal.done.Load() >= n.wal.off || n.plantedEarlyDurable() {
+	// A job's records end at the log's data, not past the mark a sync
+	// leaves for the next (dataOff): one with no records is durable at
+	// once, as before the mark went first.
+	n.wal.pending = append(n.wal.pending, walJob{end: n.wal.dataOff(), resps: m.Responses, hs: st, at: time.Now(), ents: len(ents) > 0, held: move})
+	if !n.wal.inflight && n.wal.done.Load() >= n.wal.dataOff() || n.plantedEarlyDurable() {
 		n.synced()
 		return nil
 	}
@@ -417,17 +465,23 @@ const slowSync = time.Second
 
 // testHoldApply, if set, holds node n's applies while it reports true;
 // they run in order once it reports false
-// (TestAForwardedTokenWaitsForTheLeadersApply).
+// (TestAForwardedTokenWaitsForTheLeadersApply). Each reads its entries
+// back as it runs, as a held apply does (reload): a follower's lie in the
+// receive ring, whose sweep lets a stable entry's span go, applied or
+// not. Run with the data it was handed, a hold long enough for the ring
+// to come round had them written over, and the node skipped them as no
+// batch: it held 876 Txns fewer than its peers at the same applied index
+// (#1042).
 var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
 	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
-		n.heldApplies = append(n.heldApplies, m)
+		n.heldApplies = append(n.heldApplies, holdApply(m, 0))
 		return nil
 	}
 	if n.selfRemoval.apply != nil || !n.selfRemoval.drainBy.IsZero() {
-		// No later apply can pass our committed removal, nor may it be
-		// acknowledged while the already-owned apply prefix is held.
+		// No later apply can pass our committed removal: the node leaves.
+		n.leaveApplied(m)
 		return nil
 	}
 	if len(n.notDurable) > 0 {
@@ -438,26 +492,55 @@ func (n *node) storageApply(m *pb.Message) error {
 	return n.storageApplyReady(m, 0)
 }
 
-// heldApply is an apply of Raft's, from its entry at from on, that waits
-// for the durable commit to cover that entry (waitsForDurable).
+// heldApply is an apply of Raft's, of its entries first to last, that
+// waits for the durable commit to cover the first (waitsForDurable), or
+// for testHoldApply. It keeps none of them: reload reads them back as it
+// resumes. first is 0 for an apply of no entry.
 type heldApply struct {
-	m    *pb.Message
-	from int
+	m           *pb.Message
+	first, last uint64
 }
 
-// holdApply holds m from its entry at from on, with those entries' data
-// copied to the heap. A follower's lies in the receive or the proposal
-// ring, whose sweep lets a stable entry's span go, applied or not
-// (spanFree): the ring would write over it before the apply resumes
-// (#933's review). The responses keep theirs: Raft reads only their
-// sizes.
+// holdApply holds apply m from its entry at from on. A follower's entries
+// lie in the receive or the proposal ring, whose sweep lets a stable
+// entry's span go, applied or not, and lets the storage read the entry
+// back from the log from then on (spanFree, letGo): the ring may write
+// over the bytes the apply was handed (#933's review). It keeps no entry,
+// neither Raft's nor one read back for an apply held again, while it
+// waits: those read back lay on the heap, outside the budget's worst case
+// (#936, #992's review).
 func holdApply(m *pb.Message, from int) heldApply {
-	ents := slices.Clone(m.GetEntries())
-	for i := from; i < len(ents); i++ {
-		ents[i] = proto.CloneOf(ents[i])
+	ents := m.GetEntries()
+	if from >= len(ents) {
+		m.Entries = nil
+		return heldApply{m: m}
 	}
-	m.Entries = ents
-	return heldApply{m: m, from: from}
+	h := heldApply{m: m, first: ents[from].GetIndex(), last: ents[len(ents)-1].GetIndex()}
+	m.Entries = nil
+	return h
+}
+
+// reload reads the entries of held apply h back from Raft's storage, as
+// it resumes, every one of them: the storage answers short, with no
+// error, for entries out of the page cache up to Raft's applied index
+// (errAway), and an apply of fewer than Raft handed would leave them out
+// (#992's review).
+func (n *node) reload(h heldApply) error {
+	if h.first == 0 {
+		return nil
+	}
+	got, err := n.storage.Entries(h.first, h.last+1, math.MaxUint64)
+	if err == nil {
+		err = n.storage.failed
+	}
+	if want := h.last - h.first + 1; err == nil && uint64(len(got)) != want {
+		err = fmt.Errorf("%d of entries %d to %d", len(got), h.first, h.last)
+	}
+	if err != nil {
+		return fmt.Errorf("read held entries back: %w", err)
+	}
+	h.m.Entries = got
+	return nil
 }
 
 // waitsForDurable reports whether committed entry idx is one whose apply
@@ -476,15 +559,22 @@ func (n *node) waitsForDurable(idx uint64) bool {
 func (n *node) resumeApplies() error {
 	for len(n.notDurable) > 0 && n.selfRemoval.apply == nil {
 		h := n.notDurable[0]
-		if n.waitsForDurable(h.m.GetEntries()[h.from].GetIndex()) {
+		if h.first > 0 && n.waitsForDurable(h.first) {
 			return nil
 		}
 		n.notDurable = n.notDurable[1:]
-		if err := n.storageApplyReady(h.m, h.from); err != nil {
+		if err := n.reload(h); err != nil {
+			return err
+		}
+		if err := n.storageApplyReady(h.m, 0); err != nil {
 			return err
 		}
 	}
-	// A removal of our own holds what came after it (storageApply).
+	// A removal of our own holds what came after it: the node leaves
+	// (storageApply).
+	for _, h := range n.notDurable {
+		n.leaveApplied(h.m)
+	}
 	n.notDurable = nil
 	return nil
 }
@@ -500,6 +590,14 @@ func (n *node) dropHeldApplies() {
 		}
 	}
 	n.notDurable = nil
+	// Those testHoldApply holds came after them; released after the
+	// install, they would read entries it compacted away.
+	for _, h := range n.heldApplies {
+		for _, r := range h.m.Responses {
+			_ = n.rn.Step(r)
+		}
+	}
+	n.heldApplies = nil
 }
 
 func (n *node) storageApplyReady(m *pb.Message, from int) error {
@@ -558,6 +656,9 @@ func (n *node) storageApplyReady(m *pb.Message, from int) error {
 	for _, r := range m.Responses {
 		_ = n.rn.Step(r)
 	}
+	// A replay that ends without fencing our removal stops on the notices
+	// kept meanwhile.
+	n.stopOnNotices()
 	return n.afterApply()
 }
 
@@ -575,6 +676,7 @@ func (n *node) afterApply() error {
 		s.drop(n.applied + 1)
 	}
 	n.cutLog()
+	n.checkTables()
 	return n.maybeCkpt()
 }
 
@@ -639,6 +741,9 @@ const msgHdr = 1 + 1 + 8*7 + 4
 
 // sendPeer writes m into the send buffer of its peer.
 func (n *node) sendPeer(m *pb.Message) {
+	if n.fencedPastAChange() {
+		return
+	}
 	if n.silent {
 		// A leader on a stalled disk (silent.go). A snapshot it does
 		// not send failed, so that Raft sends it again later.
@@ -665,6 +770,12 @@ func (n *node) sendPeer(m *pb.Message) {
 	if p == nil || p.dead {
 		return
 	}
+	to := m.GetTo()
+	carry := time.Now().Before(n.carryUntil[to])
+	if p.holds(m, carry, n.now) {
+		return
+	}
+	start := p.written + uint64(len(p.out)-p.ow)
 	if m.GetType() == pb.MsgApp && int64(len(p.out)-p.ow) > n.sizes.peerBacklog(len(n.peersOut)) {
 		// The peer takes less than it is sent, as one that catches up:
 		// Raft probes it again instead of piling up appends here.
@@ -673,8 +784,6 @@ func (n *node) sendPeer(m *pb.Message) {
 	}
 	ents := m.GetEntries()
 	app := m.GetType() == pb.MsgApp
-	to := m.GetTo()
-	carry := time.Now().Before(n.carryUntil[to])
 	mctx := n.propContext(m)
 	size := msgHdr + 4 + len(mctx)
 	for _, e := range ents {
@@ -737,6 +846,178 @@ func (n *node) sendPeer(m *pb.Message) {
 	if app && p.appSince.IsZero() {
 		p.appSince = n.now
 	}
+	if app && len(ents) > 0 {
+		p.queue(m, carry, start)
+	}
+}
+
+// holds reports whether append m carries only entries that appends sent
+// on p and not answered yet carry, from the same index on: those reach
+// the follower first, and m would add nothing. Raft sends a follower it
+// probes the same append again at each heartbeat answer, and the
+// ReadIndex rounds answer many a second: on a slow link the copies, each
+// up to MaxSizePerMsg, queued behind each other, and the entries after
+// them waited seconds (#770, #851). Raft takes m as lost, and sends it
+// again later if it must. An append that carries the batches it would
+// name (carry) goes, unless those before it carried theirs too: the
+// follower lacked one.
+//
+// m waits while those appends' bytes are still in p's buffer, and after
+// they all left it, for as long as they take on their way at the rate the
+// peer's answers measured (rate), at most an election timeout. On a real
+// socket "left the buffer" is what the kernel took, which on a slow link
+// can be MiBs ahead of the wire (tcp_wmem goes to 4 MiB): the answers'
+// rate, not the writes', tells how long that takes. A follower that drops
+// an append answers nothing (followerDrops, or a lost message), so its
+// leader's resends must get through again: on a fast link the window is
+// a few milliseconds. Held for an election timeout from the first resend
+// whatever the link, the resend of a probe dropped on a fast link waited
+// 100 ms, and two runs went on to fail on other bugs (TestScenarios seeds
+// 99 and 843, #960's rulings). With no append answered whole yet, the
+// bytes count as on their way for the election timeout (onTheWay).
+func (p *peerOut) holds(m *pb.Message, carry bool, now time.Time) bool {
+	ents := m.GetEntries()
+	q := &p.queued
+	if m.GetType() != pb.MsgApp || len(ents) == 0 || q.last == 0 || m.GetTerm() != q.term ||
+		m.GetIndex() < q.prev || ents[len(ents)-1].GetIndex() > q.last || carry && !q.carry {
+		return false
+	}
+	if p.written < q.end {
+		return true
+	}
+	if q.wrote.IsZero() {
+		return false
+	}
+	return now.Sub(q.wrote) < p.onTheWay()
+}
+
+// onTheWay is how long the queued appends' bytes not yet answered may
+// still be on their way: as long as the largest append the peer answered
+// whole took, scaled down for fewer bytes, at most an election timeout.
+// More bytes than that append's wait no longer than it took: a small
+// append's answer is mostly the round trip, and scaled up, a 512 KiB
+// resend on a fast link was held a second (#960's Opus review of (d1)).
+// A slow link that answered only small appends so far waits as long as
+// those took for its first large one, until that one's answer is
+// measured. With no append answered whole on p yet, nothing tells a slow
+// link from a fast one: the bytes count as on their way for the election
+// timeout, the first probes of a member that joined or came back being
+// #770's case. Taken as a fast link, a follower that came back on a slow
+// one got copy after copy again (TestAFollowerOnASlowLinkCatchesUpInTime:
+// 22 of 39 applied in 12.049 s, as before this hold).
+func (p *peerOut) onTheWay() time.Duration {
+	most := electionTicks * tickEvery
+	if p.tookBytes == 0 {
+		return most
+	}
+	q := &p.queued
+	bytes := q.end
+	if len(q.apps) > 0 {
+		bytes -= q.apps[0].start
+	}
+	wait := p.took
+	if bytes < p.tookBytes {
+		wait = time.Duration(float64(p.took) * float64(bytes) / float64(p.tookBytes))
+	}
+	return min(wait, most)
+}
+
+// queue notes append m, just put in p's buffer (queued). One that goes on
+// from the last queued extends them; one that sends again some of them,
+// as Raft's resend from a probe's index, goes with them too, its end noted
+// among their apps; any other starts them anew. start is where its bytes
+// begin.
+func (p *peerOut) queue(m *pb.Message, carry bool, start uint64) {
+	ents := m.GetEntries()
+	last := ents[len(ents)-1].GetIndex()
+	q := &p.queued
+	switch {
+	case q.last == 0 || m.GetTerm() != q.term || m.GetIndex() < q.prev || m.GetIndex() > q.last:
+		q.reset()
+		q.term, q.prev, q.carry = m.GetTerm(), m.GetIndex(), carry
+	case m.GetIndex() != q.last:
+		q.carry = carry
+	default:
+		q.carry = q.carry && carry
+	}
+	q.last, q.wrote = max(q.last, last), time.Time{}
+	q.end = p.written + uint64(len(p.out)-p.ow)
+	q.apps = append(q.apps, sentApp{last: last, start: start, end: q.end})
+}
+
+// flushed notes, after p's buffer was flushed at now, which queued
+// appends' bytes have all left it.
+func (p *peerOut) flushed(now time.Time) {
+	q := &p.queued
+	for i := range q.apps {
+		a := &q.apps[i]
+		if p.written < a.end {
+			break // the apps after it end later still
+		}
+		if a.wrote.IsZero() {
+			a.wrote = now
+		}
+	}
+	if q.last != 0 && q.wrote.IsZero() && p.written >= q.end {
+		q.wrote = now
+	}
+}
+
+// answered notes the follower's answer m to an append sent on p, at now.
+// A rejection, or an answer that it holds the queued appends, ends them.
+// So does one inside an append, not at the end of one: the follower kept
+// only that much of it, as one with no room trims it (followerDrops), and
+// the rest is not on its way. Held as in flight, Raft's resend of it
+// waited an election timeout (#960's Astra review). An answer at an
+// append's end leaves those after it, still on their way. An answer at an
+// append's end of a trimmed one looks the same, and its resend waits the
+// window (holds).
+//
+// An answer that ends an append whole measures how long it took from
+// when its bytes left the buffer to the answer, kept if it is the largest
+// answered yet (took). The append measured is the first sent of those
+// the answer ends, not a copy sent later: timed from the copy's write, a
+// link that took a second for 256 KiB read as taking a millisecond, and
+// the next probe's copies went at once (#960's Opus review of (d1)).
+func (p *peerOut) answered(m *pb.Message, now time.Time) {
+	q := &p.queued
+	if q.last == 0 {
+		return
+	}
+	i := m.GetIndex()
+	if !m.GetReject() {
+		for k := range q.apps {
+			a := &q.apps[k]
+			whole := a.last == i || i >= q.last && a.last == q.last
+			if !whole || a.wrote.IsZero() {
+				continue
+			}
+			if b := a.end - a.start; b >= p.tookBytes && now.After(a.wrote) {
+				p.took, p.tookBytes = now.Sub(a.wrote), b
+			}
+			break
+		}
+	}
+	if m.GetReject() || i >= q.last || i > q.prev && !slices.ContainsFunc(q.apps, func(a sentApp) bool { return a.last == i }) {
+		q.reset()
+		return
+	}
+	q.apps = slices.DeleteFunc(q.apps, func(a sentApp) bool { return a.last <= i })
+}
+
+// reset forgets the queued appends, keeping the apps' room: an append
+// sent to a peer allocates nothing (TestLargePeerMessagesKeepTheirSendBuffer).
+func (q *queued) reset() {
+	a := q.apps[:0]
+	*q = queued{apps: a}
+}
+
+// olderAnswer reports whether m, an answer to an append, is from a term
+// before the appends queued on p: Raft ignores it, and so do they and the
+// lanes. Taken as a rejection, a delayed one let a copy of an append
+// still in the buffer go again (#960's Astra review).
+func (p *peerOut) olderAnswer(m *pb.Message) bool {
+	return p.queued.last != 0 && m.GetTerm() < p.queued.term
 }
 
 // onBeats reports whether m goes on its peer's connection of heartbeats
@@ -787,8 +1068,21 @@ func waitsBehindHeld(f []byte) bool {
 func (n *node) noteLanes(p *peerIn, m *pb.Message) {
 	t := m.GetType()
 	if t == pb.MsgAppResp {
-		if o := n.peersOut[p.from]; o != nil {
+		// An answer starts the appends' tick again, from now, while
+		// appends sent are left unanswered: Raft's resend of the rest
+		// after a partial answer is held (holds), and with no other
+		// append sent, cleared, no append marked the lane again; the
+		// next heartbeat went behind the rest's bytes (#960's Astra
+		// review). Kept marked until every append was answered, under
+		// steady replication, where some append is always on its way,
+		// every heartbeat went on its own connection a tick in, the
+		// ReadIndex rounds' cost (#689; #960's Opus review).
+		if o := n.peersOut[p.from]; o != nil && !o.olderAnswer(m) {
+			o.answered(m, n.now)
 			o.appSince = time.Time{}
+			if o.queued.last != 0 {
+				o.appSince = n.now
+			}
 		}
 	}
 	if t == pb.MsgHeartbeat && p.beat != n.beatAsked[p.from] {
@@ -1145,3 +1439,14 @@ func (n *node) rxCopy(p []byte, s span) []byte {
 // dropBatches, from WL_DROP_BATCHES, loses some follower batches on the way
 // to the other peers, to test that the leader then carries them.
 var dropBatches = os.Getenv("WL_DROP_BATCHES") != ""
+
+// raftApplied is Raft's own applied index. The node's runs ahead of it
+// while an apply waits for its commit's sync or a removal of the node's
+// own: Raft learns of the entries applied before it only as the apply's
+// responses are stepped (storageApplyReady).
+func (n *node) raftApplied() uint64 {
+	if n.rn == nil {
+		return 0
+	}
+	return n.rn.BasicStatus().Applied
+}

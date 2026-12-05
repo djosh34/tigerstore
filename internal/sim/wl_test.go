@@ -170,12 +170,12 @@ func TestWLRefusesAMisreadLog(t *testing.T) {
 // runWLDamage runs seed 1 on wl nodes with crashes and damage of kind after
 // them, and fails unless count shows it took effect. With ckpt, nodes
 // take checkpoints, which cut the log behind them; without, the log grows
-// over the segments that damage to it needs. Damage to the log needs data
-// two segments past the one it damages (Sim.damageWL), which the logs,
-// growing slowly while the cluster forms under the crashes, first held
-// about 9.6 s into a run of seed 1, and the faults end at healing: in
-// 24 s, 8 crashes tried and the first 7 found no such segment, and on
-// bf35a376 none of a run's tries did. The faults run 40 s.
+// over the segments that damage to it needs. Damage to the log needs a
+// segment past the first that a sync's mark claims whole (Sim.damageWL,
+// wlSealed), which the logs, growing slowly while the cluster forms under
+// the crashes, hold only some way into a run, and the faults end at
+// healing: on bf35a376, under the rule before marks, a run of 24 s found
+// no such segment. The faults run 40 s.
 func runWLDamage(t *testing.T, kind damageKind, ckpt bool, count func(Stats) int) {
 	t.Helper()
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
@@ -330,6 +330,24 @@ func TestWLStalledLeaderIsReplaced(t *testing.T) {
 		}
 		checkers(t, res)
 		t.Logf("seed %d: the stalled leader %s at %d ms, deadline %d ms after its oldest held append at %d ms", seed, what, at/Millisecond, limit/Millisecond, res.HeldAppendAt/Millisecond)
+		return res.Stats
+	}, nil)
+}
+
+// TestWLDeposedLeaderKeepsTheLog deposes the leader with a pause, and
+// then pauses it, a follower, until healing, past every lease's TTL
+// (wlDeposedLeaderConfig, B10's case): once it resumes it applies the log
+// to the same state as the others, as it takes no lease's expiry but from
+// the log, and every check passes. The second pause comes only once the
+// node names another leader, so two pauses say it was deposed (#982's
+// Astra review).
+func TestWLDeposedLeaderKeepsTheLog(t *testing.T) {
+	simrun.Each(t, []uint64{1, 2, 3}, func(t *testing.T, seed uint64) Stats {
+		res := run(t, wlDeposedLeaderConfig(seed))
+		if res.Stats.Pauses != 2 {
+			t.Fatalf("seed %d: the leader was paused %d times, want twice: once, then again as a follower of another", seed, res.Stats.Pauses)
+		}
+		checkers(t, res)
 		return res.Stats
 	}, nil)
 }
