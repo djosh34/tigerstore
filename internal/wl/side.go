@@ -187,9 +187,28 @@ func (n *node) sideEnded(c *client, s *stream) {
 	switch {
 	case !ok:
 		n.replyError(c, s.id, codeInternal, "cardinality violation: received no request message from non-client-streaming RPC")
+	case n.sideTokenRefused(c, s):
 	case n.shell != nil:
 		n.sideCalls[h] = n.shell.sideCall(h, &sideMethods[s.kind-kSide], req)
 	}
+}
+
+// sideTokenRefused answers a Lock or Election call whose token names no
+// user, an empty one too, as etcd's does, and reports whether it did.
+// etcd's servers call the node through in-process adapters that do not
+// retry, so the first call refuses the token; the node's own client
+// tries a refused token again for about 2.5 s (#1099's review). Health
+// checks no token, as etcd's. The answer is etcd's: its servers hand
+// back the client's error, which gRPC sends as Unknown.
+func (n *node) sideTokenRefused(c *client, s *stream) bool {
+	if !n.auth.enabled || !s.hasToken || healthKind(s.kind) {
+		return false
+	}
+	if _, _, err := n.identify(c, s); err != nil {
+		n.replyError(c, s.id, codeUnknown, err.Error())
+		return true
+	}
+	return false
 }
 
 // cancelSide ends the context of the side call of h, if it has one.
@@ -279,7 +298,10 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 		}
 		ctx = metadata.AppendToOutgoingContext(ctx, sideCallerHeader, l.n.sideSecret+":"+who)
 		if s.hasToken {
-			ctx = metadata.AppendToOutgoingContext(ctx, "token", s.token)
+			// The token as it came, "Bearer " stripped once: the node's
+			// own call strips the prefix put back, not one more (#1099's
+			// review).
+			ctx = metadata.AppendToOutgoingContext(ctx, "token", "Bearer "+s.token)
 		}
 	}
 	impl := m.impl(l.side)
@@ -461,7 +483,7 @@ func (l *loop) answerPromote(s *sock) error {
 	// node's own.
 	md := []string{sideCallerHeader, l.n.sideSecret + ":"}
 	if frames[0] != "" {
-		md = append(md, "token", frames[0])
+		md = append(md, "token", "Bearer "+frames[0])
 	}
 	ctx = metadata.AppendToOutgoingContext(ctx, md...)
 	resp, err := etcdpb.NewClusterClient(l.self.ActiveConnection()).MemberPromote(ctx, r)

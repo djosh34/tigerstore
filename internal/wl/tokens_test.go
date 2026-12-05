@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/v3lock/v3lockpb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -60,11 +63,6 @@ func TestAnEmptyTokenIsAnInvalidOne(t *testing.T) {
 // came, and strips "Bearer " from it. wl took the last of either.
 func TestTheTokenKeyComesFirst(t *testing.T) {
 	c, _ := flowClient(t)
-	st, err := newStore()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.node.st = st
 	c.node.sizes, c.node.maxStreams = sizeFor(128<<20), 100
 	path := "/etcdserverpb.KV/Range"
 	head := append(append([]byte{0x83, 0x87, 0x04, byte(len(path))}, path...), 0x0f, 0x10, 16) // :path and content-type, not indexed
@@ -109,14 +107,115 @@ func TestTheTokenKeyComesFirst(t *testing.T) {
 // call's own calls named its client's certificate in text metadata, which
 // grpc-go refuses with a byte outside printable ASCII: a Lock from a
 // certificate named ü, with --client-cert-auth, failed as Internal. etcd
-// takes it.
+// takes it, as the user ü: with auth on, ü may lock what its role lets it
+// write and no more, and another certificate may not.
 func TestASideCallKeepsANonASCIICertName(t *testing.T) {
 	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	waitLeader(t, ctx, tc)
-	u := tc.certClient(t, tc.endpoints[0], "ü", "", "")
-	if _, err := v3lockpb.NewLockClient(u.ActiveConnection()).Lock(ctx, &v3lockpb.LockRequest{Name: []byte("l")}); err != nil {
-		t.Errorf("a Lock from a certificate named ü: %v; want it taken, as etcd takes it", err)
+	for _, step := range []func() error{
+		func() error { _, err := c.RoleAdd(ctx, "locker"); return err },
+		func() error {
+			_, err := c.RoleGrantPermission(ctx, "locker", "l", "m", clientv3.PermissionType(clientv3.PermReadWrite))
+			return err
+		},
+		func() error { _, err := c.UserAdd(ctx, "ü", "pw"); return err },
+		func() error { _, err := c.UserGrantRole(ctx, "ü", "locker"); return err },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enableAuth(t, ctx, c)
+	lock := func(cn, name string) error {
+		_, err := v3lockpb.NewLockClient(tc.certClient(t, tc.endpoints[0], cn, "", "").ActiveConnection()).Lock(ctx, &v3lockpb.LockRequest{Name: []byte(name)})
+		return rpctypes.Error(err)
+	}
+	if err := lock("ü", "l"); err != nil {
+		t.Errorf("a Lock of l from a certificate named ü, whose role may write l: %v; want it taken, as etcd takes it", err)
+	}
+	if err := lock("ü", "m"); !errors.Is(err, rpctypes.ErrPermissionDenied) {
+		t.Errorf("a Lock of m from a certificate named ü: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+	if err := lock("x", "l"); !errors.Is(err, rpctypes.ErrPermissionDenied) {
+		t.Errorf("a Lock of l from a certificate named x: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// lockWithToken runs a Lock of name on node 0 with token as its token key,
+// through a client that does not retry, and returns how many calls the
+// node started meanwhile besides the Lock, its own calls of the node, and
+// its error.
+func lockWithToken(t *testing.T, ctx context.Context, tc *testCluster, loopOf func(uint64) *loop, name, token string) (int64, error) {
+	t.Helper()
+	conn, err := grpc.NewClient(tc.endpoints[0], grpc.WithTransportCredentials(credentials.NewTLS(tc.clientTLS())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	started := func() int64 {
+		var n int64
+		if !onLoop(loopOf(tc.ids[0]), func() {
+			for k := range loopOf(tc.ids[0]).n.gs.calls {
+				n += loopOf(tc.ids[0]).n.gs.calls[k].started
+			}
+		}) {
+			t.Fatal("the loop ran nothing posted")
+		}
+		return n
+	}
+	before := started()
+	_, err = v3lockpb.NewLockClient(conn).Lock(metadata.AppendToOutgoingContext(ctx, "token", token), &v3lockpb.LockRequest{Name: []byte(name)})
+	return started() - before - 1, rpctypes.Error(err) // less the Lock itself
+}
+
+// TestALockWithAnInvalidTokenEndsAtOnce is #1099's review (7): etcd's Lock
+// server calls the node through in-process adapters that do not retry, so
+// a Lock whose token names no user, empty too, is an invalid token at its
+// first call. wl's Lock called the node through its own client, which
+// tries a refused token again for about 2.5 s; a client that retries the
+// Lock in turn waited past its deadline. The Lock is refused before it
+// calls the node.
+func TestALockWithAnInvalidTokenEndsAtOnce(t *testing.T) {
+	loopOf := watchLoops(t)
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	for _, token := range []string{"zz", ""} {
+		inner, err := lockWithToken(t, ctx, tc, loopOf, "l", token)
+		if !errors.Is(err, rpctypes.ErrInvalidAuthToken) || inner != 0 {
+			t.Errorf("a Lock with token %q: %v, after %d calls of the node; want %v, before any", token, err, inner, rpctypes.ErrInvalidAuthToken)
+		}
+	}
+}
+
+// TestASideCallStripsBearerOnce is #1099's review (3): etcd strips one
+// "Bearer " from a token, and its Lock server passes the call's metadata
+// on as it came. wl's Lock passed on the token it stripped, and its own
+// calls stripped another: "Bearer Bearer <token>" was refused by a put
+// and taken by a Lock.
+func TestASideCallStripsBearerOnce(t *testing.T) {
+	loopOf := watchLoops(t)
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	resp, err := tc.certClient(t, tc.endpoints[0], "", "", "").Authenticate(ctx, "root", "rootpw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twice := "Bearer Bearer " + resp.Token
+	if _, err := tc.certClient(t, tc.endpoints[0], "", "", "").Put(metadata.AppendToOutgoingContext(ctx, "token", twice), "/k", "v"); !errors.Is(err, rpctypes.ErrInvalidAuthToken) {
+		t.Errorf("a put with token %q: %v; want %v", "Bearer Bearer <root's token>", err, rpctypes.ErrInvalidAuthToken)
+	}
+	if _, err := lockWithToken(t, ctx, tc, loopOf, "l", twice); !errors.Is(err, rpctypes.ErrInvalidAuthToken) {
+		t.Errorf("a Lock with token %q: %v; want %v, as a put's", "Bearer Bearer <root's token>", err, rpctypes.ErrInvalidAuthToken)
+	}
+	if _, err := lockWithToken(t, ctx, tc, loopOf, "m", "Bearer "+resp.Token); err != nil {
+		t.Errorf("a Lock with token %q: %v; want it taken", "Bearer <root's token>", err)
 	}
 }
