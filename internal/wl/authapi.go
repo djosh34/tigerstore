@@ -73,7 +73,8 @@ type authLogin struct {
 }
 
 // identify is etcd's AuthInfoFromCtx: the user of a request from its
-// token, or its certificate's common name. ok is false without one.
+// token, or, with --client-cert-auth only, its certificate's common name,
+// as etcd's AuthInfoFromTLS (#1088). ok is false without one.
 func (n *node) identify(c *client, s *stream) (authInfo, bool, error) {
 	a := n.auth
 	if a.enabled && s.token != "" {
@@ -91,7 +92,7 @@ func (n *node) identify(c *client, s *stream) (authInfo, bool, error) {
 		st.expires = n.now.Add(n.tokenTTL)
 		return authInfo{user: st.user, revision: a.revision}, true, nil
 	}
-	if cn := c.nameOf(s); cn != "" {
+	if cn := c.nameOf(s); cn != "" && n.clientCertAuth {
 		return authInfo{user: cn, revision: a.revision}, true, nil
 	}
 	return authInfo{}, false, nil
@@ -103,7 +104,21 @@ func (c *client) nameOf(s *stream) string {
 	if s.byCaller {
 		return s.caller
 	}
+	if s.gateway {
+		// etcd takes no name from a gateway's certificate, its node's
+		// (AuthInfoFromTLS, #1088).
+		return ""
+	}
 	return c.cn
+}
+
+// certedOf reports whether the client of s showed a verified certificate,
+// a name or not: a side call's client, by its caller's name.
+func (c *client) certedOf(s *stream) bool {
+	if s.byCaller {
+		return s.caller != ""
+	}
+	return c.certed && !s.gateway
 }
 
 // authRequest takes an Auth call.

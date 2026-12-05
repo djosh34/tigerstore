@@ -63,10 +63,11 @@ func (n *node) headerBytes(c *client, s *stream) int {
 	if n.auth.enabled {
 		who = int(s.who)
 	}
-	if name := c.nameOf(s); !n.auth.enabled && name != "" {
-		// etcd's AuthInfoFromTLS: the certificate's name and the auth
-		// store's revision, whatever it reached while auth was on.
-		who = sizeBytesField(2, len(name)) + sizeVarintField(3, n.auth.revision)
+	if !n.auth.enabled && n.clientCertAuth && c.certedOf(s) {
+		// etcd's AuthInfoFromTLS: the certificate's name, if it has one,
+		// and the auth store's revision, whatever it reached while auth
+		// was on; only with --client-cert-auth (#1088).
+		who = sizeStringField(2, c.nameOf(s)) + sizeVarintField(3, n.auth.revision)
 	}
 	return sizeVarintField(1, requestID) + who
 }

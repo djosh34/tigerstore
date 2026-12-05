@@ -157,6 +157,9 @@ type stream struct {
 	token    string
 	caller   string
 	byCaller bool
+	// gateway: the call came through a gRPC gateway (Grpcgateway-Accept),
+	// whose certificate names no user (AuthInfoFromTLS, #1088).
+	gateway bool
 }
 
 // streamSlots are a client's streams kept in place; more at once go to a
@@ -174,8 +177,10 @@ type client struct {
 	hdrEnc   string // the grpc-encoding of the block being decoded
 	hdrPath  string
 	hdrToken string // the auth token of the block being decoded
-	// hdrCaller is the side caller header of the block (side.go).
-	hdrCaller string
+	// hdrCaller is the side caller header of the block (side.go), and
+	// hdrGateway whether it holds Grpcgateway-Accept.
+	hdrCaller  string
+	hdrGateway bool
 	// hdrBad: the block being decoded is not a well-formed request
 	// (RFC 9113 §8.3.1), or, as trailers (hdrTrailers), holds a
 	// pseudo-header; hdrSeen are the pseudo-headers it named, and
@@ -192,8 +197,10 @@ type client struct {
 	unacked  int
 	node     *node
 	flow     flow
-	// cn is the name of the client's certificate.
-	cn string
+	// cn is the name of the client's certificate, and certed whether it
+	// showed one its listener verified, a name or not.
+	cn     string
+	certed bool
 	// paused is set while its send buffer is over its share (backedUp):
 	// the node reads nothing more of it until a flush brings the buffer
 	// under half the share.
@@ -294,7 +301,7 @@ var errTooManyRequests = requestErr(codeResourceExhausted, "etcdserver: too many
 func newClient(h *handoff, n *node) *client {
 	c := &client{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: &n.stats, pool: &n.cpool, outPool: &n.cout, loose: &n.looseGrown, outBase: clientOutBuf,
-		hdrCache: map[string]hdrInfo{}, flow: newFlow(), cn: h.cn, node: n,
+		hdrCache: map[string]hdrInfo{}, flow: newFlow(), cn: h.cn, certed: h.certed, node: n,
 	}
 	if len(h.left) > 0 {
 		// What its handshake read past its end is taken with no check
@@ -318,6 +325,8 @@ func newClient(h *handoff, n *node) *client {
 			c.hdrToken = f.Value
 		case sideCallerHeader:
 			c.hdrCaller = f.Value
+		case "grpcgateway-accept":
+			c.hdrGateway = true
 		}
 	})
 	return c
@@ -918,11 +927,11 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 		info, ok = c.hdrCache[string(block)]
 	}
 	if !ok {
-		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller = "", "", "", ""
+		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller, c.hdrGateway = "", "", "", "", false
 		if ok, err := c.decodeBlock(block, false); err != nil || !ok {
 			return cmp.Or[error](err, errProtocol)
 		}
-		info.kind, info.token = paths[c.hdrPath], c.hdrToken
+		info.kind, info.token, info.gateway = paths[c.hdrPath], c.hdrToken, c.hdrGateway
 		if name, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
 			info.caller, info.byCaller = name, true
 		}
@@ -956,7 +965,7 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	kind := info.kind
 	s := c.newStream(sid, kind)
 	s.gzip, s.token = info.gzip, info.token
-	s.caller, s.byCaller = info.caller, info.byCaller
+	s.caller, s.byCaller, s.gateway = info.caller, info.byCaller, info.gateway
 	if !info.badEnc {
 		// etcd answers a call it cannot decode with no token checked.
 		n.waitForToken(c, s)
@@ -994,6 +1003,7 @@ type hdrInfo struct {
 	// when byCaller.
 	caller   string
 	byCaller bool
+	gateway  bool
 }
 
 // unknownMethod is grpc-go's answer to a path no service serves.

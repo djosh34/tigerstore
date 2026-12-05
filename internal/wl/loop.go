@@ -380,6 +380,7 @@ func run(ctx context.Context, cfg Config) error {
 	n.linePinned = cfg.TablesLine
 	n.progressEvery = cmp.Or(cfg.ProgressNotify, defaultProgressNotify)
 	n.maxRequest, n.maxTxnOps, n.limitsSet = cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet
+	n.clientCertAuth = cfg.ClientCertAuth
 	n.maxStreams = defaultMaxStreams
 	if cfg.MaxStreams > 0 && cfg.MaxStreams < defaultMaxStreams {
 		n.maxStreams = cfg.MaxStreams

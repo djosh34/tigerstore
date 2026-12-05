@@ -37,6 +37,11 @@ type Config struct {
 	ClientListeners, PeerListeners []net.Listener
 	PlainClientListeners           []net.Listener
 	ClientTLS                      *tls.Config
+	// ClientCertAuth is etcd's --client-cert-auth: a client's verified
+	// certificate names its user, as etcd's AuthInfoFromTLS, only with it
+	// set. ClientTLS may ask for and verify a certificate without it, as
+	// etcd's does with --trusted-ca-file alone (#1088).
+	ClientCertAuth bool
 	// PeerServerTLS checks the peers that connect; PeerClientTLS is how
 	// this node connects to them.
 	PeerServerTLS, PeerClientTLS *tls.Config

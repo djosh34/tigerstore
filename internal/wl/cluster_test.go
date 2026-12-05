@@ -177,6 +177,9 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		// No ring but where a test asks for one: tests never format the
 		// quota's 2 GiB (#602's ruling).
 		LogRing: cmp.Or(tc.logRing, -1),
+		// The tests' clients are known by their certificates' names, as
+		// with --client-cert-auth, unless a test turns it off.
+		ClientCertAuth: true,
 	}
 	cfg.Members = tc.members
 	var err error

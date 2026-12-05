@@ -254,6 +254,7 @@ type handoff struct {
 	addr   string // the peer address an incoming peer connection's hello names
 	plain  bool   // a client of a listener without TLS: h2c (plainHandoff)
 	cn     string
+	certed bool     // a client that showed a certificate its listener verified
 	pre    *sock    // an incoming peer connection's socket, its hello read
 	h1     net.Conn // a client's connection that net/http serves, HTTP/1.1
 }
@@ -386,6 +387,7 @@ func handshake(ctx context.Context, sys sysEnv, nc net.Conn, cfg *tls.Config, ki
 	if len(st.PeerCertificates) > 0 {
 		h.cn = st.PeerCertificates[0].Subject.CommonName
 	}
+	h.certed = len(st.VerifiedChains) > 0
 	var err error
 	if st.Version == tls.VersionTLS12 {
 		// Only a client of the client port takes 1.2: the server here.
