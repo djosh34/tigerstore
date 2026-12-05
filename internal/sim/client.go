@@ -375,29 +375,29 @@ func ambiguous(err error) bool {
 	return true
 }
 
-// grpcMessageLimit is the largest gRPC message a node takes: etcd's
-// --max-request-bytes default, which wl takes (maxRequestBytes), and the
-// 512 KiB etcd's server adds to it (grpcOverhead).
-const grpcMessageLimit = 1536<<10 + 512<<10
+// grpcOverhead is what etcd's gRPC server takes over --max-request-bytes,
+// as wl's does (wl's grpcOverhead): a node's gRPC limit (Sim.grpcLimit).
+const grpcOverhead = 512 << 10
 
 // messageTooLargeError is a node's refusal of a request whose gRPC message
-// passes grpcMessageLimit: "received message larger than max", answered
-// before the request is read, so it never applies (#1015).
+// passes the node's gRPC limit: "received message larger than max",
+// answered before the request is read, so it never applies (#1015).
 type messageTooLargeError struct{ error }
 
 func (e *messageTooLargeError) Unwrap() error { return e.error }
 
 // refusedUnread wraps err, the answer to req, in a messageTooLargeError when
-// req's message passes the node's gRPC limit and err is a ResourceExhausted
-// that maps to no etcd error: the refusal of the message itself. The same
+// req's message passes limit, the gRPC limit of the node that answered
+// (Sim.grpcLimit), and err is a ResourceExhausted that maps to no etcd
+// error: the refusal of the message itself. The same
 // code with no etcd error is also what a node answers once a write applied,
 // when its reply passes the limit ("trying to send message larger than
 // max", or a range sorted by value inside a Txn): those come for requests
 // within the limit, and stay possibly applied. "too many requests" and
 // NOSPACE map to etcd errors. clientv3 retries none of them
 // (isSafeRetryMutableRPC).
-func refusedUnread(req proto.Message, err error) error {
-	if err == nil || proto.Size(req) <= grpcMessageLimit || status.Code(err) != codes.ResourceExhausted {
+func refusedUnread(req proto.Message, err error, limit int) error {
+	if err == nil || proto.Size(req) <= limit || status.Code(err) != codes.ResourceExhausted {
 		return err
 	}
 	if _, ok := errors.AsType[rpctypes.EtcdError](rpctypes.Error(err)); ok {

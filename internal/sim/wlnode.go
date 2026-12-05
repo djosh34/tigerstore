@@ -114,14 +114,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// A checkpoint, which cuts the log behind it, every DiskBudget of
 		// log, as main's node cleans within it.
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
-		HeldEntries: s.cfg.heldEntries,
-		TablesLine:  s.cfg.tablesLine,
-		LogRing:     s.ringSize(),
-		// One request limit for every node, the largest the run's ring
-		// takes (wl.RingRequestLimit, #949): about 52 KiB on the fewest
-		// segments. wl formats whole segments, so a ring asked for in
-		// between is smaller: the limit is of what it formats.
-		MaxRequestBytes: min(wl.MaxRequestBytes, wl.RingRequestLimit(s.ringSize()/wlSegSize*wlSegSize)),
+		HeldEntries:     s.cfg.heldEntries,
+		TablesLine:      s.cfg.tablesLine,
+		LogRing:         s.ringSize(),
+		MaxRequestBytes: s.requestLimit(),
 		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
 		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
 		Hooks:           &wlHooks{s: s, p: p},
@@ -192,6 +188,19 @@ const wlRingFree = 64 * wlSegSize
 // writes filled it at once, the nodes answered NOSPACE, and seeds of
 // TestKubernetesLoad did too little to test anything (main's race-sim on
 // ae01b0a4).
+// requestLimit is every node's request limit (--max-request-bytes), the
+// largest the run's ring takes (wl.RingRequestLimit, #949), etcd's 1.5 MiB
+// at most: 53,158 bytes on the fewest segments. wl formats whole segments,
+// so a ring asked for in between is smaller: the limit is of what it
+// formats.
+func (s *Sim) requestLimit() int {
+	return min(wl.MaxRequestBytes, wl.RingRequestLimit(s.ringSize()/wlSegSize*wlSegSize))
+}
+
+// grpcLimit is the largest gRPC message a node takes: its request limit and
+// the 512 KiB etcd's server adds to it, as wl does (grpcOverhead).
+func (s *Sim) grpcLimit() int { return s.requestLimit() + grpcOverhead }
+
 func (s *Sim) ringSize() int64 {
 	if s.cfg.ring > 0 {
 		return s.cfg.ring
@@ -802,7 +811,7 @@ func (s *Sim) holdTurn(p *proc) {
 // past the node's gRPC limit as a messageTooLargeError (refusedUnread).
 func (s *Sim) callWL(p *proc, req proto.Message, ctx context.Context) (proto.Message, error) {
 	resp, err := s.callWLRPC(p, req, ctx)
-	return resp, refusedUnread(req, err)
+	return resp, refusedUnread(req, err, s.grpcLimit())
 }
 
 // callWLRPC is callWL's call itself.

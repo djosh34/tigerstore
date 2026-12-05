@@ -156,10 +156,8 @@ type Config struct {
 	// (kube.go).
 	Objects int
 	// BulkBytes, if set, is how much the run loads before its clients
-	// start (bulkLoad), and bulkTxnValues, if set, how many values each of
-	// the load's Txns puts, bulkPerTxn's 4 if not.
-	BulkBytes     int64
-	bulkTxnValues int
+	// start (bulkLoad).
+	BulkBytes int64
 	// ImageLeases, if set, is how many leases the run grants after its
 	// clients finish, before taking an aged image (loadImageLeases).
 	ImageLeases int
