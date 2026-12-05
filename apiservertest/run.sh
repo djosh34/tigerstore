@@ -77,8 +77,32 @@ fi
 # the first tests for the disk and the CPU.
 phase "compiling the tests"
 go test -count=1 -run '^$' ./pkg/storage/etcd3/... ./pkg/storage/testing
-phase "running the tests"
-go test -count=1 -timeout=20m -v "$@" ./pkg/storage/etcd3/... ./pkg/storage/testing | tee "$work/test-$version.log"
+# TestCompact runs alone, its clusters' data on a tmpfs (#802,
+# https://github.com/djosh34/tigerstore/issues/802): after each step of its
+# fake clock it gives the compactor 100 ms of wall time
+# (waitForClockWaiters) for a cycle of two writes through Raft on three
+# nodes, and the runner's shared disk made their fsyncs miss that. Every
+# other test runs as before, its data on the disk; -skip prints no
+# --- SKIP, so #48's check below covers both runs. There is no fallback:
+# with /dev/shm missing, not a tmpfs, or short of room for a cluster's
+# three 64 MiB rings and their checkpoints, the run fails.
+shm=/dev/shm
+shmNeed=$((512 << 20))
+if [ ! -d "$shm" ] || [ "$(stat -f -c %T "$shm")" != tmpfs ]; then
+	echo "$shm is not a tmpfs; TestCompact needs one (#802)" >&2
+	exit 1
+fi
+shmFree=$(df --output=avail -B1 "$shm" | tail -1 | tr -d ' ')
+if [ "$shmFree" -lt "$shmNeed" ]; then
+	echo "$shm has $shmFree bytes free, TestCompact needs $shmNeed (#802)" >&2
+	exit 1
+fi
+phase "running the tests, all but TestCompact"
+go test -count=1 -timeout=20m -v -skip '^TestCompact$' "$@" ./pkg/storage/etcd3/... ./pkg/storage/testing | tee "$work/test-$version.log"
+shmDir=$(mktemp -d -p "$shm" apiserver-compact.XXXXXX)
+phase "running TestCompact alone, its data on $shm (tmpfs, $shmFree bytes free) in $shmDir (#802)"
+TMPDIR=$shmDir go test -count=1 -timeout=5m -v "$@" -run '^TestCompact$' ./pkg/storage/etcd3 | tee -a "$work/test-$version.log"
+rm -rf "$shmDir"
 phase "the tests passed"
 # #48 allows no skipped test.
 if grep -q -- '--- SKIP' "$work/test-$version.log"; then
