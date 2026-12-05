@@ -505,15 +505,20 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 		}
 	}
 	writeFirst := func(w *msgW, get partGet) { writeRec(w, st, 2, b.piece[0], &first, get) }
+	// The piece goes straight into the socket, within the share and the
+	// windows: target bytes of its records' fields at most, from the part
+	// of the first sent already.
+	kept := min(target, size)
 	recs := n.kvs[:0]
 	away := false
+	var sum partSum
 	st.noWait = true
 	for i, id := range b.piece {
 		var rec []byte
 		var err error
 		switch {
 		case i == 0 && split:
-			err = st.probePart(b.sum, b.part, target, writeFirst)
+			sum, err = st.probePart(b.sum, b.part, kept, writeFirst)
 		case b.req.keysOnly:
 			rec = keysOnly(st.keyAt(id, b.rev), &b.req)
 		default:
@@ -541,18 +546,16 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 		b.recount()
 		return true
 	}
-	// The piece goes straight into the socket, within the share and the
-	// windows: target bytes of its records' fields at most, from the part
-	// of the first sent already.
-	kept := min(target, size)
+	if split {
+		b.sum = sum
+	}
 	w := msgW{s: &c.sock, sid: s.id, left: kept, view: true, skip: b.part, room: kept}
 	end, at := b.part+kept, 0
 	k := int64(0)
-	var err error
 	for i, rec := range recs {
 		sz := sizeBytesField(2, len(rec))
 		if i == 0 && split {
-			err = st.writePart(&w, &b.sum, writeFirst)
+			st.writePart(&w, writeFirst)
 			sz = sizeBytesField(2, b.recSize(b.piece[0], &first))
 		} else {
 			w.bytesField(2, rec)
@@ -568,9 +571,9 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 	}
 	clear(recs)
 	n.kvs = recs[:0]
-	if err != nil || w.left != 0 {
-		// A value that did not check, or a record of another size than its
-		// state said: the frames are cut short.
+	if w.left != 0 {
+		// A record of another size than its state said: the frames are cut
+		// short.
 		c.broken = true
 		n.abortBig(c, s)
 		return false

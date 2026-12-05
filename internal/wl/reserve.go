@@ -259,17 +259,30 @@ type heldReply struct {
 	r0, r1   int
 	ok       bool
 	refs     []recRef
-	fetching bool // it waits for values read off the loop
-	counted  int  // what it holds, in its client's pool
+	kept     []byte // the records kept as their bytes, in order (recRef)
+	fetching bool   // it waits for values read off the loop
+	counted  int    // what it holds, in its client's pool
 }
 
 // recRef names a record of a held reply: the put of key id at revision
-// mod, or, for a record that has no value (a range's keys_only), the
-// record itself, a key and a few fields.
+// mod, or, n bytes long, the next record kept as its bytes in the reply's
+// kept. A record is kept as its bytes when it has no value (a range's
+// keys_only), or takes no more than holding its state would
+// (heldStateSize): held by a reference and its state, a DeleteRange's
+// records of tiny keys counted 128 bytes each, several times their bytes
+// and past the client's whole budget (#904).
 type recRef struct {
 	id  uint32
+	n   uint32
 	mod int64
-	rec []byte
+}
+
+// keptWhole reports whether the record rec, with a value if value, is
+// kept as its bytes in a held reply (recRef): one without a value, or no
+// larger than holding its state takes. Every other record's key the apply
+// just read, so the store holds it.
+func keptWhole(rec []byte, value bool) bool {
+	return !value || len(rec) <= heldStateSize
 }
 
 // holdPut holds the reply of an applied Put, prev its record before.
@@ -317,17 +330,22 @@ func (n *node) holdReply(c *client, s *stream, hr *heldReply, recs [][]byte) {
 		hr.body = n.heldSize(hr, recs) - sizeBytesField(1, n.hdrSizeAt(hr.hdrRev))
 	}
 	c.roomWaiters++
+	kept := 0
+	for _, rec := range recs {
+		if _, _, value := recIdent(rec); keptWhole(rec, value) {
+			kept += len(rec)
+		}
+	}
 	hr.refs = make([]recRef, 0, len(recs))
+	hr.kept = make([]byte, 0, kept)
 	for _, rec := range recs {
 		key, mod, value := recIdent(rec)
-		id, found := st.find(key)
-		if !value || !found {
-			// A record of no value is kept as it is; a key the tree
-			// does not have, never, since the apply just read it.
-			hr.refs = append(hr.refs, recRef{rec: bytes.Clone(rec)})
-			hr.counted += len(rec)
+		if keptWhole(rec, value) {
+			hr.refs = append(hr.refs, recRef{n: uint32(len(rec))})
+			hr.kept = append(hr.kept, rec...)
 			continue
 		}
+		id, _ := st.find(key)
 		hr.refs = append(hr.refs, recRef{id: id, mod: mod})
 		// Trimming keeps the states its records were read in from the
 		// least one's revision on, at the compacted one if older: the Txn
@@ -343,7 +361,7 @@ func (n *node) holdReply(c *client, s *stream, hr *heldReply, recs [][]byte) {
 	if hr.hold >= 0 {
 		st.holdTrim(hr.hold)
 	}
-	hr.counted += cap(hr.refs)*int(unsafe.Sizeof(recRef{})) + cap(hr.res)*int(unsafe.Sizeof(opRes{}))
+	hr.counted += cap(hr.kept) + cap(hr.refs)*int(unsafe.Sizeof(recRef{})) + cap(hr.res)*int(unsafe.Sizeof(opRes{}))
 	c.growOut(hr.counted)
 	c.heldCounted += int64(hr.counted)
 	n.stats.heldReplies++
@@ -440,9 +458,11 @@ func (n *node) stepHeld(hr *heldReply) bool {
 	}()
 	away := false
 	st.noWait = true
+	kept := hr.kept
 	for _, r := range hr.refs {
-		if r.rec != nil {
-			recs = append(recs, r.rec)
+		if r.n > 0 {
+			recs = append(recs, kept[:r.n:r.n])
+			kept = kept[r.n:]
 			continue
 		}
 		rec, err := st.putAt(r.id, r.mod)
@@ -496,7 +516,7 @@ func (n *node) endHeld(hr *heldReply) {
 			hr.st.releaseTrim(hr.hold)
 		}
 		for _, r := range hr.refs {
-			if r.rec == nil {
+			if r.n == 0 {
 				hr.st.releaseState(r.id, r.mod)
 			}
 		}
@@ -505,5 +525,5 @@ func (n *node) endHeld(hr *heldReply) {
 	hr.c.growOut(-hr.counted)
 	hr.c.heldCounted -= int64(hr.counted)
 	hr.counted = 0
-	hr.refs, hr.res = nil, nil
+	hr.refs, hr.kept, hr.res = nil, nil, nil
 }

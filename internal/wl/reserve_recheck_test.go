@@ -317,8 +317,8 @@ func TestAHeldReplyHoldsEachRecordsState(t *testing.T) {
 	st, l := newTestStore(t)
 	defer func() { _ = st.close() }()
 	n.st = st
-	putValue(t, st, l, "/a", "a1") // 2
-	putValue(t, st, l, "/b", "b1") // 3
+	putValue(t, st, l, "/a", heldValue("a1")) // 2
+	putValue(t, st, l, "/b", heldValue("b1")) // 3
 	var kvs [][]byte
 	for _, key := range []string{"/a", "/b"} {
 		id, _ := st.find([]byte(key))

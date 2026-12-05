@@ -613,6 +613,9 @@ type txnRun struct {
 	reply bool
 	size  int
 	big   bool
+	// sortRoom is the range sorted by value whose candidates passed what
+	// the node holds at once (shapeScratch): the reply is refused so.
+	sortRoom *rangeReq
 	// byValue is set when a range sorted by value passed one piece: the
 	// reply is refused as a Range's is (txnRange).
 	byValue bool
@@ -664,6 +667,8 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 		s.readonly = !t.wrote // for its request type, etcd's ReadonlyTxn
 	}
 	switch {
+	case c != nil && t.sortRoom != nil:
+		n.refuseSortRoom(c, s, t.sortRoom)
 	case c != nil && t.byValue:
 		n.refuseValueSort(c, s)
 	case c != nil && t.big:
