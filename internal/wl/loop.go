@@ -116,8 +116,11 @@ type loop struct {
 	dials   map[uint64]*dialer // by member, while it is one
 	peerTLS *tls.Config        // to dial peers
 	http1   *http1             // serves the clients that chose HTTP/1.1
-	self    *clientv3.Client   // the node's client of itself, for the gateway and side calls
-	selfTLS *tls.Config        // its TLS configuration
+	self    *clientv3.Client   // the node's client of itself, for the gateway and a forwarded promotion's run
+	// sideSelf is the side servers' client of the node: one attempt per
+	// call, as etcd's in-process client (selfClient).
+	sideSelf *clientv3.Client
+	selfTLS  *tls.Config // its TLS configuration
 	// metricsSrvs serve --listen-metrics-urls.
 	metricsSrvs []*http.Server
 	side        *sideServers
@@ -296,6 +299,9 @@ func run(ctx context.Context, cfg Config) error {
 		if l != nil && l.self != nil {
 			_ = l.self.Close()
 		}
+		if l != nil && l.sideSelf != nil {
+			_ = l.sideSelf.Close()
+		}
 	}()
 	n.storage.log = n.wal
 	n.st.log = n.wal
@@ -365,10 +371,13 @@ func run(ctx context.Context, cfg Config) error {
 	if len(cfg.ClientListeners) > 0 {
 		l.selfTLS = selfTLS(cfg.ClientTLS)
 	}
-	if l.self, err = selfClient(n.sys, endpointOf(selfLn), l.selfTLS); err != nil {
+	if l.self, err = selfClient(n.sys, endpointOf(selfLn), l.selfTLS, 0); err != nil {
 		return err
 	}
-	l.side = newSideServers(l.self)
+	if l.sideSelf, err = selfClient(n.sys, endpointOf(selfLn), l.selfTLS, 1); err != nil {
+		return err
+	}
+	l.side = newSideServers(l.sideSelf)
 	set := cfg.Metrics
 	if set == nil {
 		if set, err = etcdmetrics.New(nil); err != nil {
@@ -879,7 +888,7 @@ func (l *loop) shut(listeners ...net.Listener) {
 	for _, srv := range l.metricsSrvs {
 		_ = srv.Close()
 	}
-	if err := errors.Join(l.http1.stop(), l.self.Close()); err != nil {
+	if err := errors.Join(l.http1.stop(), l.self.Close(), l.sideSelf.Close()); err != nil {
 		l.logger.Printf("stop the HTTP/1.1 server and the node's own client: %v", err)
 	}
 	l.stopPosts()

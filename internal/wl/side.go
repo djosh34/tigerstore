@@ -127,11 +127,16 @@ func endpointOf(ln net.Listener) string {
 }
 
 // selfClient is the node's client of itself: it dials addr, a client
-// listener of the node, with dial, or without TLS when dial is nil.
-func selfClient(sys sysEnv, addr string, dial *tls.Config) (*clientv3.Client, error) {
+// listener of the node, with dial, or without TLS when dial is nil. With
+// tries 1 it makes one attempt per unary call, as etcd's in-process client
+// of its Lock and Election servers does (v3client.New: clientv3.NewCtxClient
+// with grpcproxy/adapter clients, which call the server's functions and
+// pass through no retry interceptor); 0 keeps clientv3's 100 (#1099's
+// narrow check). Streams are not retried either way (withMax(0)).
+func selfClient(sys sysEnv, addr string, dial *tls.Config, tries uint) (*clientv3.Client, error) {
 	return clientv3.New(clientv3.Config{
 		Endpoints: []string{addr}, TLS: dial, Logger: zap.NewNop(),
-		MaxCallRecvMsgSize: math.MaxInt32, DialOptions: sys.grpcDial(),
+		MaxCallRecvMsgSize: math.MaxInt32, DialOptions: sys.grpcDial(), MaxUnaryRetries: tries,
 	})
 }
 
@@ -187,28 +192,9 @@ func (n *node) sideEnded(c *client, s *stream) {
 	switch {
 	case !ok:
 		n.replyError(c, s.id, codeInternal, "cardinality violation: received no request message from non-client-streaming RPC")
-	case n.sideTokenRefused(c, s):
 	case n.shell != nil:
 		n.sideCalls[h] = n.shell.sideCall(h, &sideMethods[s.kind-kSide], req)
 	}
-}
-
-// sideTokenRefused answers a Lock or Election call whose token names no
-// user, an empty one too, as etcd's does, and reports whether it did.
-// etcd's servers call the node through in-process adapters that do not
-// retry, so the first call refuses the token; the node's own client
-// tries a refused token again for about 2.5 s (#1099's review). Health
-// checks no token, as etcd's. The answer is etcd's: its servers hand
-// back the client's error, which gRPC sends as Unknown.
-func (n *node) sideTokenRefused(c *client, s *stream) bool {
-	if !n.auth.enabled || !s.hasToken || healthKind(s.kind) {
-		return false
-	}
-	if _, _, err := n.identify(c, s); err != nil {
-		n.replyError(c, s.id, codeUnknown, err.Error())
-		return true
-	}
-	return false
 }
 
 // cancelSide ends the context of the side call of h, if it has one.
