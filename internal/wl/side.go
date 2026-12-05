@@ -132,7 +132,10 @@ func endpointOf(ln net.Listener) string {
 // of its Lock and Election servers does (v3client.New: clientv3.NewCtxClient
 // with grpcproxy/adapter clients, which call the server's functions and
 // pass through no retry interceptor); 0 keeps clientv3's 100 (#1099's
-// narrow check). Streams are not retried either way (withMax(0)).
+// narrow check). The interceptor retries no stream either way
+// (withMax(0)); clientv3's watcher and lease keepalive open their streams
+// again by themselves (client/v3 watch.go:1044-1059, lease.go:461-489),
+// as they do over etcd's adapters.
 func selfClient(sys sysEnv, addr string, dial *tls.Config, tries uint) (*clientv3.Client, error) {
 	return clientv3.New(clientv3.Config{
 		Endpoints: []string{addr}, TLS: dial, Logger: zap.NewNop(),

@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -160,14 +161,17 @@ func plainGRPC(t *testing.T, tc *testCluster) *grpc.ClientConn {
 	return conn
 }
 
-// startedCalls is how many calls node 0 has started.
-func startedCalls(t *testing.T, tc *testCluster, loopOf func(uint64) *loop) int64 {
+// startedCalls is how many calls node 0 has started, of the kinds given,
+// or of every kind.
+func startedCalls(t *testing.T, tc *testCluster, loopOf func(uint64) *loop, kinds ...uint8) int64 {
 	t.Helper()
 	l := loopOf(tc.ids[0])
 	var n int64
 	if !onLoop(l, func() {
 		for k := range l.n.gs.calls {
-			n += l.n.gs.calls[k].started
+			if len(kinds) == 0 || slices.Contains(kinds, uint8(k)) {
+				n += l.n.gs.calls[k].started
+			}
 		}
 	}) {
 		t.Fatal("the loop ran nothing posted")
@@ -211,27 +215,36 @@ func TestALockWithAnInvalidTokenEndsAtOnce(t *testing.T) {
 // TestAnObserveWithAnInvalidTokenEndsOK is #1099's narrow check (1):
 // etcd's Observe opens its session with no lease and ends the stream with
 // no message and no error when its first read fails, as with a token that
-// names no user. wl answered it as an invalid token.
+// names no user: its one read of the node, besides its session's lease
+// keepalive stream. wl answered it as an invalid token, and before that
+// tried the read 100 times.
 func TestAnObserveWithAnInvalidTokenEndsOK(t *testing.T) {
+	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, nil)
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	enableAuth(t, ctx, c)
+	before := startedCalls(t, tc, loopOf, kRange)
 	obs, err := v3electionpb.NewElectionClient(plainGRPC(t, tc)).Observe(metadata.AppendToOutgoingContext(ctx, "token", "zz"), &v3electionpb.LeaderRequest{Name: []byte("e")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := obs.Recv(); !errors.Is(err, io.EOF) {
-		t.Errorf("an Observe with token %q: %v, %v; want it ended with no message and no error, as etcd's", "zz", r, err)
+	r, err := obs.Recv()
+	reads := startedCalls(t, tc, loopOf, kRange) - before
+	if !errors.Is(err, io.EOF) || reads != 1 {
+		t.Errorf("an Observe with token %q: %v, %v, after %d reads of the node; want it ended with no message and no error after its one read, as etcd's", "zz", r, err, reads)
 	}
 }
 
 // TestAWaitingLockWhoseUserGoesIsRefused is #1099's narrow check (3): a
-// Lock waits for another's to go, and meanwhile its user is deleted, so
-// its token names no user. As it goes on it reads its key once, as
-// etcd's in-process client reads it, and is refused: invalid auth token.
-// wl's side servers' client tried the refused token 100 times.
+// Lock waits, watching the key of the lock before it, and meanwhile its
+// user is deleted, so its token names no user. Once that key goes, it
+// reads the keys before its own once (Mutex's waitDeletes), as etcd's
+// in-process client reads them, and is refused: invalid auth token. wl's
+// side servers' client tried the refused token 100 times. The user goes
+// only once the Lock watches, so that it is the read after the wait that
+// is refused.
 func TestAWaitingLockWhoseUserGoesIsRefused(t *testing.T) {
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, nil)
@@ -266,16 +279,26 @@ func TestAWaitingLockWhoseUserGoesIsRefused(t *testing.T) {
 		_, err := v3lockpb.NewLockClient(plainGRPC(t, tc)).Lock(metadata.AppendToOutgoingContext(ctx, "token", v.Token), &v3lockpb.LockRequest{Name: []byte("l")})
 		done <- err
 	}()
-	// v's Lock waits behind root's: its key is in, after root's.
-	for {
-		r, err := root.Get(ctx, "l/", clientv3.WithPrefix(), clientv3.WithCountOnly())
-		if err != nil {
-			t.Fatal(err)
+	// v's Lock waits behind root's: it watches root's key.
+	watching := func() bool {
+		l, on := loopOf(tc.ids[0]), false
+		if !onLoop(l, func() {
+			for _, w := range l.n.w.ws {
+				on = on || w.active && bytes.HasPrefix(w.key, []byte("l/"))
+			}
+		}) {
+			t.Fatal("the loop ran nothing posted")
 		}
-		if r.Count == 2 {
-			break
+		return on
+	}
+	for !watching() {
+		select {
+		case err := <-done:
+			t.Fatalf("v's Lock ended before it watched: %v", err)
+		case <-ctx.Done():
+			t.Fatal("v's Lock never watched the lock before it")
+		case <-time.After(10 * time.Millisecond):
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err := root.UserDelete(ctx, "v"); err != nil {
 		t.Fatal(err)
