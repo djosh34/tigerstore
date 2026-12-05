@@ -8,7 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -667,19 +667,28 @@ func TestKeysOnlyRangesReadNoValue(t *testing.T) {
 
 // With no budget the stats line, a node's logStats, shows the slab's
 // limit off, not the number below zero relimit computes, which nothing
-// reads (#916); with a budget, its limit in MB. The line itself is read,
-// from the node's logger (#958's review, Astra 4).
+// reads (#916); with a budget, its limit in MB, as the store has it as
+// the line is written: below zero too when the process's live heap takes
+// the budget's room, which counts it (#958's re-check, Astra 1). The line
+// itself is read, from the node's logger (#958's review, Astra 4).
 func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
-	for _, c := range []struct {
-		budget int64
-		want   *regexp.Regexp
-	}{{0, regexp.MustCompile(`, limit off,`)}, {256 << 20, regexp.MustCompile(`, limit [1-9][0-9]* MB,`)}} {
-		t.Run(fmt.Sprintf("budget %d MiB", c.budget>>20), func(t *testing.T) {
+	// A node with a budget sets the process's memory limit: the test's
+	// process keeps its own after it (#958's re-check, Astra 2).
+	before := debug.SetMemoryLimit(-1)
+	defer func() {
+		if after := debug.SetMemoryLimit(-1); after != before {
+			t.Errorf("the process's memory limit is %d after the test, %d before", after, before)
+		}
+	}()
+	for _, budget := range []int64{0, 256 << 20} {
+		t.Run(fmt.Sprintf("budget %d MiB", budget>>20), func(t *testing.T) {
+			// Registered before the node starts, so run after it stops.
+			t.Cleanup(func() { debug.SetMemoryLimit(before) })
 			loopOf := watchLoops(t)
 			var mu sync.Mutex
 			var out bytes.Buffer
 			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-				tc.budget = c.budget
+				tc.budget = budget
 				tc.config = func(cfg *Config) {
 					cfg.Logger = log.New(writerFunc(func(p []byte) (int, error) {
 						mu.Lock()
@@ -702,7 +711,13 @@ func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
 				time.Sleep(50 * time.Millisecond)
 			}
 			l := loopOf(tc.ids[0])
-			if !onLoop(l, l.logStats) {
+			want := ", limit off,"
+			if !onLoop(l, func() {
+				if budget > 0 {
+					want = fmt.Sprintf(", limit %d MB,", l.n.st.limit>>20)
+				}
+				l.logStats()
+			}) {
 				t.Fatal("the node's loop ran nothing posted")
 			}
 			mu.Lock()
@@ -713,8 +728,8 @@ func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
 					line = strings.TrimSpace(s)
 				}
 			}
-			if !c.want.MatchString(line) {
-				t.Fatalf("with a budget of %d MiB the stats line is %q, want it to match %q", c.budget>>20, line, c.want)
+			if !strings.Contains(line, want) {
+				t.Fatalf("with a budget of %d MiB the stats line is %q, want %q", budget>>20, line, want)
 			}
 		})
 	}
