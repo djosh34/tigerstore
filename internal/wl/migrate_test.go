@@ -82,8 +82,34 @@ func TestASnapshotOfAnotherEngineRestores(t *testing.T) {
 	if err != nil || !st.Enabled || st.AuthRevision != 9 {
 		t.Fatalf("the auth status restored as %v (%v)", st, err)
 	}
-	if _, err := c.Authenticate(ctx, "root", "rootpw"); err != nil {
-		t.Fatalf("root's password did not restore: %v", err)
+	// Authenticate is a write through Raft, and the client may send it to
+	// any of the three: one that has not yet heard from the new leader
+	// answers "no leader" (#1103). So every member must know a leader
+	// first; a change of leader after that is retried, no other error.
+	for _, ep := range restored.endpoints {
+		for {
+			s, err := c.Status(ctx, ep)
+			if err == nil && s.Leader != 0 {
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("%s knows no leader 30 s after the restore: %v", ep, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	for retries := 0; ; retries++ {
+		_, err := c.Authenticate(ctx, "root", "rootpw")
+		if err == nil {
+			if retries > 0 {
+				t.Logf("root authenticated after %d retries on no leader", retries)
+			}
+			break
+		}
+		if (!errors.Is(err, rpctypes.ErrNoLeader) && !errors.Is(err, rpctypes.ErrGRPCNoLeader)) || ctx.Err() != nil {
+			t.Fatalf("root's password did not restore, after %d retries on no leader: %v", retries, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	root, err := clientv3.New(clientv3.Config{Endpoints: restored.endpoints, Username: "root", Password: "rootpw", DialTimeout: 5 * time.Second, TLS: restored.clientTLS()})
 	if err != nil {
