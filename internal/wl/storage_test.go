@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -149,12 +150,12 @@ func TestStorageTrimsWhatItHoldsToItsLimit(t *testing.T) {
 		storeEntries(t, s, l, testEntry(i+1, 1, big))
 	}
 	// Nothing is let go before it is applied and stable.
-	s.trim(0, int64(len(l.b)))
-	s.trim(6, 0)
+	s.trim(0, int64(len(l.b)), time.Time{})
+	s.trim(6, 0, time.Time{})
 	if s.stats.letGo != 0 {
 		t.Fatalf("let go of %d entries not applied or not stable", s.stats.letGo)
 	}
-	s.trim(6, int64(len(l.b)))
+	s.trim(6, int64(len(l.b)), time.Time{})
 	if s.held > s.heldMax || s.stats.letGo != 2 {
 		t.Fatalf("holds %d bytes after letting go of %d entries, want at most %d after 2", s.held, s.stats.letGo, s.heldMax)
 	}

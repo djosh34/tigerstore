@@ -638,7 +638,7 @@ func (n *node) beginChunk(b *bigRange, s *stream) {
 	if !last {
 		// The size of the RangeResponse etcd's chunk range returned (streamRange).
 		sz := sizeBytesField(1, sizeVarintField(3, uint64(b.hdrRev))) + 2 + sizeVarintField(4, uint64(min(rest, b.chunk+1))) + recs
-		b.chunk = min(nextChunk(b.chunk, sz, maxRequestBytes), b.total-(b.taken+take))
+		b.chunk = min(nextChunk(b.chunk, sz, n.requestBytes()), b.total-(b.taken+take))
 	}
 	if take == 0 {
 		// A chunk of no record: its closing follows at once.

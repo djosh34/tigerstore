@@ -329,15 +329,16 @@ func runForks(t *testing.T, seed uint64, base Config, img *image, forks, only in
 }
 
 // agedBulkConfig is TestAgedBulk's aging of seed: agingConfig's draws,
-// then 500 objects and 160 MB of bulk values under a 137 MiB budget, on
+// then 500 objects and 160 MB of bulk values under a 161 MiB budget, on
 // disks sized for the bulk. Its quota is wl's default (#926): the quota
 // agingConfig draws for its own object count, up from #846, can be below
-// the bulk and refuse its load with NOSPACE.
+// the bulk and refuse its load with NOSPACE. The budget is three voters'
+// least (wl's leastBudget): 137 MiB until #1036's line, which raised it.
 func agedBulkConfig(seed uint64) Config {
 	aging := agingConfig(seed)
 	aging.Quota = 0
 	aging.Nodes, aging.Objects, aging.Duration = 3, 500, 2*60*Second
-	aging.MemoryBytes, aging.BulkBytes = 137<<20, 160_000_000
+	aging.MemoryBytes, aging.BulkBytes = 161<<20, 160_000_000
 	aging.Faults.DiskBudget = 2 * aging.BulkBytes
 	aging.Faults.DiskCapacity = int(2 * aging.Faults.DiskBudget)
 	return aging
@@ -364,7 +365,7 @@ func TestAgedBulkConfig(t *testing.T) {
 }
 
 // TestAgedBulk measures an image bulk-loaded past its memory budget
-// (#775): 160 MB of values under a budget of 137 MiB, the least three wl
+// (#775): 160 MB of values under a budget of 161 MiB, the least three wl
 // voters that bootstrap their cluster keep (#760), then one fork of it,
 // every checker on
 // each. It logs the gosim run's peak RSS and the runner's free memory, on
@@ -416,21 +417,24 @@ func TestBulkLoad(t *testing.T) {
 	}, nil)
 }
 
-// TestATxnPastTheRingIsTooLarge is #797: the bulk load's Txn of four
-// values of 256 KiB, 1 MiB, on DefaultConfig's log ring of 128 KiB, which
-// no cut makes room for. A node takes requests of half its ring at most
-// (wl's requestLimit), so it refuses the Txn at once as too large, as etcd
-// refuses a request past its limit, and the load ends on it. Before, the
-// Txn was refused as busy until the load's limit, 0 of 4 values in; and
-// before #814 its append waited for room for good, and the cluster
-// elected no leader for the rest of the run.
+// TestATxnPastTheRingIsTooLarge is #797: a bulk load's Txn of one value of
+// 256 KiB on DefaultConfig's log ring of 128 KiB, which no cut makes room
+// for. The run's nodes take requests of 53,158 bytes at most, the limit
+// the ring takes (wl.RingRequestLimit, the simulator's --max-request-bytes,
+// #949), so they refuse the Txn at once as too large, as etcd refuses a
+// request past its limit, and the load ends on it. Before, the Txn was
+// refused as busy until the load's limit; and before #814 its append
+// waited for room for good, and the cluster elected no leader for the rest
+// of the run. One value: a Txn of four, 1 MiB, passes the gRPC message
+// limit as well (the request limit and 512 KiB), which refuses it as gRPC
+// does, before any check of the request.
 func TestATxnPastTheRingIsTooLarge(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
-		cfg.Duration, cfg.BulkBytes = 10*Second, bulkPerTxn*bulkValue
+		cfg.Duration, cfg.BulkBytes = 10*Second, bulkValue
 		res, err := runSeed(t, cfg)
 		if !errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) {
-			t.Fatalf("a Txn of 1 MiB on a ring of 128 KiB: %v; want it refused as too large", err)
+			t.Fatalf("a Txn of 256 KiB on a ring of 128 KiB: %v; want it refused as too large", err)
 		}
 		return res.Stats
 	}, nil)

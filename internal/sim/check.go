@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/core"
@@ -39,6 +42,28 @@ func (s *Sim) checkLive(res *Result) error {
 		if s.nodes[r.Node].fenced && (errors.Is(r.Err, errConnRefused) || r.v3) {
 			// The node was fenced for good; a real client moves on to
 			// another endpoint.
+			continue
+		}
+		if r.Err != nil && refusedDial(r) && s.nodes[r.Node].downForFaultAt(r.Call) {
+			// The node was down for a fault it met, damage it found or its
+			// fence, and had not started again: no process answered
+			// (#995).
+			continue
+		}
+		if cutOff(r.Err) && s.nodes[r.Node].cutOffDuring(r.Call, r.Return) {
+			// It was in flight when the node's process ended at its
+			// fence, or stopped on damage it found, whether an operator
+			// replaced the node since or not (#965, #989).
+			continue
+		}
+		if errors.Is(r.Err, errClientTimeout) && !isRange(r) && s.nodes[r.Node].leaderStoppedFor(r.Call, r.Return, s.cfg.ClientTimeout) {
+			// It was a write that went to a sound node that named as
+			// leader one that stopped on an injected fault, damage it
+			// found or a disk call's error, and the client gave up on it
+			// at its own deadline: a write forwarded to that leader waits
+			// until the request timeout, as etcd's does (#1058, #1065).
+			// It stays ambiguous, so the history's check still allows it
+			// to have taken effect or not.
 			continue
 		}
 		if r.Err != nil && (r.Ambiguous || !isRejection(r.Err)) && !answered[i] {
@@ -481,6 +506,136 @@ const (
 	busyShare   = 0.05
 )
 
+// cutOff reports whether err is how a call in flight ends when its
+// node's process does: lost, reset, or a Canceled or Unavailable status
+// the client's transport gave, as the simulator cancels the process's
+// calls, closes its connection and resets its transport when Run
+// returns, in any order (#965, #989). A status whose message is etcd's
+// ("etcdserver: ...") is wl's own answer, which the process gave before
+// it ended, and is not a cut-off. The clients cancel none of their own.
+func cutOff(err error) bool {
+	if errors.Is(err, errConnLost) || errors.Is(err, errReset) {
+		return true
+	}
+	st, ok := status.FromError(err)
+	if !ok || strings.HasPrefix(st.Message(), "etcdserver: ") {
+		return false
+	}
+	return st.Code() == codes.Canceled || st.Code() == codes.Unavailable
+}
+
+// refusedDial reports whether call r was refused a connection, so that
+// no process answered it: the direct clients' refusal, or a clientv3
+// call's dial refused before it sent anything (unsentDialError). Any
+// other clientv3 error, an answer included, came from a process it
+// reached: clientv3 waits for a connection.
+func refusedDial(r *Record) bool {
+	if errors.Is(r.Err, errConnRefused) {
+		return true
+	}
+	var unsent *unsentDialError
+	return r.v3 && errors.As(r.Err, &unsent)
+}
+
+// downForFault opens a span of node n's being down for a fault at t,
+// unless one is open already (faultDowns).
+func (n *node) downForFault(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		return
+	}
+	n.faultDowns = append(n.faultDowns, [2]int64{t, math.MaxInt64})
+}
+
+// upAgain closes node n's open span of being down for a fault at t, as
+// it, or its replacement, starts again.
+func (n *node) upAgain(t int64) {
+	if k := len(n.faultDowns); k > 0 && n.faultDowns[k-1][1] == math.MaxInt64 {
+		n.faultDowns[k-1][1] = t
+	}
+}
+
+// downForFaultAt reports whether node n was down for a fault at t.
+func (n *node) downForFaultAt(t int64) bool {
+	return slices.ContainsFunc(n.faultDowns, func(w [2]int64) bool { return t >= w[0] && t < w[1] })
+}
+
+// cutOffDuring reports whether node n's process was cut off by a fault
+// while a call from call to ret was in flight: fenced, or stopped on
+// damage it found, after the call began and by the time it returned.
+func (n *node) cutOffDuring(call, ret int64) bool {
+	in := func(t int64) bool { return call < t && t <= ret }
+	return slices.ContainsFunc(n.fences, in) || slices.ContainsFunc(n.damageStops, in)
+}
+
+// damageStopped records that node n's process stopped on damage it
+// found, a value or record that does not check, while it ran or as it
+// started again from its log: the stop's time, and the start of its span
+// of being down for that fault, and the spans of the nodes that named it
+// as leader (leaderStopped). The lock is held.
+func (s *Sim) damageStopped(n *node) {
+	now := s.now()
+	n.damageStops = append(n.damageStops, now)
+	n.downForFault(now)
+	s.leaderStopped(n, now)
+}
+
+// leaderStopped records that node n's process stopped at now on a fault
+// the run injected, damage it found or a disk call's error (#1065): each
+// other sound node whose running process named n as leader opens a span
+// of still naming it (leaderStops). A write it forwarded to n is lost
+// with n's process. The span depends only on what that node names, not
+// on whether, or when, n had stepped down. The lock is held.
+func (s *Sim) leaderStopped(n *node, now int64) {
+	for _, m := range s.nodes {
+		if m != n && m.proc != nil && m.proc.wl != nil && m.proc.leader() == n.id && !m.damaged() {
+			m.leaderStops = append(m.leaderStops, leaderStop{lead: n.id, term: m.proc.wl.turn.Term, at: now, until: math.MaxInt64})
+		}
+	}
+}
+
+// leaderStop is a span in which a node's process still named as leader,
+// at term, one that had stopped on an injected fault (leaderStopped):
+// from the stop until the node's first turn that named another leader or
+// term, or none, or its process stopped or started again. term is the
+// durable term the node's turn shows (wl.TurnState.Term), which may trail
+// the leader it names while an append waits in the log's stage, so a
+// close can come that much late or early.
+type leaderStop struct {
+	lead, term uint64
+	at, until  int64
+}
+
+// leaderKnown closes node n's open spans of naming a stopped leader at t,
+// once its turn names lead at term instead, or its process stopped or
+// started (lead and term 0). The lock is held.
+func (n *node) leaderKnown(t int64, lead, term uint64) {
+	for i := range n.leaderStops {
+		if w := &n.leaderStops[i]; w.until == math.MaxInt64 && (w.lead != lead || w.term != term) {
+			w.until = t
+		}
+	}
+}
+
+// leaderStoppedFor reports whether a call from call to ret on node n
+// ended within the client's deadline of its own start, and went to n
+// while it named as leader one that stopped on an injected fault: in
+// flight at the stop, or begun in the span it still named that leader
+// after it.
+func (n *node) leaderStoppedFor(call, ret, deadline int64) bool {
+	return deadline > 0 && ret-call <= deadline && slices.ContainsFunc(n.leaderStops, func(w leaderStop) bool {
+		return call < w.at && w.at <= ret || w.at <= call && call < w.until
+	})
+}
+
+// isRange reports whether call r is a range, whose timeout is no write
+// forwarded to a leader that stopped: a node answers a serializable one
+// alone, and wl asks a new leader for a linearizable one's read index
+// itself (#1067's ruling).
+func isRange(r *Record) bool {
+	_, ok := r.req.(*pb.RangeRequest)
+	return ok
+}
+
 func isRejection(err error) bool {
 	return errors.Is(err, rpctypes.ErrGRPCCompacted) || errors.Is(err, rpctypes.ErrGRPCFutureRev) ||
 		errors.Is(err, rpctypes.ErrGRPCLeaseNotFound) || errors.Is(err, rpctypes.ErrGRPCNoSpace)
@@ -519,7 +674,9 @@ func replay(from *synthStore, log []proto.Message) (*mvcc.Store, []proto.Message
 		case alarm, errors.Is(err, rpctypes.ErrGRPCNoSpace):
 			// The checkers know no alarms: an alarm, and a write the
 			// NOSPACE alarm refused, which changed nothing, stay out of
-			// their log.
+			// their log. One wl raised ahead and disarmed by itself
+			// (#1039's ruling) is a deactivate in the log as an
+			// operator's.
 		case !expiry:
 			out, revs = append(out, op), append(revs, st.Store().Rev())
 		case resp != nil:
@@ -849,7 +1006,9 @@ func (s *Sim) recovered() int64 {
 	// leader late and cost another election (seed 745672193 before #106). Recovery
 	// counts from the later of healing and the last such fsync.
 	t := max(s.healAt, s.grayHealedAt) + s.cfg.LiveAfter
-	if slices.ContainsFunc(s.nodes, (*node).out) {
+	// A node that went out after the clients stopped was in for every
+	// call the rule counts (#1004's Opus re-check).
+	if slices.ContainsFunc(s.nodes, func(n *node) bool { return n.out() && (n.outAt == 0 || n.outAt < s.stopAt) }) {
 		// With a node fenced, every election needs both others. One with
 		// the longer log and one with the higher term reject each other's
 		// pre-votes until the first learns the term from a rejection: one
@@ -866,11 +1025,14 @@ func (s *Sim) removalDuring(from, to int64) bool {
 	return at > 0 && from <= at+s.cfg.LiveAfter && to >= at
 }
 
-// extendLiveness keeps clients running for at least 3 s under the rule.
-// Moving its start must not remove the calls that check recovery. The
-// lock is held.
+// extendLiveness keeps clients running under the rule for as long as a
+// run whose start of the rule did not move, Heal less LiveAfter, and at
+// least 3 s. Moving its start must not remove the calls that check
+// recovery: a node fenced at healing moved it 2 s, a gray fsync another
+// 0.75 s, and the 3.25 s left held 47 calls of the 50 the rule asks
+// (TestScenarios seed 993, #851). The lock is held.
 func (s *Sim) extendLiveness() {
-	if stop := s.liveFrom() + 3*Second; stop > s.stopAt {
+	if stop := s.liveFrom() + max(3*Second, s.cfg.Heal-s.cfg.LiveAfter); stop > s.stopAt {
 		s.endAt += stop - s.stopAt
 		s.stopAt = stop
 	}

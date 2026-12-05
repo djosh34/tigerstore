@@ -197,7 +197,9 @@ func (s *Sim) crashSource(p *proc, id uint64, done <-chan struct{}) {
 // a bit of one where the node's start would find it: before the place
 // its checkpoint left the log, where the start checks each value its
 // store names; or after it, where damageWL damages the log, in a segment
-// with data two segments on (wlSealed), whose records the start checks.
+// a sync's mark claims whole (wlSealed), whose records the start checks:
+// not in the last sync's, which no mark claims yet, where it reads as a
+// torn write (#1071).
 // The node must never serve it: a read of it stops the node, as does a
 // read of its entry's record (rotStop). The lock is held.
 func (s *Sim) rotWL(n *node, values func() []wl.LogValue) {

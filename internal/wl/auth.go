@@ -283,11 +283,13 @@ func (n *node) applyAuth(r *etcdpb.InternalRaftRequest, index uint64) (proto.Mes
 			return nil, errRootRoleNotExist
 		}
 		a.enabled = true
+		n.authChanged()
 		a.rebuild()
 		return &etcdpb.AuthEnableResponse{Header: h}, nil
 	case r.AuthDisable != nil:
 		if a.enabled {
 			a.enabled = false
+			n.authChanged()
 			a.changed()
 			clear(n.tokens)
 		}

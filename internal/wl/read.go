@@ -147,6 +147,10 @@ func (n *node) serveReads() {
 				case kMemberList:
 					n.replyMembers(c, s)
 					continue
+				case kDowngrade:
+					// A CANCEL past the limit (downgradeRequest).
+					n.replyDowngrade(c, s, n.clusterVersion())
+					continue
 				case kLeaseTTL:
 					if err := n.leaseTimeToLive(c, s, msg); err != nil {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")
@@ -336,7 +340,7 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		for _, kv := range chunk {
 			size += sizeBytesField(2, len(kv))
 		}
-		limit = nextChunk(limit, size, maxRequestBytes)
+		limit = nextChunk(limit, size, n.requestBytes())
 		limit = min(limit, total-sent)
 	}
 	n.stats.replies++

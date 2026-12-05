@@ -86,7 +86,7 @@ func TestALinearizableReadIsCheckedAfterItsIndex(t *testing.T) {
 	n.socks, n.gens = []any{c}, []uint16{1}
 	n.now = time.Now()
 	n.tokens["alice-token"] = &simpleToken{user: "alice"}
-	s.token = "alice-token"
+	s.token, s.hasToken = "alice-token", true
 
 	if err := n.request(c, s, rangeMsg("b")); err != nil {
 		t.Fatal(err)
