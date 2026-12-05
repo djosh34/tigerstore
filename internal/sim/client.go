@@ -383,11 +383,12 @@ func ambiguous(err error) bool {
 // as wl's does (wl's grpcOverhead): a node's gRPC limit (Sim.grpcLimit).
 const grpcOverhead = 512 << 10
 
-// messageTooLargeError is a node's refusal of a request whose gRPC message
-// passes the node's gRPC limit: "received message larger than max",
-// answered before the request is read, so it never applies (#1015). It
-// keeps the status, its description and the error chain, as
-// unsentDialError does.
+// messageTooLargeError is a refusal of a request whose gRPC message passes
+// the gRPC limit of the node it was for, before the node read it, so it
+// never applies (#1015): the node's "received message larger than max",
+// or, past clientv3's own 2 MiB, the sender's "trying to send message
+// larger than max", which sends no body. It keeps the status, its
+// description and the error chain, as unsentDialError does.
 type messageTooLargeError struct{ error }
 
 func (e *messageTooLargeError) Unwrap() error              { return e.error }

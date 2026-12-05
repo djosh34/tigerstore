@@ -26,7 +26,8 @@ import (
 // with prev_kv, a Txn) and a range sorted by value inside a Txn. Those come
 // for requests within the limit and stay possibly applied, as does
 // "too many requests", and the refusal of a request within the limit of the
-// node that answered; NOSPACE stays definite.
+// node that answered, or of exactly its limit, which the node reads (wl's
+// h2.go refuses one past it); NOSPACE stays definite.
 func TestAMessagePastTheGRPCLimitIsDefinite(t *testing.T) {
 	const limit = 2 << 20 // etcd's 1.5 MiB and 512 KiB
 	large := proto.Size(&pb.TxnRequest{Success: []*pb.RequestOp{putOp(&pb.PutRequest{Key: []byte("k"), Value: bytes.Repeat([]byte("v"), 3<<20)})}})
@@ -46,6 +47,7 @@ func TestAMessagePastTheGRPCLimitIsDefinite(t *testing.T) {
 		{"a range sorted by value refused inside a Txn that applied", refusedUnread(txnSize, valueSort, limit), true},
 		{"too many requests, for a large request", refusedUnread(large, rpctypes.ErrGRPCRequestTooManyRequests, limit), true},
 		{"a request within the limit of the node that answered", refusedUnread(large, received, 4<<20), true},
+		{"a request of exactly the limit of the node that answered", refusedUnread(limit, received, limit), true},
 		{"no space", rpctypes.ErrGRPCNoSpace, false},
 		{"unavailable", status.Error(codes.Unavailable, "error reading from server: EOF"), true},
 	} {
@@ -65,8 +67,10 @@ func TestAMessagePastTheGRPCLimitIsDefinite(t *testing.T) {
 // (messageTooLarge). Both clients record both refusals as definite. Before,
 // callV3 recorded both as possibly applied: it classified no refusal
 // unread, and mapped no clientv3 "request is too large" back to the
-// server's. A limit without the 512 KiB would take the Put at the limit
-// for a refusal unread.
+// server's. With a limit without the 512 KiB the node takes a Put past it
+// for its request limit, and none is refused unread. Whether a refusal of
+// exactly the limit counts as unread, the node never sends one: the row of
+// TestAMessagePastTheGRPCLimitIsDefinite checks that classification.
 func TestBothClientsFindTheNodesGRPCLimit(t *testing.T) {
 	if simrun.Drive(t, 1022) {
 		return
