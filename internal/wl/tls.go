@@ -384,10 +384,15 @@ func handshake(ctx context.Context, sys sysEnv, nc net.Conn, cfg *tls.Config, ki
 		return nil, errRecord
 	}
 	h := &handoff{alpn: st.NegotiatedProtocol, kind: kind}
-	if len(st.PeerCertificates) > 0 {
-		h.cn = st.PeerCertificates[0].Subject.CommonName
+	// A client's certificate counts only as its listener verified it,
+	// its name the first verified chain's leaf's, as etcd's
+	// AuthInfoFromTLS takes it (#1095's review).
+	for _, chain := range st.VerifiedChains {
+		if len(chain) > 0 {
+			h.cn, h.certed = chain[0].Subject.CommonName, true
+			break
+		}
 	}
-	h.certed = len(st.VerifiedChains) > 0
 	var err error
 	if st.Version == tls.VersionTLS12 {
 		// Only a client of the client port takes 1.2: the server here.

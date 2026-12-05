@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/peer"
 	"github.com/djosh34/tigerstore/internal/testcert"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
@@ -256,6 +257,24 @@ func TestTLSFlags(t *testing.T) {
 		"--cert-file", f("node.pem"), "--key-file", f("node-key.pem"), "--trusted-ca-file", f("ca.pem"),
 		"--peer-cert-file", f("node.pem"), "--peer-key-file", f("node-key.pem"), "--peer-trusted-ca-file", f("ca.pem"),
 		"--listen-peer-urls", "https://127.0.0.1:0",
+	}
+	// #1088: --trusted-ca-file verifies a client's certificate; only
+	// --client-cert-auth makes it name the client's user.
+	for _, flags := range []struct {
+		args []string
+		want bool
+	}{{certs, false}, {append(slices.Clone(certs), "--client-cert-auth"), true}} {
+		c, err := parseArgs(t, flags.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := clientTLS(&c.ec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, cfg, 0, 0, 0).ClientCertAuth; got != flags.want || cfg.ClientAuth != tls.RequireAndVerifyClientCert {
+			t.Errorf("--client-cert-auth %v: wl's ClientCertAuth %v, client auth %v; want %v, verified", flags.want, got, cfg.ClientAuth, flags.want)
+		}
 	}
 	c, err := parseArgs(t, append(certs, "--cipher-suites", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "--tls-max-version", "TLS1.2")...)
 	if err != nil {

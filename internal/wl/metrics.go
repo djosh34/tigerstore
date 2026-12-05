@@ -12,4 +12,6 @@ type nodeMetrics struct {
 	// learner is whether the node is one.
 	alarms  atomic.Pointer[[]string]
 	learner atomic.Bool
+	// authOn is whether auth is on, as the apply last left it.
+	authOn atomic.Bool
 }

@@ -393,7 +393,10 @@ func run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	api := &httpAPI{m: n.metrics, prom: prom, set: set, cors: cfg.CORS, hosts: cfg.HostWhitelist, pprof: cfg.Pprof, raftStatus: l.raftStatus, read: l.healthRead}
+	api := &httpAPI{
+		m: n.metrics, prom: prom, set: set, cors: cfg.CORS, hosts: cfg.HostWhitelist, pprof: cfg.Pprof, raftStatus: l.raftStatus, read: l.healthRead,
+		clientCertAuth: cfg.ClientCertAuth, authOn: &n.metrics.authOn,
+	}
 	if l.http1, err = startHTTP1(ctx, l.self.ActiveConnection(), api); err != nil {
 		return err
 	}
@@ -423,6 +426,7 @@ func run(ctx context.Context, cfg Config) error {
 		l.goes.Go(func() { l.accept(ln, cfg.PeerServerTLS, kindPeerIn, logger) })
 	}
 	n.metrics.learner.Store(n.isLearner())
+	n.metrics.authOn.Store(n.auth != nil && n.auth.enabled)
 	l.syncDials()
 	logger.Printf("node %s (id %d) up: clients %v, peers %v", cfg.Name, n.id, addrs(slices.Concat(cfg.ClientListeners, cfg.PlainClientListeners)), addrs(cfg.PeerListeners))
 	return l.run()
@@ -1298,6 +1302,7 @@ func (l *loop) run() error {
 		if err := n.ready(); err != nil {
 			return err
 		}
+		n.metrics.authOn.Store(n.auth != nil && n.auth.enabled)
 		if len(n.tokenWaits) > 0 {
 			l.resumeTokenWaits()
 		}

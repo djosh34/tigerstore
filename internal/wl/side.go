@@ -103,7 +103,8 @@ func selfTLS(tlsCfg *tls.Config) *tls.Config {
 }
 
 // sideCallerHeader names the client a call of the side calls' own client
-// is for: the node's secret, a colon and the client's certificate name.
+// is for: the node's secret, a colon, and, if the client's certificate
+// names it, "!" and that certificate's name, possibly empty.
 const sideCallerHeader = "tigerstore-side-caller"
 
 // newSideSecret is a node's secret for sideCallerHeader.
@@ -268,7 +269,14 @@ func (l *loop) sideCall(h handle, m *sideMethod, req []byte) context.CancelFunc 
 	// client, and its token, as etcd's in-process client carries its
 	// context.
 	if c, s := l.n.clientOf(h); c != nil {
-		ctx = metadata.AppendToOutgoingContext(ctx, sideCallerHeader, l.n.sideSecret+":"+c.nameOf(s))
+		// A certificate that names the caller, with --client-cert-auth,
+		// goes as "!" and its name, possibly empty; none as nothing
+		// (#1095's review).
+		who := ""
+		if l.n.clientCertAuth && c.certedOf(s) {
+			who = "!" + c.nameOf(s)
+		}
+		ctx = metadata.AppendToOutgoingContext(ctx, sideCallerHeader, l.n.sideSecret+":"+who)
 		if s.token != "" {
 			ctx = metadata.AppendToOutgoingContext(ctx, "token", s.token)
 		}

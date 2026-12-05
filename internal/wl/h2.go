@@ -157,6 +157,9 @@ type stream struct {
 	token    string
 	caller   string
 	byCaller bool
+	// callerCerted: a side call's client showed a certificate that names
+	// it, caller's, possibly empty.
+	callerCerted bool
 	// gateway: the call came through a gRPC gateway (Grpcgateway-Accept),
 	// whose certificate names no user (AuthInfoFromTLS, #1088).
 	gateway bool
@@ -932,8 +935,9 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 			return cmp.Or[error](err, errProtocol)
 		}
 		info.kind, info.token, info.gateway = paths[c.hdrPath], c.hdrToken, c.hdrGateway
-		if name, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
-			info.caller, info.byCaller = name, true
+		if who, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
+			info.byCaller = true
+			info.caller, info.callerCerted = strings.CutPrefix(who, "!")
 		}
 		switch c.hdrEnc {
 		case "", "identity":
@@ -965,7 +969,7 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	kind := info.kind
 	s := c.newStream(sid, kind)
 	s.gzip, s.token = info.gzip, info.token
-	s.caller, s.byCaller, s.gateway = info.caller, info.byCaller, info.gateway
+	s.caller, s.byCaller, s.callerCerted, s.gateway = info.caller, info.byCaller, info.callerCerted, info.gateway
 	if !info.badEnc {
 		// etcd answers a call it cannot decode with no token checked.
 		n.waitForToken(c, s)
@@ -1001,9 +1005,10 @@ type hdrInfo struct {
 	token  string
 	// caller is the certificate name of the client a side call is for,
 	// when byCaller.
-	caller   string
-	byCaller bool
-	gateway  bool
+	caller       string
+	byCaller     bool
+	callerCerted bool
+	gateway      bool
 }
 
 // unknownMethod is grpc-go's answer to a path no service serves.

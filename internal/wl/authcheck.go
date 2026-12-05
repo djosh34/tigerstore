@@ -18,7 +18,7 @@ func (n *node) authAllows(c *client, s *stream, msg []byte) bool {
 	ai, ok, err := n.identify(c, s)
 	s.who = 0
 	if ok {
-		s.who = int32(sizeBytesField(2, len(ai.user)) + sizeVarintField(3, ai.revision))
+		s.who = int32(sizeStringField(2, ai.user) + sizeVarintField(3, ai.revision))
 	}
 	if err == nil {
 		err = n.authorize(s.kind, msg, ai, ok)

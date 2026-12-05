@@ -73,8 +73,9 @@ type authLogin struct {
 }
 
 // identify is etcd's AuthInfoFromCtx: the user of a request from its
-// token, or, with --client-cert-auth only, its certificate's common name,
-// as etcd's AuthInfoFromTLS (#1088). ok is false without one.
+// token, or, with --client-cert-auth only, its verified certificate's
+// common name, empty or not, as etcd's AuthInfoFromTLS (#1088). ok is
+// false without one.
 func (n *node) identify(c *client, s *stream) (authInfo, bool, error) {
 	a := n.auth
 	if a.enabled && s.token != "" {
@@ -92,8 +93,11 @@ func (n *node) identify(c *client, s *stream) (authInfo, bool, error) {
 		st.expires = n.now.Add(n.tokenTTL)
 		return authInfo{user: st.user, revision: a.revision}, true, nil
 	}
-	if cn := c.nameOf(s); cn != "" && n.clientCertAuth {
-		return authInfo{user: cn, revision: a.revision}, true, nil
+	if n.clientCertAuth && c.certedOf(s) {
+		// Any verified certificate, its name empty or not: one with no
+		// name may do what any identity may, and is refused the rest as
+		// a user of no name (#1095's review).
+		return authInfo{user: c.nameOf(s), revision: a.revision}, true, nil
 	}
 	return authInfo{}, false, nil
 }
@@ -116,7 +120,7 @@ func (c *client) nameOf(s *stream) string {
 // a name or not: a side call's client, by its caller's name.
 func (c *client) certedOf(s *stream) bool {
 	if s.byCaller {
-		return s.caller != ""
+		return s.callerCerted
 	}
 	return c.certed && !s.gateway
 }

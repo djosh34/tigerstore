@@ -3,7 +3,9 @@ package wl
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -11,8 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/djosh34/tigerstore/internal/testcert"
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
+	clientv3 "go.etcd.io/etcd/client/v3"
+	"go.etcd.io/etcd/server/v3/etcdserver/api/v3lock/v3lockpb"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -128,12 +133,51 @@ func TestANamelessCertIsSizedWithTheRevision(t *testing.T) {
 	}
 }
 
-// TestAGatewayCallIsNoUserByCert is #1088's gateway: etcd's gateway is a
-// client of its own node, showing the node's certificate, and etcd takes
-// no user from a certificate on a gateway call (AuthInfoFromTLS, the
-// Grpcgateway-Accept header), with --client-cert-auth too. A gateway call
-// with no token has no user. wl took the node's own certificate's name.
-func TestAGatewayCallIsNoUserByCert(t *testing.T) {
+// gatewayPut posts body to the gateway's /v3/kv/put on node 0, as a client of
+// cert, with an Accept header, as curl sends, or none, as Go's client, and
+// returns the status and body.
+func gatewayPut(t *testing.T, ctx context.Context, tc *testCluster, cert tls.Certificate, accept bool, body string) (int, string) {
+	t.Helper()
+	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		Certificates: []tls.Certificate{cert}, RootCAs: tc.ca.Pool, MinVersion: tls.VersionTLS13,
+	}}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+tc.endpoints[0]+"/v3/kv/put", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if accept {
+		req.Header.Set("Accept", "*/*")
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, string(b)
+}
+
+// issue is a certificate of the cluster's CA naming cn, "" for none.
+func issue(t *testing.T, tc *testCluster, cn string) tls.Certificate {
+	t.Helper()
+	cert, _, _, err := tc.ca.Issue(cn, time.Now().UnixNano())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+// TestAGatewayRefusesANamedCert is #1088's gateway (#1095's review, 1):
+// with --client-cert-auth and auth on, etcd refuses a gateway request
+// whose client certificate has a common name, 400, before the gateway
+// forwards it, whatever its Accept header (embed/serve.go,
+// accessController). wl forwarded it, and its gateway's call, showing the
+// node's own certificate, ran as the node's name: root here. A certificate
+// with no common name is forwarded: with Accept the call has no user, as
+// etcd's AuthInfoFromTLS takes none on a gateway call; without it, it
+// runs as the node's name, as at etcd.
+func TestAGatewayRefusesANamedCert(t *testing.T) {
 	tc := newTestClusterOf(t, 1, nil)
 	c := tc.client(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -148,28 +192,149 @@ func TestAGatewayCallIsNoUserByCert(t *testing.T) {
 		}
 	}
 	enableAuth(t, ctx, c)
-	cert, _, _, err := tc.ca.Issue("x", time.Now().UnixNano())
+	put := `{"key":"Z3c=","value":"MQ=="}`
+	for _, accept := range []bool{true, false} {
+		status, got := gatewayPut(t, ctx, tc, issue(t, tc, "x"), accept, put)
+		if status != http.StatusBadRequest || !strings.Contains(got, "CommonName of client sending a request against gateway will be ignored") {
+			t.Errorf("a gateway put from a certificate named x, Accept %v: %d %s; want 400, as etcd answers it", accept, status, got)
+		}
+	}
+	// Twice: the second call's headers come from the hpack cache of the
+	// gateway's connection to its node.
+	for range 2 {
+		if status, got := gatewayPut(t, ctx, tc, issue(t, tc, ""), true, put); status == http.StatusOK || !strings.Contains(got, "user name is empty") {
+			t.Errorf("a gateway put from a certificate with no name, with Accept: %d %s; want user name is empty, as etcd answers it", status, got)
+		}
+	}
+	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, ""), false, put); status != http.StatusOK {
+		t.Errorf("a gateway put from a certificate with no name, without Accept: %d %s; want it taken as the node's name, as etcd takes it", status, got)
+	}
+}
+
+// TestAGatewayCallIsSizedWithNoCert is #1095's review (6): a gateway
+// call names no user by certificate, so with auth off and
+// --client-cert-auth its header holds the request ID alone, not the
+// node's certificate's name and the auth revision. A put at the limit
+// through the gateway is taken, and one a byte larger refused.
+func TestAGatewayCallIsSizedWithNoCert(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.logRing = ringMinSegs * segSize })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	waitLeader(t, ctx, tc)
+	limit := int(ringMinSegs * segSize / 2)
+	key, v := putAtLimit(t, limit, &etcdpb.RequestHeader{ID: math.MaxUint64})
+	body := func(n int) string {
+		return fmt.Sprintf(`{"key":%q,"value":%q}`, base64.StdEncoding.EncodeToString([]byte(key)), base64.StdEncoding.EncodeToString(make([]byte, n)))
+	}
+	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, "x"), true, body(v)); status != http.StatusOK {
+		t.Errorf("a gateway put of %d bytes as etcd replicates it, the limit: %d %s; want it taken", limit, status, got)
+	}
+	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, "x"), true, body(v+1)); status == http.StatusOK || !strings.Contains(got, "request is too large") {
+		t.Errorf("a gateway put a byte past the limit of %d: %d %s; want request is too large", limit, status, got)
+	}
+}
+
+// TestANamelessCertIsAUserOfNoName is #1095's review (2): with
+// --client-cert-auth, etcd's AuthInfoFromTLS takes any verified
+// certificate, its common name empty or not, as an identity of that name
+// and the auth revision. With auth on, a certificate with no name may ask
+// what any identity may, Status, and is refused a put as one with no
+// permission. wl took no identity: user name is empty.
+func TestANamelessCertIsAUserOfNoName(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	nameless := tc.certClient(t, tc.endpoints[0], "", "", "")
+	if _, err := nameless.Status(ctx, tc.endpoints[0]); err != nil {
+		t.Errorf("a Status from a certificate with no name, auth on: %v; want it answered, as etcd answers it", err)
+	}
+	if _, err := nameless.Put(ctx, "/k", "v"); !errors.Is(err, rpctypes.ErrPermissionDenied) {
+		t.Errorf("a put from a certificate with no name, auth on: %v; want %v, as etcd answers it", err, rpctypes.ErrPermissionDenied)
+	}
+	if _, err := nameless.AuthDisable(ctx); !errors.Is(err, rpctypes.ErrUserEmpty) {
+		t.Errorf("an AuthDisable from a certificate with no name: %v; want %v, as etcd's IsAdminPermitted answers it", err, rpctypes.ErrUserEmpty)
+	}
+	// A Lock's calls of the node carry the certificate too: its put is
+	// refused as the certificate's, not as one with no identity.
+	_, err := v3lockpb.NewLockClient(nameless.ActiveConnection()).Lock(ctx, &v3lockpb.LockRequest{Name: []byte("l")})
+	if !errors.Is(rpctypes.Error(err), rpctypes.ErrPermissionDenied) {
+		t.Errorf("a Lock from a certificate with no name, auth on: %v; want %v, as etcd's in-process client answers it", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// TestANamelessCertsAuthRequestIsSizedWithTheRevision is #1095's review
+// (2): with auth off and --client-cert-auth, an auth request from a
+// certificate with no name carries the auth revision in its header, as
+// etcd's does. A RoleAdd at the limit with it is taken, one a byte larger
+// refused; wl counted no revision, and took it.
+func TestANamelessCertsAuthRequestIsSizedWithTheRevision(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.logRing = ringMinSegs * segSize })
+	nameless := tc.certClient(t, tc.endpoints[0], "", "", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	waitLeader(t, ctx, tc)
+	limit := int(ringMinSegs * segSize / 2)
+	sized := func(name int) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header:      &etcdpb.RequestHeader{ID: math.MaxUint64, AuthRevision: 1},
+			AuthRoleAdd: &etcdpb.AuthRoleAddRequest{Name: strings.Repeat("r", name)},
+		})
+	}
+	name := limit - 64
+	for sized(name) < limit {
+		name++
+	}
+	if sized(name) != limit {
+		t.Fatalf("no role name makes the request %d bytes", limit)
+	}
+	if _, err := nameless.RoleAdd(ctx, strings.Repeat("r", name)); err != nil {
+		t.Errorf("a RoleAdd of %d bytes as etcd replicates it, the limit, from a certificate with no name: %v", limit, err)
+	}
+	if _, err := nameless.RoleAdd(ctx, strings.Repeat("s", name+1)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a RoleAdd a byte past the limit of %d, from a certificate with no name: %v; want %v", limit, err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// TestAnUnverifiedCertNamesNoUser is #1095's review (5): etcd takes a
+// certificate's name from a verified chain only (AuthInfoFromTLS). With a
+// ClientTLS that asks for a certificate and verifies none, a certificate
+// of another CA named root, with no token, named root in wl.
+func TestAnUnverifiedCertNamesNoUser(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) {
+			c.ClientTLS = c.ClientTLS.Clone()
+			c.ClientTLS.ClientAuth = tls.RequestClientCert
+		}
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	other, err := testcert.NewCA()
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		Certificates: []tls.Certificate{cert}, RootCAs: tc.ca.Pool, MinVersion: tls.VersionTLS13,
-	}}}
-	// With an Accept header, as curl sends: the gateway passes it on as
-	// Grpcgateway-Accept, which is what etcd looks for.
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+tc.endpoints[0]+"/v3/kv/put", strings.NewReader(`{"key":"Z3c=","value":"MQ=="}`))
+	cert, _, _, err := other.Issue("root", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "*/*")
-	resp, err := hc.Do(req)
+	root, err := clientv3.New(clientv3.Config{
+		Endpoints: tc.endpoints[:1], DialTimeout: 5 * time.Second,
+		TLS: &tls.Config{Certificates: []tls.Certificate{cert}, RootCAs: tc.ca.Pool, MinVersion: tls.VersionTLS13},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode == http.StatusOK || !strings.Contains(string(b), "user name is empty") {
-		t.Errorf("a gateway put with no token, by a client named x, with the node's certificate named node, a root user: %d %s; want user name is empty, as etcd answers it", resp.StatusCode, b)
+	defer func() { _ = root.Close() }()
+	if _, err := root.Put(ctx, "/k", "v"); !errors.Is(err, rpctypes.ErrUserEmpty) {
+		t.Errorf("a put from an unverified certificate named root, with no token: %v; want %v", err, rpctypes.ErrUserEmpty)
 	}
 }
