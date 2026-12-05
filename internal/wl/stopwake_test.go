@@ -30,7 +30,7 @@ func TestACancelRightAfterTheLoopLookedWakesItAgain(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	l := &loop{ctx: ctx, hoFD: fd}
+	l := &loop{stop: ctx, hoFD: fd}
 	wake() // a post's
 	hook := func(*loop) {
 		cancel()

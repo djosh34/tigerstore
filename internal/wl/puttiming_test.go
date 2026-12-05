@@ -67,7 +67,7 @@ func TestLargePutTimingsIncludeAdmissionAndRaftStages(t *testing.T) {
 	if _, err := pb.NewKVClient(c.ActiveConnection()).Put(ctx, &pb.PutRequest{Key: []byte("compressed-put"), Value: []byte(value)}, grpc.UseCompressor(grpcgzip.Name)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pb.NewKVClient(c.ActiveConnection()).Put(ctx, &pb.PutRequest{Key: []byte("compressed-refused"), Value: make([]byte, 3<<20)}, grpc.UseCompressor(grpcgzip.Name), grpc.MaxCallSendMsgSize(4<<20)); status.Code(err) != codes.Internal {
+	if _, err := pb.NewKVClient(c.ActiveConnection()).Put(ctx, &pb.PutRequest{Key: []byte("compressed-refused"), Value: make([]byte, 3<<20)}, grpc.UseCompressor(grpcgzip.Name), grpc.MaxCallSendMsgSize(4<<20)); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("decompression size refusal: %v", err)
 	}
 	groups := timingGroups(t, out.text())

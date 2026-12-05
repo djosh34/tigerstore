@@ -20,16 +20,24 @@ import (
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
-// runWL runs internal/wl with the node's identity, listeners, TLS and
-// memory budget until a signal or an error stops it.
-func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget, diskBudget, logRing int64, lg *zap.Logger) error {
-	cfg := wl.Config{
+// wlConfig is the node's wl.Config from its flags, identity, peers' and
+// clients' TLS, and budgets, before its listeners, members and peer TLS.
+// A client's certificate names its user only with --client-cert-auth, as
+// etcd's; --trusted-ca-file alone only verifies it (#1088).
+func wlConfig(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, budget, diskBudget, logRing int64) wl.Config {
+	return wl.Config{
 		Name: ec.Name, ID: ident.id, ClusterID: ident.cluster, DataDir: ec.Dir,
-		ClientTLS: ctls, PeerListeners: pcfg.Listeners, MemoryBudget: budget, DiskBudget: diskBudget, LogRing: logRing,
+		ClientTLS: ctls, ClientCertAuth: ec.ClientTLSInfo.ClientCertAuth, PeerListeners: pcfg.Listeners, MemoryBudget: budget, DiskBudget: diskBudget, LogRing: logRing,
 		CORS: ec.CORS, HostWhitelist: ec.HostWhitelist, Pprof: ec.EnablePprof,
 		Logger:         log.New(os.Stderr, "tigerstore-wl ", log.LstdFlags|log.Lmicroseconds|log.LUTC),
 		TraceLargePuts: os.Getenv("TIGERSTORE_TRACE_LARGE_PUTS") == "1",
 	}
+}
+
+// runWL runs internal/wl with the node's identity, listeners, TLS and
+// memory budget until a signal or an error stops it.
+func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget, diskBudget, logRing int64, lg *zap.Logger) error {
+	cfg := wlConfig(ec, ident, pcfg, ctls, budget, diskBudget, logRing)
 	// https and unixs URLs serve TLS; http and unix URLs serve clients
 	// without it, as etcd's do.
 	for _, l := range clientLns {
@@ -60,7 +68,9 @@ func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config,
 	}
 	cfg.ProgressNotify = ec.WatchProgressNotifyInterval
 	cfg.MaxStreams = ec.MaxConcurrentStreams
-	cfg.MaxRequestBytes, cfg.MaxTxnOps = int(ec.MaxRequestBytes), int(ec.MaxTxnOps)
+	// Taken as they are, 0 included, as etcd takes them; parseArgs
+	// refused any past wl's ceilings.
+	cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.RequestLimitsSet = int(ec.MaxRequestBytes), int(ec.MaxTxnOps), true
 	cfg.TokenTTL, cfg.BcryptCost = time.Duration(ec.AuthTokenTTL)*time.Second, int(ec.BcryptCost)
 	cfg.QuotaBackendBytes = ec.QuotaBackendBytes
 	if ec.AutoCompactionMode != "" {

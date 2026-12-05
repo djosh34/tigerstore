@@ -82,9 +82,10 @@ func (c *conn) TryWrite(b []byte) (int, error) {
 		s.mu.Unlock()
 		return len(b), nil
 	}
-	room := c.s.sendBuffer() - c.out.size
+	room := c.window() - c.out.size
 	if room <= 0 {
 		s.stats.BlockedWrites++
+		c.heldForRoom()
 		s.mu.Unlock()
 		return 0, unix.EAGAIN
 	}
@@ -133,7 +134,7 @@ func (c *conn) Ready() (readable, writable bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	in := c.in
-	writable = c.closed || in.err != nil || c.other.closed || c.s.sendBuffer()-c.out.size > 0
+	writable = c.closed || in.err != nil || c.other.closed || c.window()-c.out.size > 0
 	now := s.now()
 	switch {
 	case c.closed || in.err != nil:

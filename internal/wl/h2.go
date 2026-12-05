@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -120,6 +121,10 @@ type stream struct {
 	// its copies interrupted by log cuts; both start anew with the stream.
 	snapRequested bool
 	snapRetries   uint8
+	// who is what the caller's identity, as authAllows found it, adds to
+	// the header of its writes (headerBytes); it fits the padding before
+	// began, so slots keep their size.
+	who int32
 	// began is the turn of the call's request, for its time; readonly
 	// says a Txn has no write, etcd's ReadonlyTxn.
 	began    time.Time
@@ -153,6 +158,15 @@ type stream struct {
 	token    string
 	caller   string
 	byCaller bool
+	// hasToken: the call named a token, token, empty or not
+	// (AuthInfoFromCtx, #1096).
+	hasToken bool
+	// callerCerted: a side call's client showed a certificate that names
+	// it, caller's, possibly empty.
+	callerCerted bool
+	// gateway: the call came through a gRPC gateway (Grpcgateway-Accept),
+	// whose certificate names no user (AuthInfoFromTLS, #1088).
+	gateway bool
 }
 
 // streamSlots are a client's streams kept in place; more at once go to a
@@ -170,8 +184,13 @@ type client struct {
 	hdrEnc   string // the grpc-encoding of the block being decoded
 	hdrPath  string
 	hdrToken string // the auth token of the block being decoded
-	// hdrCaller is the side caller header of the block (side.go).
-	hdrCaller string
+	// hdrTokenFrom is the key hdrToken came from: tokenNone, tokenAuth
+	// (authorization), or tokenKey (token), which comes first.
+	hdrTokenFrom uint8
+	// hdrCaller is the side caller header of the block (side.go), and
+	// hdrGateway whether it holds Grpcgateway-Accept.
+	hdrCaller  string
+	hdrGateway bool
 	// hdrBad: the block being decoded is not a well-formed request
 	// (RFC 9113 §8.3.1), or, as trailers (hdrTrailers), holds a
 	// pseudo-header; hdrSeen are the pseudo-headers it named, and
@@ -188,10 +207,10 @@ type client struct {
 	unacked  int
 	node     *node
 	flow     flow
-	// identity is what the name of the client's certificate adds to the
-	// size of its writes as etcd counts it; cn is that name.
-	identity int
-	cn       string
+	// cn is the name of the client's certificate, and certed whether it
+	// showed one its listener verified, a name or not.
+	cn     string
+	certed bool
 	// paused is set while its send buffer is over its share (backedUp):
 	// the node reads nothing more of it until a flush brings the buffer
 	// under half the share.
@@ -292,7 +311,7 @@ var errTooManyRequests = requestErr(codeResourceExhausted, "etcdserver: too many
 func newClient(h *handoff, n *node) *client {
 	c := &client{
 		fd: h.fd, rd: h.rd, wr: h.wr, plain: h.plain, rec: -1, stats: &n.stats, pool: &n.cpool, outPool: &n.cout, loose: &n.looseGrown, outBase: clientOutBuf,
-		hdrCache: map[string]hdrInfo{}, flow: newFlow(), identity: identityBytes(h.cn), cn: h.cn, node: n,
+		hdrCache: map[string]hdrInfo{}, flow: newFlow(), cn: h.cn, certed: h.certed, node: n,
 	}
 	if len(h.left) > 0 {
 		// What its handshake read past its end is taken with no check
@@ -312,10 +331,20 @@ func newClient(h *handoff, n *node) *client {
 			c.hdrPath = f.Value
 		case "grpc-encoding":
 			c.hdrEnc = f.Value
-		case "token", "authorization":
-			c.hdrToken = f.Value
+		case "token":
+			// etcd's AuthInfoFromCtx: the token key's first value, or else
+			// the authorization key's (#1096).
+			if c.hdrTokenFrom != tokenKey {
+				c.hdrToken, c.hdrTokenFrom = f.Value, tokenKey
+			}
+		case "authorization":
+			if c.hdrTokenFrom == tokenNone {
+				c.hdrToken, c.hdrTokenFrom = f.Value, tokenAuth
+			}
 		case sideCallerHeader:
 			c.hdrCaller = f.Value
+		case "grpcgateway-accept":
+			c.hdrGateway = true
 		}
 	})
 	return c
@@ -913,16 +942,26 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	c.lastSid = sid
 	info, ok := hdrInfo{}, false
 	if !continued {
-		info, ok = c.hdrCache[string(block)]
+		if info, ok = c.hdrCache[string(block)]; ok {
+			n.stats.hdrHits++
+		}
 	}
 	if !ok {
-		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller = "", "", "", ""
+		c.hdrPath, c.hdrEnc, c.hdrToken, c.hdrCaller, c.hdrGateway, c.hdrTokenFrom = "", "", "", "", false, tokenNone
 		if ok, err := c.decodeBlock(block, false); err != nil || !ok {
 			return cmp.Or[error](err, errProtocol)
 		}
-		info.kind, info.token = paths[c.hdrPath], c.hdrToken
-		if name, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
-			info.caller, info.byCaller = name, true
+		info.kind, info.gateway = paths[c.hdrPath], c.hdrGateway
+		info.token, info.hasToken = strings.TrimPrefix(c.hdrToken, "Bearer "), c.hdrTokenFrom != tokenNone
+		if who, ok := strings.CutPrefix(c.hdrCaller, n.sideSecret+":"); ok && c.hdrCaller != "" {
+			info.byCaller = true
+			if name, ok := strings.CutPrefix(who, "!"); ok {
+				// base64, so that a name of any bytes is printable ASCII
+				// (#1096).
+				if b, err := base64.StdEncoding.DecodeString(name); err == nil {
+					info.caller, info.callerCerted = string(b), true
+				}
+			}
 		}
 		switch c.hdrEnc {
 		case "", "identity":
@@ -953,8 +992,8 @@ func (c *client) headers(n *node, block []byte, continued bool) error {
 	}
 	kind := info.kind
 	s := c.newStream(sid, kind)
-	s.gzip, s.token = info.gzip, info.token
-	s.caller, s.byCaller = info.caller, info.byCaller
+	s.gzip, s.token, s.hasToken = info.gzip, info.token, info.hasToken
+	s.caller, s.byCaller, s.callerCerted, s.gateway = info.caller, info.byCaller, info.callerCerted, info.gateway
 	if !info.badEnc {
 		// etcd answers a call it cannot decode with no token checked.
 		n.waitForToken(c, s)
@@ -990,9 +1029,19 @@ type hdrInfo struct {
 	token  string
 	// caller is the certificate name of the client a side call is for,
 	// when byCaller.
-	caller   string
-	byCaller bool
+	caller       string
+	byCaller     bool
+	callerCerted bool
+	gateway      bool
+	hasToken     bool
 }
+
+// The keys a call's token came from (client.hdrTokenFrom).
+const (
+	tokenNone = iota
+	tokenAuth
+	tokenKey
+)
 
 // unknownMethod is grpc-go's answer to a path no service serves.
 func unknownMethod(path string) string {
@@ -1009,16 +1058,21 @@ func unknownMethod(path string) string {
 }
 
 // inflate is a compressed message of s inflated, to at most limit bytes,
-// or grpc-go's error for one it cannot inflate.
-func inflate(s *stream, msg []byte, limit int) ([]byte, string) {
+// or grpc-go's status for one it cannot inflate: ResourceExhausted for
+// one that inflates past limit, as grpc-go's decompress answers it, else
+// Internal.
+func inflate(s *stream, msg []byte, limit int) ([]byte, int, string) {
 	if !s.gzip {
-		return nil, "grpc: compressed flag set with identity or empty encoding"
+		return nil, codeInternal, "grpc: compressed flag set with identity or empty encoding"
 	}
 	out, err := gunzip(msg, limit)
-	if err != nil {
-		return out, "grpc: failed to decompress the received message: " + err.Error()
+	if errors.Is(err, errInflatedTooLarge) {
+		return out, codeResourceExhausted, fmt.Sprintf("grpc: received message after decompression larger than max %d", limit)
 	}
-	return out, ""
+	if err != nil {
+		return out, codeInternal, "grpc: failed to decompress the received message: " + err.Error()
+	}
+	return out, 0, ""
 }
 
 // gunzip inflates a gzip message, at most limit bytes: a request's size
@@ -1035,10 +1089,15 @@ func gunzip(b []byte, limit int) ([]byte, error) {
 	if len(out) > limit {
 		// Retain the bounded prefix only until the caller logs its size:
 		// a compressed large put may be refused before full decoding.
-		return out, errors.New("the message is larger than the server takes")
+		return out, errInflatedTooLarge
 	}
 	return out, nil
 }
+
+// errInflatedTooLarge is a gzip'd message that inflates past the limit,
+// which grpc-go, as etcd's server runs it, refuses as ResourceExhausted
+// (#968's review).
+var errInflatedTooLarge = errors.New("the message is larger than the server takes")
 
 // grpcOverhead is what etcd's gRPC server takes over --max-request-bytes.
 const grpcOverhead = 512 << 10
@@ -1164,12 +1223,13 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		}
 		if p[0] != 0 {
 			var bad string
-			if msg, bad = inflate(s, msg, n.msgLimit()); bad != "" {
+			var code int
+			if msg, code, bad = inflate(s, msg, n.msgLimit()); bad != "" {
 				if n.putTimings != nil {
 					n.tracePutDecoded(s, l, msg, false)
 					n.tracePutEvent(n.putTimingOf(s), "decode_refused", -1)
 				}
-				n.replyError(c, s.id, codeInternal, bad)
+				n.replyError(c, s.id, code, bad)
 				return nil
 			}
 		}

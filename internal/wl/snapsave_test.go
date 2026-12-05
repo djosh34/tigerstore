@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,5 +122,60 @@ func TestARestoreRefusesADataDirThatHoldsFiles(t *testing.T) {
 	}
 	if _, _, _, err := Restore(filepath.Join(t.TempDir(), "snap.db"), dir, nil, false); !errors.Is(err, ErrDataDirNotEmpty) {
 		t.Fatalf("a restore into a data dir with a log gave %v, want ErrDataDirNotEmpty", err)
+	}
+}
+
+// A restored cluster's members are of its bootstrap conf state: each node
+// of it starts as a first member, its budget checked for the bootstrap's
+// members (Config.check), as after raft.Bootstrap. Written to the
+// checkpoint unmarked, they held one another to the share alone until
+// every budget was announced, as a cold start did before #1039's bench
+// ruling, after a snapshot's restore and after the offline upgrade from
+// v0.1.0, which restores too (#1039's Opus check of the floor).
+func TestARestoredClustersMembersAreOfItsBootstrap(t *testing.T) {
+	tc := newTestCluster(t)
+	c := tc.clientOf(t, tc.endpoints[0])
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	rc, err := c.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "snap.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nodes := []*atomic.Pointer[node]{{}, {}, {}}
+	testLoops = func(id uint64, l *loop) {
+		for i := range nodes {
+			if nodes[i].Load() == nil && nodes[i].CompareAndSwap(nil, l.n) {
+				return
+			}
+		}
+	}
+	t.Cleanup(func() { testLoops = nil })
+	restored := newTestClusterWith(t, func(nc *testCluster) {
+		for i := range 3 {
+			if _, _, _, err := Restore(path, nc.dataDir(i), nc.members, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	waitMembers(t, restored.client(t), 3)
+	restored.stop(t)
+	for _, p := range nodes {
+		n := p.Load()
+		if n == nil {
+			t.Fatal("a restored node never started its loop")
+		}
+		for _, m := range n.members {
+			if !m.seed {
+				t.Fatalf("restored node %d holds member %d unmarked as of the bootstrap conf state", n.id, m.id)
+			}
+		}
 	}
 }

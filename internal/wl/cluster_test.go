@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -98,7 +99,8 @@ func newTestClusterWith(t testing.TB, before func(tc *testCluster)) *testCluster
 
 // newTestClusterOf starts a cluster of nodes as newTestClusterWith does.
 // A cluster of one keeps a budget below three's least (leastBudget), as
-// the tests of the client buffers' bounds at 96 MiB need (#760).
+// the tests of the client buffers' bounds at one member's least need
+// (#760).
 func newTestClusterOf(t testing.TB, nodes int, before func(tc *testCluster)) *testCluster {
 	t.Helper()
 	tc := &testCluster{dir: t.TempDir()}
@@ -177,6 +179,9 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		// No ring but where a test asks for one: tests never format the
 		// quota's 2 GiB (#602's ruling).
 		LogRing: cmp.Or(tc.logRing, -1),
+		// The tests' clients are known by their certificates' names, as
+		// with --client-cert-auth, unless a test turns it off.
+		ClientCertAuth: true,
 	}
 	if tc.logRing > 0 {
 		// One request limit for the cluster, which its smallest ring,
@@ -237,11 +242,50 @@ func loadTLS(cert, key, ca string, server bool) (*tls.Config, error) {
 func (tc *testCluster) dataDir(i int) string { return filepath.Join(tc.dir, fmt.Sprintf("n%d", i+1)) }
 
 // stop stops the nodes and waits for them; a node that failed on its own
-// fails the test.
+// fails the test, and so do members that applied the log to the same
+// index and hold different states (checkStates).
 func (tc *testCluster) stop(t testing.TB) {
 	t.Helper()
 	for i := range tc.cancels {
 		tc.stopNode(t, i)
+	}
+	tc.checkStates(t)
+}
+
+func init() { testNodes = &sync.Map{} }
+
+// checkStates fails t if two members, stopped, applied the log to the same
+// index and hold different states (store.stateHash): the same log gives
+// every member the same store, its keys and their history, its leases
+// and its compaction. A test hook held a member's applies as they were,
+// the ring wrote over them, and the member skipped them as no batch: 876
+// Txns fewer than its peers at the same applied index, which no check saw
+// (#1042). The simulator's runs check the same at their end
+// (Sim.convergedWL).
+func (tc *testCluster) checkStates(t testing.TB) {
+	t.Helper()
+	type state struct {
+		member int
+		hash   uint64
+		rev    int64
+	}
+	at := map[uint64]state{}
+	for i := range tc.ids {
+		v, ok := testNodes.Load(tc.dataDir(i))
+		if !ok {
+			continue
+		}
+		testNodes.Delete(tc.dataDir(i))
+		n := v.(*node)
+		if n.applied == 0 {
+			continue
+		}
+		h := n.st.stateHash()
+		if s, ok := at[n.applied]; !ok {
+			at[n.applied] = state{i, h, n.st.rev}
+		} else if s.hash != h {
+			t.Errorf("members %d and %d applied the log to index %d and hold different states: revisions %d and %d", s.member+1, i+1, n.applied, s.rev, n.st.rev)
+		}
 	}
 }
 

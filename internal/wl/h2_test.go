@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -105,5 +106,61 @@ func TestTrailersThatChangeTheTableEmptyTheHeaderCache(t *testing.T) {
 	block(3, true, 0x40, 1, 'x', 1, 'y')
 	if len(c.hdrCache) != 0 {
 		t.Fatalf("after trailers that changed the table, the cache holds %d blocks", len(c.hdrCache))
+	}
+}
+
+// TestTheHeaderCacheKeepsWhoACallIsFor is #1095's re-check (C): a header
+// block the cache answers gives its stream what the block said of its
+// caller, as a block decoded does: a gateway's call (grpcgateway-accept)
+// names no user by certificate, and a side call's caller header says
+// whether a certificate counts. The gateway's own calls never repeat a
+// block, as grpc-go writes their metadata in map order; a client that
+// sends the same block again is answered from the cache.
+func TestTheHeaderCacheKeepsWhoACallIsFor(t *testing.T) {
+	c, _ := flowClient(t)
+	st, err := newStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.node.st = st
+	c.node.sizes, c.node.maxStreams = sizeFor(128<<20), 100
+	c.node.sideSecret = "s3cret"
+	path := "/etcdserverpb.KV/Range"
+	ct := append([]byte{0x0f, 0x10, 16}, "application/grpc"...) // content-type, not indexed
+	literal := func(name, value string) []byte {                // not indexed, new name
+		return append(append(append([]byte{0x00, byte(len(name))}, name...), byte(len(value))), value...)
+	}
+	block := func(sid uint32, b []byte) *stream {
+		t.Helper()
+		c.blockSid, c.blockEnd = sid, false
+		if err := c.headers(c.node, b, false); err != nil {
+			t.Fatalf("stream %d: %v", sid, err)
+		}
+		s := c.get(sid)
+		if s == nil {
+			t.Fatalf("stream %d not open", sid)
+		}
+		return s
+	}
+	// POST, https, and :path taken into the table, at index 62.
+	block(3, append(append([]byte{0x83, 0x87, 0x44, byte(len(path))}, path...), ct...))
+	named := append([]byte{0x83, 0x87, 0x80 | 62}, ct...)
+	gateway := append(slices.Clone(named), literal("grpcgateway-accept", "*/*")...)
+	side := append(slices.Clone(named), literal(sideCallerHeader, "s3cret:!")...)
+	for i, b := range [][]byte{gateway, gateway, side, side} {
+		hits := c.node.stats.hdrHits
+		s := block(uint32(5+2*i), b)
+		if cached := c.node.stats.hdrHits > hits; cached != (i%2 == 1) {
+			t.Errorf("block %d: answered by the cache %v; want %v", i, cached, i%2 == 1)
+		}
+		switch {
+		case i < 2 && (!s.gateway || s.byCaller):
+			t.Errorf("block %d, a gateway's call: gateway %v, by caller %v; want a gateway's", i, s.gateway, s.byCaller)
+		case i >= 2 && (s.gateway || !s.byCaller || !s.callerCerted || s.caller != ""):
+			t.Errorf("block %d, a side call for a certificate of no name: gateway %v, by caller %v, certified %v, caller %q", i, s.gateway, s.byCaller, s.callerCerted, s.caller)
+		}
+	}
+	if c.node.stats.hdrHits == 0 {
+		t.Error("no block was answered by the cache")
 	}
 }

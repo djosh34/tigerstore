@@ -1,0 +1,202 @@
+package sim
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/djosh34/tigerstore/internal/simrun"
+)
+
+// A node fenced at healing moves the start of the liveness rule 2 s
+// (recovered), and the clients must still run under it for the window a
+// run whose start did not move has, Heal less LiveAfter. With 3 s at
+// least, the rule had 3.25 s in TestScenarios seed 993, which held 47 of
+// the 50 calls it asks for (#851).
+func TestAFencedNodeLeavesTheRuleItsWholeWindow(t *testing.T) {
+	s := &Sim{
+		cfg:    Config{Heal: 10 * Second, LiveAfter: 4 * Second},
+		healAt: 20 * Second, stopAt: 30 * Second, endAt: 40 * Second,
+		nodes:  []*node{{fenced: true}, {}, {}},
+		healed: true,
+	}
+	s.extendLiveness()
+	if got, want := s.stopAt-s.liveFrom(), 6*Second; got < want {
+		t.Fatalf("the clients run %s under the rule, want %s", seconds(got), seconds(want))
+	}
+	if got := s.endAt - s.stopAt; got != 10*Second {
+		t.Fatalf("the run ends %s after the clients stop, want the 10 s it had", seconds(got))
+	}
+}
+
+// TestHealingGivesAFencedRunTheRulesWholeWindow: a follower fenced long
+// before healing moves the rule's start 2 s (recovered), and nothing after
+// the fence moves the clients' end but healing itself, which calls
+// extendLiveness (#1004's review).
+func TestHealingGivesAFencedRunTheRulesWholeWindow(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = 2 * Second
+		var under, want int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			if !slices.ContainsFunc(s.nodes, (*node).out) {
+				return errors.New("no node was fenced: the test shows nothing")
+			}
+			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if under < want {
+			t.Fatalf("the clients ran %s under the rule, want %s", seconds(under), seconds(want))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAFenceAfterHealingGivesTheRuleItsWholeWindow is #1004's Astra
+// review: a follower damaged just before healing starts again at
+// healing and refuses its disk after it, a fence that moves the rule's
+// start then (recovered). The clients must still run the rule's whole
+// window under it, which healing's extendLiveness could not know yet.
+func TestAFenceAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration - Millisecond
+		var under, want, fencedAt, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			i := slices.IndexFunc(s.nodes, (*node).out)
+			if i < 0 || len(s.nodes[i].fences) == 0 {
+				return errors.New("no node was fenced: the test shows nothing")
+			}
+			fencedAt, healAt = s.nodes[i].fences[len(s.nodes[i].fences)-1], s.healAt
+			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fencedAt <= healAt {
+			t.Fatalf("the node was fenced at %s, before healing at %s: the test shows nothing", seconds(fencedAt), seconds(healAt))
+		}
+		if under < want {
+			t.Fatalf("a node fenced at %s, after healing at %s: the clients ran %s under the rule, want %s", seconds(fencedAt), seconds(healAt), seconds(under), seconds(want))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestHealingLeavesACalmRunsStopAlone is #1004's Astra review: healing
+// moves the clients' stop only for a run whose rule's start moved. A calm
+// run of 5 s with 5 s of healing, whose rule starts LiveAfter after
+// healing, keeps its stop: the rule's 3 s floor is for a start that moved.
+func TestHealingLeavesACalmRunsStopAlone(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.FormUnderFaults = true
+		cfg.Duration, cfg.Heal = 5*Second, 5*Second
+		var stop, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			stop, healAt = s.stopAt, s.healAt
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stop - healAt; got != cfg.Heal {
+			t.Fatalf("a calm run stopped its clients %s after healing, want its Heal of %s", seconds(got), seconds(cfg.Heal))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestALaggedFollowerWaitsForTheClientsMovedStop is #1004's Astra review:
+// LagAtEnd holds a follower back once the clients stop, a timer set at the
+// start. A run whose rule starts late, here a named start at 30 s, moves
+// the clients' stop past that timer, and the follower must not be cut off
+// while they still call it.
+func TestALaggedFollowerWaitsForTheClientsMovedStop(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.LagAtEnd = true
+		cfg.LiveFrom = 30 * Second
+		res := run(t, cfg)
+		checkers(t, res)
+		if res.Stats.Settles == 0 {
+			t.Fatal("the run ended with no node behind: LagAtEnd held none back, and the test shows nothing (#1004's Opus review)")
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow is #1004's
+// Opus review: the member the membership work added leaves on its removal
+// after healing, and its node, inactive then, moves the rule's start
+// (recovered) as a fence after healing does. The clients must still run
+// the rule's whole window under it.
+func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.Membership = true
+		cfg.Duration = 3 * Second
+		var under, want, stoppedAt, healAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			// When the added member went out on its removal.
+			for _, n := range s.nodes {
+				if n.id == s.membership.id && n.inactive {
+					stoppedAt = n.outAt
+				}
+			}
+			healAt = s.healAt
+			under, want = s.stopAt-s.liveFrom(), s.cfg.Heal-s.cfg.LiveAfter
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stoppedAt <= healAt {
+			t.Fatalf("the added member left at %s, healing was at %s: the test shows nothing", seconds(stoppedAt), seconds(healAt))
+		}
+		if under < want {
+			t.Fatalf("the added member left at %s, after healing at %s: the clients ran %s under the rule, want %s", seconds(stoppedAt), seconds(healAt), seconds(under), seconds(want))
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone is #1004's Opus
+// re-check: a follower fenced after the clients stopped moved the rule's
+// start 2 s (recovered) and the clients' stop with it, but the clients had
+// exited and called no more, so the rule lost 2 s of its calls. A node
+// that goes out after the clients stopped moves neither: every call the
+// rule counts came while it was in.
+func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
+		var stop, from, healAt, fencedAt int64
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			i := slices.IndexFunc(s.nodes, (*node).out)
+			if i < 0 || len(s.nodes[i].fences) == 0 {
+				return errors.New("no node was fenced: the test shows nothing")
+			}
+			fencedAt = s.nodes[i].fences[len(s.nodes[i].fences)-1]
+			stop, from, healAt = s.stopAt, s.liveFrom(), s.healAt
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fencedAt < healAt+cfg.Heal {
+			t.Fatalf("the node was fenced at %s, before the clients stopped at %s: the test shows nothing", seconds(fencedAt), seconds(healAt+cfg.Heal))
+		}
+		if from != healAt+cfg.LiveAfter || stop != healAt+cfg.Heal {
+			t.Fatalf("a node fenced at %s, after the clients stopped at %s: the rule starts at %s and the clients stop at %s, want %s and %s", seconds(fencedAt), seconds(healAt+cfg.Heal), seconds(from), seconds(stop), seconds(healAt+cfg.LiveAfter), seconds(healAt+cfg.Heal))
+		}
+		return res.Stats
+	}, nil)
+}

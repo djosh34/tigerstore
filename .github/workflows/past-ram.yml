@@ -106,7 +106,7 @@ jobs:
           from pathlib import Path
           path = Path('internal/wl/store.go')
           text = path.read_text()
-          old = 'st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top)), int64(len(st.slab.mem))/2)'
+          old = 'st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)'
           assert text.count(old) == 1, f"{path} no longer sets the slab's limit as the control expects"
           path.write_text(text.replace(old, 'st.limit = 0'))
           PY
@@ -122,7 +122,7 @@ jobs:
       # the tests' small rings, on CI's runners only (#602's ruling on #752).
       - name: Run under per-member cgroup limits
         run: |
-          sudo python3 scripts/past-ram.py --server "$RUNNER_TEMP/${{ matrix.kind }}" --driver "$RUNNER_TEMP/pastram" --kind '${{ matrix.kind }}' --mode '${{ matrix.mode }}' --quota '${{ matrix.quota }}' --disk-budget 17179869184 --go-memory 560MiB --preload-bytes '${{ matrix.preload || 0 }}' --seconds '${{ matrix.seconds || 180 }}' --out "$RUNNER_TEMP/past-ram"
+          sudo python3 scripts/past-ram.py --server "$RUNNER_TEMP/${{ matrix.kind }}" --driver "$RUNNER_TEMP/pastram" --kind '${{ matrix.kind }}' --mode '${{ matrix.mode }}' --quota '${{ matrix.quota }}' --disk-budget 17179869184 --go-memory 560MiB --preload-bytes '${{ matrix.preload || 0 }}' --value-scale 4 --seconds '${{ matrix.seconds || 180 }}' --out "$RUNNER_TEMP/past-ram"
       - name: Report measured outcome
         if: always()
         env:

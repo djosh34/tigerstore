@@ -114,12 +114,14 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		// A checkpoint, which cuts the log behind it, every DiskBudget of
 		// log, as main's node cleans within it.
 		CheckpointLog: s.cfg.Faults.DiskBudget, CatchupEntries: cmp.Or(s.cfg.Catchup, wlCatchup), CheckpointChunkKeys: s.cfg.ckptChunkKeys,
-		LogRing: s.ringSize(),
+		HeldEntries: s.cfg.heldEntries,
+		TablesLine:  s.cfg.tablesLine,
+		LogRing:     s.ringSize(),
 		// One request limit for every node, which the run's ring holds two
 		// of (wl's ringTakes, #949): 64 KiB on the fewest segments. wl
 		// formats whole segments, so a ring asked for in between is
 		// smaller: the limit is half of what it formats.
-		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/wlSegBytes*wlSegBytes/2)),
+		MaxRequestBytes: int(min(wl.MaxRequestBytes, s.ringSize()/wlSegSize*wlSegSize/2)),
 		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
 		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
 		Hooks:           &wlHooks{s: s, p: p},
@@ -141,6 +143,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	}
 	p.wl = &wlProc{conn: conn}
 	n.proc, n.since, n.why = p, s.now(), ""
+	// A backstop: every end of a process goes through down, which
+	// closes its spans of naming a stopped leader already.
+	n.leaderKnown(s.now(), 0, 0)
+	n.upAgain(s.now())
 	ran := make(chan struct{})
 	n.ran = ran
 	s.procs.Go(func() {
@@ -166,11 +172,11 @@ const wlCatchup = 64
 // tear writes into reused space. With fewer the ring is low from its
 // first write: every cut is forced, and followers catch up only from
 // checkpoints (#751's review).
-const wlRing = 8 * wlSegBytes
+const wlRing = 8 * wlSegSize
 
-// wlSegBytes is the size of a wl log segment in the simulator's build
+// wlSegSize is the size of a wl log segment in the simulator's build
 // (wl's sys_sim.go).
-const wlSegBytes = 16 << 10
+const wlSegSize = 16 << 10
 
 // wlRingFree is the ring of a run with no disk budget, which before the
 // ring never checkpointed: 64 segments, so that it checkpoints every 256
@@ -178,7 +184,7 @@ const wlSegBytes = 16 << 10
 // past the newest checkpoint for damage to land on. With eight, a run
 // checkpointed every 32 KiB, and planted's damage found no segment it
 // could check (B04a, #751's CI).
-const wlRingFree = 64 * wlSegBytes
+const wlRingFree = 64 * wlSegSize
 
 // ringSize is a node's log ring in this run: as a disk budget sizes it
 // (wl's logRing), half the budget, and at least wlRing. A fixed wlRing
@@ -283,7 +289,6 @@ func (h *wlHooks) Recovered(last uint64, hs *raftpb.HardState, values func() []w
 		s.tracef("node %d: recovered entries to %d after its torn write, reported %d durable, handed its log %d", n.id, last, n.mustLast, n.mustAtMost)
 	}
 	n.durableLast, n.hs, n.tornCrash, n.mustAtMost, n.appended = last, hardState{term: hs.GetTerm(), vote: hs.GetVote(), commit: hs.GetCommit()}, false, 0, last
-	n.startedAt, n.startCommit = s.now(), hs.GetCommit()
 }
 
 // Append keeps an append on its way to the disk, which may lower what a
@@ -608,6 +613,9 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 			s.leaseLeaders = append(s.leaseLeaders, s.now())
 		}
 	}
+	s.stats.UncachedEntries += int(st.EntriesFetched - p.wl.turn.EntriesFetched)
+	s.stats.UnappliedEntryReads += int(st.EntriesReadUnapplied - p.wl.turn.EntriesReadUnapplied)
+	s.stats.ReplayEntryReads += int(st.EntriesReadReplay - p.wl.turn.EntriesReadReplay)
 	p.wl.turn = st
 	if k := len(n.installs) - 1; k >= 0 {
 		if w := &n.installs[k]; w.installed != 0 && w.caughtUp == 0 && st.Applied >= w.target {
@@ -619,6 +627,7 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 		s.rotDue = nil
 		s.rotWL(n, values)
 	}
+	n.leaderKnown(s.now(), st.Lead, st.Term)
 	role := "follower"
 	if st.Lead == n.id {
 		role = "leader"
@@ -828,6 +837,8 @@ func (s *Sim) callWL(p *proc, req proto.Message, ctx context.Context) (proto.Mes
 		return pb.NewMaintenanceClient(conn).Alarm(ctx, r)
 	case *pb.AuthUserAddRequest:
 		return pb.NewAuthClient(conn).UserAdd(ctx, r)
+	case *pb.MoveLeaderRequest:
+		return pb.NewMaintenanceClient(conn).MoveLeader(ctx, r)
 	case *pb.LeaseKeepAliveRequest:
 		ka, err := pb.NewLeaseClient(conn).LeaseKeepAlive(ctx)
 		if err != nil {
@@ -1025,11 +1036,15 @@ func (s *Sim) wlRefused(n *node, err error) bool {
 // or loseQuorum found no place for damage. The lock is held.
 func (s *Sim) fence(n *node, why, detail string) {
 	n.fenced = true
+	n.fences = append(n.fences, s.now())
+	n.outAt = s.now()
+	n.downForFault(s.now())
 	n.why = why
 	s.stats.Fenced++
 	s.lastFenceAt = s.now()
 	s.tracef("node %d: fenced: %s", n.id, detail)
 	s.down(n)
+	s.outAfterHealing()
 	if s.cfg.LoseQuorum && s.quorumLostAt == 0 && s.count(func(m *node) bool { return m.fenced }) > (s.cfg.voters()-1)/2 {
 		s.quorumLostAt, s.stats.QuorumLostAt = s.now(), s.now()
 		s.tracef("a majority of the voters is fenced for good: the cluster lost its quorum")
