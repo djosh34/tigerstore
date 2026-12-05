@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/protobuf/proto"
@@ -661,17 +664,56 @@ func TestKeysOnlyRangesReadNoValue(t *testing.T) {
 	}
 }
 
-// With no budget the stats line shows the slab's limit off, not the
-// number below zero relimit computes, which nothing reads (#916).
+// With no budget the stats line, a node's logStats, shows the slab's
+// limit off, not the number below zero relimit computes, which nothing
+// reads (#916); with a budget, its limit in MB. The line itself is read,
+// from the node's logger (#958's review, Astra 4).
 func TestTheStatsLineShowsNoLimitWithNoBudget(t *testing.T) {
-	st, _ := newTestStore(t)
-	defer func() { _ = st.close() }()
-	st.setBudget(0, 0)
-	if got := st.limitText(); got != "off" {
-		t.Fatalf("with no budget the limit shows %q, want off", got)
-	}
-	st.setBudget(256<<20, 0)
-	if got, want := st.limitText(), fmt.Sprintf("%d MB", st.limit>>20); got != want || st.limit <= 0 {
-		t.Fatalf("with a budget of 256 MiB the limit shows %q, want %q above 0", got, want)
+	for _, c := range []struct {
+		budget int64
+		want   *regexp.Regexp
+	}{{0, regexp.MustCompile(`, limit off,`)}, {256 << 20, regexp.MustCompile(`, limit [1-9][0-9]* MB,`)}} {
+		t.Run(fmt.Sprintf("budget %d MiB", c.budget>>20), func(t *testing.T) {
+			loopOf := watchLoops(t)
+			var mu sync.Mutex
+			var out bytes.Buffer
+			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+				tc.budget = c.budget
+				tc.config = func(cfg *Config) {
+					cfg.Logger = log.New(writerFunc(func(p []byte) (int, error) {
+						mu.Lock()
+						defer mu.Unlock()
+						return out.Write(p)
+					}), "", 0)
+				}
+			})
+			// The node's loop registers once it runs.
+			l := loopOf(tc.ids[0])
+			for deadline := time.Now().Add(10 * time.Second); l == nil; l = loopOf(tc.ids[0]) {
+				if time.Now().After(deadline) {
+					t.Fatal("the node's loop does not run 10 s after its start")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !onLoop(l, l.logStats) {
+				t.Fatal("the node's loop ran nothing posted")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			var line string
+			for s := range strings.Lines(out.String()) {
+				if strings.HasPrefix(s, "budget: ") {
+					line = strings.TrimSpace(s)
+				}
+			}
+			if !c.want.MatchString(line) {
+				t.Fatalf("with a budget of %d MiB the stats line is %q, want it to match %q", c.budget>>20, line, c.want)
+			}
+		})
 	}
 }
+
+// writerFunc is a function as an io.Writer.
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

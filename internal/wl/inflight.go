@@ -111,7 +111,11 @@ func (n *node) inFlightAllowance() int64 {
 // those still members (a member removed since lowers it). It is not ok
 // while one a ConfChange added has no budget announced, or no member is
 // known. The line is kept for the counts it was found for: leastBudget
-// tries each MiB up, too slow for every admission.
+// tries each MiB up, too slow for every admission. A member started by a
+// build before #958, whose leastBudget took the first MiB that kept, may
+// run on less than this least, with 95 followers the one count that
+// changed, and so on a lower line; that build's own buffers did not fit
+// that budget either (#786, #958's review, Astra 1).
 func (n *node) seedLine() (int64, bool) {
 	seeds := 0
 	for i := range n.members {

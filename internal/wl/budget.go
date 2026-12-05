@@ -109,7 +109,11 @@ const emptyTables = hashStart * 8
 // with 95 followers, 3052 MiB keeps and 3072 MiB, whose stage doubles,
 // does not (#786). So every budget up to it is checked; past it every
 // size grows with the budget or stays, and a budget keeps whatever a
-// smaller one does.
+// smaller one does, up to about 13 PiB: there the key cap's scaling
+// overflows (tablesLineOf's room*1000). With 2, 8 or 95 followers, every
+// GiB from the least keeps up to 14,753,553,051,549,696 bytes or more,
+// and none keeps a GiB further, about 13,418 TiB (#958's review, Astra 2;
+// #1104).
 func leastBudget(followers int) int64 {
 	least := int64(1 << 20)
 	for b := least; b <= steadyBudget; b += 1 << 20 {
