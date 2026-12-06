@@ -20,7 +20,7 @@
 //
 // The endpoints are the ones the ChatGPT web app uses (#487, #476); they
 // are not documented and can change.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -258,6 +258,9 @@ function parseRanges(text) {
 export function parseReport(text) {
   const r = { done: false, exit: null, reported: {}, failures: [], known: [], campaign: [], build: [], cut: true };
   const replays = {};
+  // dropped are seeds whose replay needs more than the seed, past the 200
+  // the report prints (#930): a plain replay of them may pass.
+  const dropped = new Set();
   const lines = text.split('\n').filter(Boolean);
   for (const line of lines) {
     const [word, ...rest] = line.split(' ');
@@ -275,13 +278,21 @@ export function parseReport(text) {
         for (let seed = a; seed <= b; seed++) r.failures.push({ test: rest[0], seed, error });
       }
     } else if (word === 'replay') replays[`${rest[0]}/${rest[1]}`] = rest.slice(2).join(' ');
+    else if (word === 'dropped') {
+      for (const [a, b] of parseRanges(rest[1])) {
+        for (let seed = a; seed <= b; seed++) dropped.add(`${rest[0]}/${seed}`);
+      }
+    }
     else if (word === 'known') r.known.push({ test: rest[0], seed: Number(rest[1]), issue: rest[2] });
     else if (word === 'campaign') r.campaign.push({ test: rest[0], counts: rest.slice(1).join(' ') });
     else if (word === 'build') r.build.push(arg);
     else if (word === 'end') r.cut = lines[0] !== 'begin' || Number(arg) !== lines.length;
   }
   for (const f of r.failures) {
-    f.replay = replays[`${f.test}/${f.seed}`] ?? `SIM_SEED=${f.seed} SIM_SEEDS=1 scripts/sim.sh ./internal/sim '^${f.test}$/^${f.seed}$'`;
+    const key = `${f.test}/${f.seed}`;
+    f.replay = replays[key] ?? (dropped.has(key)
+      ? `unknown: the report dropped its replay, which needs more than the seed (SIM_TWICE, SIM_FORK or SIM_IMAGE_SHA256); see the seed's log`
+      : `SIM_SEED=${f.seed} SIM_SEEDS=1 scripts/sim.sh ./internal/sim '^${f.test}$/^${f.seed}$'`);
   }
   return r;
 }
@@ -498,6 +509,9 @@ async function withCloud(f) {
 // has no name yet, so a later run could not find it.
 const live = new Set();
 const starting = new Set();
+// stopping is set once an interrupt took its snapshot of live: a thread
+// that starts after it is archived as soon as its start returns (#930).
+let stopping = false;
 
 function startThread(envConfig, name) {
   const start = withCloud(async (c) => {
@@ -512,6 +526,11 @@ function startThread(envConfig, name) {
     });
     const thread = { id: r.thread.id, environment: r.thread.environments[0].environmentId, tokens: 0, turns: 0, name };
     live.add(thread.id);
+    if (stopping) {
+      await c.call('thread/archive', { threadId: thread.id });
+      live.delete(thread.id);
+      throw new Error(`thread ${thread.id} started during an interrupt, and was archived`);
+    }
     await c.call('thread/name/set', { threadId: thread.id, name });
     return thread;
   });
@@ -630,27 +649,23 @@ async function usage() {
 }
 
 // lock keeps one campaign of this host at a time, so a run's start never
-// archives the threads of a campaign still running.
-// The file is created exclusively; one left by a run that died is removed.
-function lock() {
-  fs.mkdirSync(STATE, { recursive: true });
-  const file = path.join(STATE, 'lock');
-  for (;;) {
-    try {
-      fs.writeFileSync(file, `${process.pid}`, { flag: 'wx' });
-      return () => fs.rmSync(file, { force: true });
-    } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-    }
-    const pid = Number(fs.readFileSync(file, 'utf8'));
-    try {
-      process.kill(pid, 0);
-      throw new Error(`campaign ${pid} still runs on this host`);
-    } catch (e) {
-      if (e.code !== 'ESRCH') throw e;
-    }
-    fs.rmSync(file, { force: true });
+// archives the threads of a campaign still running. It is an flock(2) on
+// the lock file, which the kernel lets go when the process ends: a run
+// that died leaves no lock to clear. Removing the file of a dead run, two
+// runs starting at once could both remove it and both take a lock (#930).
+export function lock(dir = STATE) {
+  fs.mkdirSync(dir, { recursive: true });
+  const fd = fs.openSync(path.join(dir, 'lock'), 'a');
+  // flock(1) locks the open file it gets as fd 3, which this process
+  // keeps open: the lock is held until it closes, at the latest when the
+  // process ends.
+  const r = spawnSync('flock', ['-n', '3'], { stdio: ['ignore', 'ignore', 'inherit', fd] });
+  if (r.error) throw r.error;
+  if (r.status !== 0) {
+    fs.closeSync(fd);
+    throw new Error(`another campaign runs on this host (${path.join(dir, 'lock')} is locked)`);
   }
+  return () => fs.closeSync(fd);
 }
 
 // --- One VM.
@@ -724,14 +739,29 @@ function gh(args, input) {
   return execFileSync('gh', args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'inherit'] }).trim();
 }
 
-// openIssueFor finds an open `bug` issue that quotes the failure's
-// error. Summary comments quote errors too, so other issues do not count.
-function openIssueFor(error) {
-  const phrase = searchPhrase(error);
+// openIssueFor finds an open `bug` issue that has failure f: one whose
+// body holds its signature (pickIssue). The search narrows by its test and
+// error phrase, every page of it, so the issue with the signature cannot
+// fall off a page.
+function openIssueFor(f) {
+  const phrase = searchPhrase(f.error);
   if (!phrase) return null;
-  const q = `repo:${REPO} is:issue is:open label:bug "${phrase.replaceAll('"', '')}"`;
-  const found = JSON.parse(gh(['api', '-X', 'GET', 'search/issues', '-f', `q=${q}`, '-f', 'per_page=5']));
-  return found.items?.[0]?.html_url ?? null;
+  const q = `repo:${REPO} is:issue is:open label:bug "${phrase.replaceAll('"', '')}" "${f.test}"`;
+  const lines = gh(['api', '-X', 'GET', 'search/issues', '-f', `q=${q}`, '-f', 'per_page=100', '--paginate', '--jq', '.items[] | {html_url, body} | @json']);
+  const items = lines.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  return pickIssue(items, f)?.html_url ?? null;
+}
+
+// pickIssue is the issue of items that has failure f: the one whose body
+// holds its signature, as this script files them. Anything else is no
+// clear match, and the failure is filed anew: a phrase every liveness
+// failure shares matched a bug of another cause (#930). A recurrence of a
+// bug filed by hand then gets an issue of its own, which can be seen and
+// linked; a wrong match could not be seen.
+export function pickIssue(items, f) {
+  const sig = signature(f);
+  const bySig = items.filter((i) => i.body?.includes(sig));
+  return bySig.length === 1 ? bySig[0] : null;
 }
 
 function knownFailuresEmpty(commit) {
@@ -825,7 +855,7 @@ async function campaign(opts) {
     let url = null;
     let found = false;
     if (!opts.noFile) {
-      url = openIssueFor(fs_[0].error);
+      url = openIssueFor(fs_[0]);
       found = Boolean(url);
       if (!url) {
         const body = [
@@ -996,8 +1026,14 @@ async function main() {
   const stop = async (signal) => {
     console.error(`${signal}: archiving the threads of this run`);
     await Promise.race([Promise.allSettled([...starting]), sleep(150_000)]);
+    stopping = true;
     let code = 130;
     try {
+      await archiveAll([...live]);
+      // A start still in flight archives its thread itself; wait for it,
+      // then try again any it could not archive, which throws with their
+      // ids: such a thread has no name, and no later run finds it.
+      await Promise.allSettled([...starting]);
       await archiveAll([...live]);
     } catch (e) {
       console.error(e.message);
