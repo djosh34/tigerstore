@@ -40,11 +40,11 @@ func failedStoreChild(t *testing.T, limit string) {
 	var h histEnt
 	made := uint64(maxKeys)*uint64(unsafe.Sizeof(k)) + hashStart*8 + keyArena
 	hist := uint64(maxHist) * uint64(unsafe.Sizeof(h))
-	// Not 0: the runtime may take a heap arena of its own, 64 MiB,
-	// meanwhile. The smallest of the store's mappings, the hash index's 8
-	// MiB, left at each attempt, comes past it: three attempts left 24 MiB
-	// unseen (#1123's review).
-	const slack = 64 << 20
+	// Not 0: the runtime may take a heap arena of its own meanwhile, 64
+	// MiB and its metadata, 72 KiB past. The smallest of the store's
+	// mappings, the hash index's 8 MiB, left at each attempt, comes past
+	// it: three attempts left 24 MiB unseen (#1123's review).
+	const slack = 65 << 20
 	const tries = slack/(hashStart*8) + 1
 	for _, c := range []struct {
 		name string
@@ -60,8 +60,10 @@ func failedStoreChild(t *testing.T, limit string) {
 		if err := unix.Setrlimit(unix.RLIMIT_AS, &set); err != nil {
 			t.Fatal(err)
 		}
-		// Each attempt fails at the same mapping: the 15 GiB or more one
-		// leaves mapped fails the next before it, at its keys.
+		// With nothing left, each attempt fails at the same mapping. A store
+		// that leaves some fails a later attempt at an earlier mapping, or
+		// grows the process past the slack.
+		at := 0
 		for i := range tries {
 			st, err := newStoreFor(0, false)
 			if err == nil {
@@ -73,10 +75,12 @@ func failedStoreChild(t *testing.T, limit string) {
 			}
 			if !strings.HasPrefix(err.Error(), c.want) {
 				t.Errorf("%s: attempt %d failed with %q, want it to start %q", c.name, i+1, err, c.want)
+				continue
 			}
+			at++
 		}
 		after := procStatus(t, "VmSize")
-		t.Logf("%s limit: %s refused in %d MiB past %d MiB, %d times: the process grew %d MiB", limit, c.name, c.room>>20, size>>20, tries, (int64(after)-int64(size))>>20)
+		t.Logf("%s limit: %s to be refused in %d MiB past %d MiB: %d attempts, %d failed there; the process grew %d MiB", limit, c.name, c.room>>20, size>>20, tries, at, (int64(after)-int64(size))>>20)
 		if after > size+slack {
 			t.Errorf("%s: %d failed stores left the process %d MiB larger, want %d MiB at most", c.name, tries, (after-size)>>20, slack>>20)
 		}

@@ -352,7 +352,7 @@ func TestAStartUnderADataLimitKeepsTheFixedSlab(t *testing.T) {
 }
 
 // limitTest runs test's child, which takes limit in child, and fails t
-// unless it ran, logged a line that starts with limit and " limit: ", and
+// unless it ran, logged a line that contains limit and " limit: ", and
 // passed.
 func limitTest(t *testing.T, limit, test string, child func(*testing.T, string)) {
 	t.Helper()
