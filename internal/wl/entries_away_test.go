@@ -38,7 +38,7 @@ func TestALaggingFollowersEntriesOutOfThePageCacheAreReadOffTheLoop(t *testing.T
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 256<<10, 4*segSize, 0, 0, nil)
+	w, err := openWALRing(dir, 256<<10, 4*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestAFetchedEntryIsCheckedWhenItComes(t *testing.T) {
 	was := segSize
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 256<<10, 4*segSize, 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 256<<10, 4*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +583,7 @@ func TestAReadThatMustNotWaitTakesTheStageItChose(t *testing.T) {
 	was := segSize
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 256<<10, 4*segSize, 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 256<<10, 4*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

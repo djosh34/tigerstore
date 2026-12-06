@@ -143,7 +143,7 @@ func TestAHeldCommitSyncsWithinItsBound(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestASkippedCommitSyncsWithinItsBound(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestADeferredSyncEndsWithWhatItWaitsFor(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestAnAppendSyncsAHeldCommitAtOnce(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,7 +28,12 @@ import (
 // no state, and every function here is a call to unix.
 
 // sysEnv is a node's handle on the system: nothing in the real binary.
-type sysEnv struct{}
+type sysEnv struct {
+	// noSync is Config.UnsafeNoFsync, --unsafe-no-fsync: openDirect opens
+	// the log's segments without O_DSYNC, and sync, which every explicit
+	// sync goes through, skips it. Nothing else reads it (#1108).
+	noSync bool
+}
 
 var errSimInRealBuild = errors.New("Config.Sys or Config.Hooks is set, but this binary was built without the simulator's seam (tags sim or simio)")
 
@@ -35,7 +42,7 @@ func newSysEnv(cfg *Config) (sysEnv, error) {
 	if cfg.Sys != nil || cfg.Hooks != nil {
 		return sysEnv{}, errSimInRealBuild
 	}
-	return sysEnv{}, nil
+	return sysEnv{noSync: cfg.UnsafeNoFsync}, nil
 }
 
 // envOf is the system for sys, which the real binary leaves nil.
@@ -149,13 +156,48 @@ func (sysEnv) open(path string, flags int, mode uint32) (int, error) {
 }
 
 // openDirect opens a segment for O_DIRECT|O_DSYNC writes, or for O_DSYNC
-// ones on a file system without O_DIRECT, such as tmpfs.
-func (sysEnv) openDirect(path string) (int, error) {
-	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_DIRECT|unix.O_DSYNC|unix.O_CLOEXEC, 0)
+// ones on a file system without O_DIRECT, such as tmpfs. With
+// --unsafe-no-fsync (noSync) it leaves out O_DSYNC: a write returns once
+// the device or the page cache has it, as etcd's WAL writes without its
+// fdatasync (#1108).
+func (e sysEnv) openDirect(path string) (int, error) {
+	dsync := unix.O_DSYNC
+	if e.noSync {
+		dsync = 0
+	}
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_DIRECT|dsync|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.EINVAL) {
-		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_DSYNC|unix.O_CLOEXEC, 0)
+		fd, err = unix.Open(path, unix.O_WRONLY|dsync|unix.O_CLOEXEC, 0)
 	}
 	return fd, err
+}
+
+// sync syncs f, a file or a descriptor (fdFile): every explicit sync of
+// the node goes through it. With --unsafe-no-fsync (noSync) it skips it,
+// as etcd skips its syncs (#1108). syncsMade counts the syncs it makes.
+func (e sysEnv) sync(f syncer) error {
+	if e.noSync {
+		return nil
+	}
+	syncsMade.Add(1)
+	return f.Sync()
+}
+
+// syncsMade is how many syncs sysEnv.sync made in the process. It counts
+// every node's, so a test reads it only while no other node can sync.
+var syncsMade atomic.Int64
+
+// syncsWrites reports whether the log's writes are synced as they are
+// made (O_DSYNC): not with --unsafe-no-fsync, whose write times are no
+// fsync's, as etcd observes no WAL fsync with it (#1108).
+func (e sysEnv) syncsWrites() bool { return !e.noSync }
+
+// warnUnsafe logs, with --unsafe-no-fsync, that the node syncs nothing
+// (#1108).
+func (e sysEnv) warnUnsafe(l *log.Logger) {
+	if e.noSync {
+		l.Printf("fsync disabled (--unsafe-no-fsync): unsafe, a power loss can lose acknowledged writes and leave the data directory unreadable; for tests only, as etcd's (#1108)")
+	}
 }
 
 // allocate allocates fd's space up to size and keeps its size.

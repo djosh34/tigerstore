@@ -194,3 +194,12 @@ type TurnMember struct {
 	PeerURLs []string
 	Learner  bool
 }
+
+// syncer is what sysEnv.sync syncs: a file, or a descriptor (fdFile).
+type syncer interface{ Sync() error }
+
+// fdFile is a descriptor as a syncer.
+type fdFile int
+
+// Sync syncs the descriptor.
+func (f fdFile) Sync() error { return sysFsync(int(f)) }

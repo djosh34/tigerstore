@@ -82,7 +82,7 @@ func runLogRingModel(t *testing.T, seed uint64) {
 		t.Helper()
 		var got []uint64
 		var err error
-		w, err = openWALRing(sysEnv{}, dir, stage, ring, cut, cut, func(r *walRecord) error {
+		w, err = openWALRing(dir, stage, ring, cut, cut, func(r *walRecord) error {
 			if r.kind != recEntry {
 				return nil
 			}
@@ -325,7 +325,7 @@ func TestARingStartLeavesNoRecordPastItsEnd(t *testing.T) {
 	open := func() (*wal, []uint64) {
 		t.Helper()
 		var got []uint64
-		w, err := openWALRing(sysEnv{}, dir, stage, ring, 0, 0, func(r *walRecord) error {
+		w, err := openWALRing(dir, stage, ring, 0, 0, func(r *walRecord) error {
 			if r.kind == recEntry {
 				got = append(got, r.index)
 			}
@@ -391,7 +391,7 @@ func TestARingMarkAcrossSegmentsFindsDamage(t *testing.T) {
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
 	const stage, ring = 64 << 10, 4 * (16 << 10)
-	w, err := openWALRing(sysEnv{}, dir, stage, ring, 0, 0, nil)
+	w, err := openWALRing(dir, stage, ring, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestAnIdleRingClaimsItsLastSync(t *testing.T) {
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(dir, 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func TestARingIsReadOnlyWithItsSegmentSize(t *testing.T) {
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(dir, 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func TestARingIsNotDueWhenAForcedCutFreesNoSegment(t *testing.T) {
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
 	const segs = 8
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, segs*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, segs*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +607,7 @@ func TestARingTheDiskCannotHoldIsRefusedAtStart(t *testing.T) {
 	freeSpaceOf = func(string) (int64, error) { return 100 << 10, nil }
 	t.Cleanup(func() { segSize, freeSpaceOf = was, wasFree })
 	dir := t.TempDir()
-	_, err := openWALRing(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, nil)
+	_, err := openWALRing(dir, 64<<10, 8*segSize, 0, 0, nil)
 	if err == nil {
 		t.Fatal("a ring of 128 KiB was formatted on a disk with 100 KiB free")
 	}
@@ -648,7 +648,7 @@ func TestARingStartLeavesOnlyZerosPastItsEndAfterItsRewrite(t *testing.T) {
 	open := func() (*wal, []uint64) {
 		t.Helper()
 		var got []uint64
-		w, err := openWALRing(sysEnv{}, dir, stage, ring, 0, 0, func(r *walRecord) error {
+		w, err := openWALRing(dir, stage, ring, 0, 0, func(r *walRecord) error {
 			if r.kind == recEntry {
 				got = append(got, r.index)
 			}
@@ -734,7 +734,7 @@ func TestAnInterruptedFormatsSparesAreRoomForTheNext(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, ringMeta)); err != nil {
 		t.Fatal(err)
 	}
-	w, err := openWALRing(sysEnv{}, dir, 64<<10, ring, 0, 0, nil)
+	w, err := openWALRing(dir, 64<<10, ring, 0, 0, nil)
 	if err != nil {
 		t.Fatalf("a start after an interrupted format: %v", err)
 	}

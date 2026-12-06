@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -45,6 +46,17 @@ func newSysEnv(cfg *Config) (sysEnv, error) {
 	fdSys.CompareAndSwap(nil, &cfg.Sys)
 	return sysEnv{s: cfg.Sys, h: cfg.Hooks, sim: &simState{}}, nil
 }
+
+// sync syncs f, a file or a descriptor (fdFile). The simulator's build
+// never runs with --unsafe-no-fsync: it always syncs, so its durability
+// model holds (#1108).
+func (sysEnv) sync(f syncer) error { return f.Sync() }
+
+// syncsWrites: the simulator's log is always synced.
+func (sysEnv) syncsWrites() bool { return true }
+
+// warnUnsafe: the simulator never runs with --unsafe-no-fsync.
+func (sysEnv) warnUnsafe(*log.Logger) {}
 
 // envOf is the system for sys, a node's on the simulator's descriptors.
 func envOf(sys Sys) sysEnv { return sysEnv{s: sys} }

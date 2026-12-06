@@ -105,8 +105,11 @@ type wal struct {
 	// prom, once set, takes each sync's time: a write is durable when
 	// it returns, so it is etcd's WAL fsync and backend commit.
 	prom atomic.Pointer[metrics.Set]
-	dir  string
-	off  int64 // the log's end, where the next record goes
+	// fsyncs is whether a write's time is an fsync's, as its segment is
+	// O_DSYNC: not with --unsafe-no-fsync (sysEnv.syncsWrites, #1108).
+	fsyncs bool
+	dir    string
+	off    int64 // the log's end, where the next record goes
 
 	iov     [][]byte
 	hdrs    []byte
@@ -240,17 +243,19 @@ func segPath(dir string, k int64) string { return filepath.Join(dir, fmt.Sprintf
 // first that does not check; the log goes on after that one, and what lay
 // from it on is cut. from is where a checkpoint left the log, 0 for none;
 // the log before keep is removed, and from keep on it is kept to read.
-// stage is the size of the stage, a power of two (sizes.stage).
-func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALRing(sys, dir, stage, 0, keep, from, fn)
+// stage is the size of the stage, a power of two (sizes.stage). It and
+// openWALRing open the log with the system's defaults, which sync; the
+// node opens its own with its system (openWALRun).
+func openWAL(dir string, stage int, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALRing(dir, stage, 0, keep, from, fn)
 }
 
 // openWALRing is openWAL with a ring of ring bytes (logring.go), 0 for
 // none: a log with no segment formats it. A log formatted before keeps
 // its ring, and one made without a ring keeps none. Its ring's end is
 // checked to the ring's end.
-func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALRun(sys, dir, stage, ring, keep, from, 0, fn)
+func openWALRing(dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALRun(sysEnv{}, dir, stage, ring, keep, from, 0, fn)
 }
 
 // openWALRun is openWALRing for the node's start run (nextRun), which
@@ -318,7 +323,7 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	w := &wal{
 		sys: sys, dir: dir, kickFD: kick, wakeFD: wake, made: make(chan segment, 1),
 		stop: make(chan struct{}), madeDone: make(chan struct{}), helperDone: make(chan struct{}),
-		formatted: formatted, hole: -1,
+		formatted: formatted, hole: -1, fsyncs: sys.syncsWrites(),
 	}
 	if w.stage, err = mmapBytes(stage); err != nil {
 		return nil, err
@@ -561,7 +566,7 @@ func (w *wal) zeroFrom(path string, off int64) error {
 // past the end go with them.
 func (w *wal) syncSegments() error {
 	for k, fd := range w.rfds {
-		if err := sysFsync(fd); err != nil {
+		if err := w.sys.sync(fdFile(fd)); err != nil {
 			return fmt.Errorf("sync %s: %w", segPath(w.dir, w.rbase+int64(k)), err)
 		}
 	}
@@ -570,7 +575,7 @@ func (w *wal) syncSegments() error {
 		return err
 	}
 	defer func() { _ = sysClose(dfd) }()
-	if err := sysFsync(dfd); err != nil {
+	if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return fmt.Errorf("sync %s: %w", w.dir, err)
 	}
 	return nil
@@ -718,7 +723,7 @@ func (w *wal) takeSpare(dfd int, k int64) (segment, error) {
 	if planted.On("B05") {
 		// Planted: the segment takes records before its directory
 		// entry is synced, as makeSegment's.
-	} else if err := sysFsync(dfd); err != nil {
+	} else if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return segment{}, err
 	}
 	var sg segment
@@ -814,7 +819,7 @@ func (w *wal) makeSegment(dfd int, path string) (segment, error) {
 	if planted.On("B05") {
 		// Planted: the segment takes records before its directory
 		// entry is synced.
-	} else if err := sysFsync(dfd); err != nil {
+	} else if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return segment{}, err
 	}
 	var sg segment
@@ -837,7 +842,7 @@ func (w *wal) makeSegment(dfd int, path string) (segment, error) {
 	// system without fallocate leaves the segment to grow as before too.
 	if free, err := w.sys.freeSpace(w.dir); err == nil && free >= allocFree() {
 		if err := w.sys.allocate(sg.wfd, segSize); err == nil {
-			_ = sysFsync(sg.wfd)
+			_ = w.sys.sync(fdFile(sg.wfd))
 		}
 	}
 	if sg.rfd, err = w.sys.open(path, unix.O_RDONLY, 0); err != nil {
@@ -968,7 +973,9 @@ func (w *wal) writeLoop(flushed int64) error {
 		w.lastSyncNs.Store(int64(d))
 		if m := w.prom.Load(); m != nil {
 			m.WALWrite.Observe(d.Seconds())
-			m.WALFsync.Observe(d.Seconds())
+			if w.fsyncs {
+				m.WALFsync.Observe(d.Seconds())
+			}
 			m.BackendCommit.Observe(d.Seconds())
 			m.WALWriteBytes.Add(float64(target - flushed))
 		}

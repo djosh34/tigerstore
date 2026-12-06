@@ -23,7 +23,7 @@ import (
 func tornRing(t *testing.T, stage int) (dir string, start, end, markEnd, last int64) {
 	t.Helper()
 	dir = t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, stage, 32*segSize, 0, 0, nil)
+	w, err := openWALRing(dir, stage, 32*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestARingScanHoldsAChunkNotASegment(t *testing.T) {
 	segSize = 4 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRing(sysEnv{}, dir, 1<<20, 8*segSize, 0, 0, nil)
+	w, err := openWALRing(dir, 1<<20, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestASyncOfAFullStageCarriesItsMark(t *testing.T) {
 	segSize = 64 << 10
 	t.Cleanup(func() { segSize = was })
 	const stage = 64 << 10
-	w, err := openWALRing(sysEnv{}, t.TempDir(), stage, 8*segSize, 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), stage, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	// Run 2, an older binary's: it leaves the marked file as it was, and
 	// four full stages' syncs after record a leave out their marks.
 	markRoom, markFirst = 0, false
-	w, err = openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
+	w, err = openWALRing(dir, stage, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	})
 	dir := t.TempDir()
 	// The old binary's run: run 0 writes no marked file.
-	w, err := openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
+	w, err := openWALRing(dir, stage, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
