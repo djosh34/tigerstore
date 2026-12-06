@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/server/v3/embed"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/rafthttp"
@@ -387,44 +389,54 @@ func TestIdentityKeepsMembers(t *testing.T) {
 	}
 }
 
+// A fresh member saves its identity with the node's --unsafe-no-fsync,
+// whether it bootstraps a new cluster or joins one, so it syncs neither
+// the file nor the directory when it is set (#1113's review: Astra 1,
+// Opus 1, and the re-check's join case).
+func TestANewMembersIdentityTakesUnsafeNoFsync(t *testing.T) {
+	saved, asked := wlSaveIdentity, askMembers
+	t.Cleanup(func() { wlSaveIdentity, askMembers = saved, asked })
+	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
+	if err != nil {
+		t.Fatal(err)
+	}
+	askMembers = func(context.Context, peer.Config, []string) ([]*pb.Member, uint64, error) {
+		return []*pb.Member{{ID: 1, Name: "a", PeerURLs: []string{"https://h1:2380"}}, {ID: 2, Name: "b", PeerURLs: []string{"https://h2:2380"}}}, 7, nil
+	}
+	for _, state := range []string{"new", "existing"} {
+		for _, flag := range []bool{false, true} {
+			args := []string{"--data-dir", t.TempDir(), "--initial-cluster-state", state}
+			if flag {
+				args = append(args, "--unsafe-no-fsync")
+			}
+			c, err := parseArgs(t, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []bool
+			wlSaveIdentity = func(sys wl.Sys, dataDir string, id wl.Identity, unsafeNoFsync bool) error {
+				got = append(got, unsafeNoFsync)
+				return saved(sys, dataDir, id, unsafeNoFsync)
+			}
+			id, err := newIdentity(&c.ec, clusterSpec{members: ms, self: 1, token: "tok", key: "k"}, peer.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.first != (state == "new") {
+				t.Fatalf("--initial-cluster-state %s: the identity's first %v", state, id.first)
+			}
+			if len(got) != 1 || got[0] != flag {
+				t.Errorf("--initial-cluster-state %s, --unsafe-no-fsync %v: the identity was saved with %v; want once, with %v", state, flag, got, flag)
+			}
+		}
+	}
+}
+
 // TestJoinComesFromIdentity checks that whether a node joined is kept in
 // its identity and read from there on every start, whatever this start's
 // --initial-cluster-state says: a joiner restarted with "new" must not
 // repair a torn bootstrap with its own members, and a first member
 // restarted with "existing" must (#280).
-// A fresh member of a new cluster saves its identity with the node's
-// --unsafe-no-fsync, so it syncs neither the file nor the directory when
-// it is set (#1113's review: Astra 1, Opus 1).
-func TestANewMembersIdentityTakesUnsafeNoFsync(t *testing.T) {
-	was := wlSaveIdentity
-	t.Cleanup(func() { wlSaveIdentity = was })
-	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, flag := range []bool{false, true} {
-		args := []string{"--data-dir", t.TempDir()}
-		if flag {
-			args = append(args, "--unsafe-no-fsync")
-		}
-		c, err := parseArgs(t, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []bool
-		wlSaveIdentity = func(sys wl.Sys, dataDir string, id wl.Identity, unsafeNoFsync bool) error {
-			got = append(got, unsafeNoFsync)
-			return was(sys, dataDir, id, unsafeNoFsync)
-		}
-		if _, err := newIdentity(&c.ec, clusterSpec{members: ms, self: 0, token: "tok", key: "k"}, peer.Config{}); err != nil {
-			t.Fatal(err)
-		}
-		if len(got) != 1 || got[0] != flag {
-			t.Errorf("--unsafe-no-fsync %v: the identity was saved with %v; want once, with %v", flag, got, flag)
-		}
-	}
-}
-
 func TestJoinComesFromIdentity(t *testing.T) {
 	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
 	if err != nil {

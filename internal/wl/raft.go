@@ -447,7 +447,11 @@ func (n *node) fsyncDone() error {
 		// the runner's disk (cmd/benchreport, #747). The time is the
 		// helper's own on the disk: the loop may come late to this
 		// completion, and a fast sync must not look slow (#748).
-		n.logf("slow log sync: %v", d)
+		// With --unsafe-no-fsync the write synced nothing: it is a slow
+		// flush, not a slow sync (wal.fsyncs, #1108).
+		if n.wal.fsyncs {
+			n.logf("slow log sync: %v", d)
+		}
 		n.logf("slow log flush: %d bytes in %v", n.wal.lastBytes, d)
 	}
 	n.synced()

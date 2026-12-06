@@ -1740,9 +1740,15 @@ func (l *loop) logStats() {
 		r = 1
 	}
 	pw := l.lastWAL
-	l.logger.Printf("stats %.1fs: replies/s %.0f turns/s %.0f | per reply: turns %.3f reads %.3f writes %.3f walWrites %.3f fsyncs %.4f proposals %.3f readIndex %.3f peerMsgs %.3f walBytes %.1f | keys %d rev %d slab %d MB",
+	// A write of the log is an fsync only where its segment is O_DSYNC:
+	// with --unsafe-no-fsync it is a flush (wal.fsyncs, #1108).
+	syncs := "fsyncs"
+	if !l.n.wal.fsyncs {
+		syncs = "flushes"
+	}
+	l.logger.Printf("stats %.1fs: replies/s %.0f turns/s %.0f | per reply: turns %.3f reads %.3f writes %.3f walWrites %.3f %s %.4f proposals %.3f readIndex %.3f peerMsgs %.3f walBytes %.1f | keys %d rev %d slab %d MB",
 		secs, r/secs, float64(d.turns-p.turns)/secs, float64(d.turns-p.turns)/r, float64(d.reads-p.reads)/r, float64(d.writes-p.writes)/r,
-		float64(ws.writes-pw.writes)/r, float64(ws.syncs-pw.syncs)/r, float64(d.proposals-p.proposals)/r, float64(d.readIndex-p.readIndex)/r, float64(d.peerMsgs-p.peerMsgs)/r, float64(ws.bytes-pw.bytes)/r,
+		float64(ws.writes-pw.writes)/r, syncs, float64(ws.syncs-pw.syncs)/r, float64(d.proposals-p.proposals)/r, float64(d.readIndex-p.readIndex)/r, float64(d.peerMsgs-p.peerMsgs)/r, float64(ws.bytes-pw.bytes)/r,
 		l.n.st.nkeys, l.n.st.rev, l.n.st.slab.top>>20)
 	l.lastWAL = ws
 	st := l.n.st

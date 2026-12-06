@@ -183,7 +183,8 @@ func (e sysEnv) sync(f syncer) error {
 	return f.Sync()
 }
 
-// syncsMade is how many syncs sysEnv.sync made in the process.
+// syncsMade is how many syncs sysEnv.sync made in the process. It counts
+// every node's, so a test reads it only while no other node can sync.
 var syncsMade atomic.Int64
 
 // syncsWrites reports whether the log's writes are synced as they are

@@ -108,8 +108,9 @@ func TestUnsafeNoFsyncSavesTheIdentityWithoutSyncs(t *testing.T) {
 // system reads the flag: a sync made around the helper would still sync
 // under --unsafe-no-fsync (#1108's ruling: one guarded helper, and
 // nothing else checks the flag). It walks each declaration's syntax, so
-// a sync is placed by the function it is in, whether called or taken as
-// a method value (#1113's review: Astra 3, Opus 3).
+// a sync is placed by the function it is in, whether called, taken as a
+// method value, or made as a raw system call; a synced open is placed
+// the same way (#1113's review: Astra 3, Opus 3; the re-check's 3).
 func TestEverySyncGoesThroughTheHelper(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -118,10 +119,16 @@ func TestEverySyncGoesThroughTheHelper(t *testing.T) {
 	// The helper, fdFile, and the builds' own syncs: the only declarations
 	// that may name a sync.
 	syncers := map[string]bool{"(sysEnv).sync": true, "(fdFile).Sync": true, "sysFsync": true, "(*simFile).Sync": true}
-	// What may read the flag: its field, and the system.
+	syncNames := map[string]bool{
+		"Sync": true, "Fsync": true, "Fdatasync": true, "Syncfs": true, "SyncFileRange": true, "Msync": true,
+		"SYS_SYNC": true, "SYS_FSYNC": true, "SYS_FDATASYNC": true, "SYS_SYNCFS": true, "SYS_SYNC_FILE_RANGE": true, "SYS_MSYNC": true,
+	}
+	// A synced open: only the segments', which leaves it out with the flag.
+	syncedOpens := map[string]bool{"O_SYNC": true, "O_DSYNC": true}
+	// What may read the flag: the system, whose field it is.
 	flag := map[string]map[string]bool{
 		"noSync":        {"sys_os.go": true},
-		"UnsafeNoFsync": {"config.go": true, "sys_os.go": true},
+		"UnsafeNoFsync": {"sys_os.go": true},
 	}
 	fset := token.NewFileSet()
 	for _, f := range files {
@@ -134,14 +141,30 @@ func TestEverySyncGoesThroughTheHelper(t *testing.T) {
 		}
 		for _, decl := range file.Decls {
 			name := declName(decl)
+			// A parameter unsafeNoFsync may only be handed on, as a
+			// Config's UnsafeNoFsync, to the system that reads it.
+			passed := map[*ast.Ident]bool{}
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				for _, p := range fn.Type.Params.List {
+					for _, id := range p.Names {
+						passed[id] = true
+					}
+				}
+			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch x := n.(type) {
-				case *ast.SelectorExpr:
-					switch x.Sel.Name {
-					case "Sync", "Fsync", "Fdatasync":
-						if !syncers[name] {
-							t.Errorf("%s: %s names %s, around sysEnv.sync", fset.Position(x.Pos()), name, x.Sel.Name)
+				case *ast.KeyValueExpr:
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "UnsafeNoFsync" {
+						if v, ok := x.Value.(*ast.Ident); ok {
+							passed[v] = true
 						}
+					}
+				case *ast.SelectorExpr:
+					if syncNames[x.Sel.Name] && !syncers[name] {
+						t.Errorf("%s: %s names %s, around sysEnv.sync", fset.Position(x.Pos()), name, x.Sel.Name)
+					}
+					if syncedOpens[x.Sel.Name] && name != "(sysEnv).openDirect" {
+						t.Errorf("%s: %s opens with %s, around sysEnv.openDirect", fset.Position(x.Pos()), name, x.Sel.Name)
 					}
 					if files, ok := flag[x.Sel.Name]; ok && !files[f] {
 						t.Errorf("%s: %s reads %s, which only the system reads", fset.Position(x.Pos()), name, x.Sel.Name)
@@ -149,6 +172,9 @@ func TestEverySyncGoesThroughTheHelper(t *testing.T) {
 				case *ast.Ident:
 					if x.Name == "sysFsync" && !syncers[name] {
 						t.Errorf("%s: %s calls sysFsync, around sysEnv.sync", fset.Position(x.Pos()), name)
+					}
+					if x.Name == "unsafeNoFsync" && !passed[x] {
+						t.Errorf("%s: %s reads unsafeNoFsync, which only the system reads", fset.Position(x.Pos()), name)
 					}
 				}
 				return true
@@ -225,10 +251,33 @@ func TestAnUnsafeNoFsyncNodeLogsAndTimesNoFsync(t *testing.T) {
 			if (fsyncs == 0) != noSync {
 				t.Errorf("--unsafe-no-fsync %v: %d fsyncs timed for %d log writes", noSync, fsyncs, writes)
 			}
+			// A slow write is logged as a slow sync only where it synced,
+			// and the stats line names its writes' syncs as what they are
+			// (#1113's re-check: 1).
+			testLogWriteDelay.Store(int64(1100 * time.Millisecond))
+			t.Cleanup(func() { testLogWriteDelay.Store(0) })
+			if _, err := c.Put(ctx, "/k/slow", "v"); err != nil {
+				t.Fatal(err)
+			}
+			testLogWriteDelay.Store(0)
+			if !onLoop(l, l.logStats) {
+				t.Fatal("the node's loop ran nothing posted")
+			}
 			mu.Lock()
 			defer mu.Unlock()
-			if logged := strings.Contains(out.String(), "fsync disabled (--unsafe-no-fsync)"); logged != noSync {
+			logs := out.String()
+			if logged := strings.Contains(logs, "fsync disabled (--unsafe-no-fsync)"); logged != noSync {
 				t.Errorf("--unsafe-no-fsync %v: the warning logged %v", noSync, logged)
+			}
+			if !strings.Contains(logs, "slow log flush: ") {
+				t.Errorf("--unsafe-no-fsync %v: a write of 1.1 s logged no slow flush", noSync)
+			}
+			if logged := strings.Contains(logs, "slow log sync: "); logged == noSync {
+				t.Errorf("--unsafe-no-fsync %v: a write of 1.1 s logged a slow sync %v; want %v", noSync, logged, !noSync)
+			}
+			label := map[bool]string{false: " fsyncs ", true: " flushes "}[noSync]
+			if !strings.Contains(logs, "walWrites ") || !strings.Contains(logs, label) {
+				t.Errorf("--unsafe-no-fsync %v: the stats line names no%q", noSync, label)
 			}
 		})
 	}

@@ -78,7 +78,7 @@ func newIdentity(ec *embed.Config, cluster clusterSpec, pcfg peer.Config) (ident
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), joinTimeout)
 	defer cancel()
-	ms, clusterID, err := remoteMembers(ctx, pcfg, addrs)
+	ms, clusterID, err := askMembers(ctx, pcfg, addrs)
 	if err != nil {
 		return identity{}, err
 	}
@@ -123,6 +123,9 @@ func saveIdentity(dataDir string, id identity, unsafeNoFsync bool) error {
 
 // wlSaveIdentity is wl.SaveIdentity, which a test watches.
 var wlSaveIdentity = wl.SaveIdentity
+
+// askMembers is remoteMembers, which a test answers for a joiner.
+var askMembers = remoteMembers
 
 // initialMembers are the members of --initial-cluster with the Raft IDs
 // of their places.
