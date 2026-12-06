@@ -469,6 +469,15 @@ func wlFlippable(recs []wl.Record) int {
 	return pick
 }
 
+// wlFenceable reports whether wl disk d's log, read from ptr, durably
+// holds a record flipWLRecord may flip: two records or more, one of them
+// before what a sync's mark claims (wlFlippable). FenceAt checks it before
+// it crashes a node after the clients' stop (#1109).
+func wlFenceable(d *simfs.Disk, ptr wl.Pointer) bool {
+	recs := wl.Records(func(k int64) []byte { return d.DurableBytes(wlSegment(k)) }, ptr.LogFrom)
+	return len(recs) >= 2 && wlFlippable(recs) > 0
+}
+
 // logBytes returns a copy of the n bytes of a wl log at offset off.
 func logBytes(seg func(k int64) []byte, off, n int64) []byte {
 	out := make([]byte, 0, n)

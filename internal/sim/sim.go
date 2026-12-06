@@ -267,6 +267,9 @@ type Config struct {
 	// formed first: TestSeeds' runs, whose rule over a set needs fenced
 	// nodes.
 	flipRecords bool
+	// fenceTest, a test's, injects failures of FenceAt's tries after the
+	// clients' stop (#1109, #1115's review).
+	fenceTest fenceTest
 }
 
 // Wave is a change of the faults' rates (Config.Waves).
@@ -743,6 +746,13 @@ type Sim struct {
 	// can elect no leader at its end (lostQuorum), 0 while a quorum
 	// stays. lastFenceAt is when a node was last fenced for good.
 	quorumLostAt, lastFenceAt int64
+	// fenceMissed and fenceFlipsFailed are how many of a test's misses
+	// and failed flips FenceAt made (Config.fenceTest), fenceTries how
+	// many times it tried, and fenceCrashesAtPass the run's crashes when
+	// a try's check first found a record to flip after the clients' stop,
+	// -1 before.
+	fenceMissed, fenceFlipsFailed, fenceTries int
+	fenceCrashesAtPass                        int
 	// lagged is LagAtEnd's follower, whose links are down until the end.
 	lagged *node
 	// downFor is how long HoldDown keeps its follower down.
@@ -1301,19 +1311,20 @@ func newSimFrom(cfg Config, from *Sim) (*Sim, error) {
 		}
 	}
 	s := &Sim{
-		cfg:        cfg,
-		rng:        rand.New(rand.NewPCG(cfg.Seed, 0x7469676572)),
-		t0:         time.Now(),
-		end:        make(chan struct{}),
-		expiredAt:  map[int64]int64{},
-		revokedAt:  map[int64]int64{},
-		log:        &entryLog{},
-		ckpts:      map[uint64]ckptRec{},
-		servedRoot: map[uint64]uint64{},
-		healAt:     cfg.Duration,
-		stopAt:     cfg.Duration + cfg.Heal,
-		os:         wlOS,
-		membership: membershipWork{voters: cfg.voters()},
+		cfg:                cfg,
+		rng:                rand.New(rand.NewPCG(cfg.Seed, 0x7469676572)),
+		t0:                 time.Now(),
+		end:                make(chan struct{}),
+		expiredAt:          map[int64]int64{},
+		revokedAt:          map[int64]int64{},
+		log:                &entryLog{},
+		ckpts:              map[uint64]ckptRec{},
+		servedRoot:         map[uint64]uint64{},
+		healAt:             cfg.Duration,
+		fenceCrashesAtPass: -1,
+		stopAt:             cfg.Duration + cfg.Heal,
+		os:                 wlOS,
+		membership:         membershipWork{voters: cfg.voters()},
 	}
 	s.setUncached()
 	var err error
@@ -1704,38 +1715,86 @@ func (s *Sim) schedule() {
 // fenceFollower is FenceAt: it crashes a follower that is up and flips a
 // bit of a synced record of its log, which its next start refuses, so
 // that the node is fenced for good (wlNode's start). A run that has a
-// node corrupted or fenced already needs no other.
+// node corrupted or fenced already needs no other. LagAtEnd's follower,
+// held back with its links down until the end, counts as one the cluster
+// lost: it is never taken, fenced it could not catch up as that checks,
+// and another is taken only if the cluster can lose it too. In three
+// nodes a fence after it left no quorum, which failed the run on a watch
+// that could not catch up (#1115's review).
 func (s *Sim) fenceFollower() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.count(func(m *node) bool { return m.damaged() || m.fenced }) > 0 {
 		return
 	}
+	// After the clients' stop, a try must leave its fence time to end
+	// before the run does: the node starts again up to a second after the
+	// flip, and only its start refuses the disk. A fence the end cut short
+	// left a node down and not fenced, which the end's checks fail
+	// (#1115's review).
+	late := s.now() >= s.stopAt
+	if late && s.now()+fenceRoom >= s.endAt {
+		s.fail("FenceAt: no follower fenced by %d ms, %d ms before the run's end at %d ms, short of the %d ms a fence needs to end", s.now()/Millisecond, (s.endAt-s.now())/Millisecond, s.endAt/Millisecond, fenceRoom/Millisecond)
+		return
+	}
+	s.fenceTries++
 	lead := s.leaderIdx()
+	missed, down := false, false
 	for _, n := range s.nodes {
-		if n.proc == nil || n.out() || n.idx == lead {
+		if n.out() || n.idx == lead || n == s.lagged {
+			continue
+		}
+		if n.proc == nil {
+			down = true
 			continue
 		}
 		// As the faults' damage (corruptDisk): the other nodes that may
 		// be damaged, as by a torn crash image, which a node keeps for
 		// the run, stay within what the cluster can lose with this one.
-		if s.count(func(m *node) bool { return m != n && m.mayBeDamaged() }) >= s.spare() {
+		if s.count(func(m *node) bool { return m != n && (m.mayBeDamaged() || m == s.lagged) }) >= s.spare() {
 			continue
+		}
+		if late && !s.fenceable(n, !missed) {
+			// After the clients' stop, a node whose log holds no record a
+			// sync's mark claims yet is left up: it syncs a mark with its
+			// next write, or alone once idle (wl's markIdle). Crashed, it
+			// would come back only to be crashed again before that, while
+			// every crash draws a crash image (#1109). The log is read
+			// under the lock, which every disk's calls take (disk.call).
+			// The next follower may hold one; if none does, the fence is
+			// tried 100 ms later (#1115's re-check).
+			s.tracef("node %d: no record a mark claims to damage to fence it yet, left up", n.id)
+			missed = true
+			continue
+		}
+		if late && s.fenceCrashesAtPass < 0 {
+			s.fenceCrashesAtPass = s.stats.Crashes
 		}
 		n.why = "the run damaged its log to fence it"
 		s.crash(n)
-		if !s.flipWLRecord(n) {
-			// The log holds no record a sync's mark claims yet, as right
-			// after a sync with no mark past the checkpoint's offset:
-			// damage there reads as the torn last sync (wlClaimed). The
-			// node starts again and the fence is tried 100 ms later, while
-			// the clients run (#1074's Opus re-check).
-			if s.now() >= s.stopAt {
-				s.fail("FenceAt: node %d's log held no record a sync's mark claims to damage by the clients' stop at %d ms", n.id, s.stopAt/Millisecond)
-				return
-			}
+		if flipped, injected := s.flipFenced(n); !flipped {
+			// The log holds no record a sync's mark claims, as right after
+			// a sync with no mark past the checkpoint's offset: damage
+			// there reads as the torn last sync (wlClaimed). After the
+			// clients' stop the check found one before the crash, but the
+			// crash may keep an unsynced rename, of the checkpoint's
+			// pointer, whose offset passes it, or of a ring's segment
+			// (simfs's crash). Or, though it does, the flip drawn would
+			// leave a sector part all zeros, which wl reads as a torn write
+			// (zeroSector). The node starts again and the fence is tried
+			// 100 ms later (#1074's Opus re-check), after the clients'
+			// stop too, until the try that must leave room for the run's
+			// end (#1109).
 			s.tracef("node %d: no record a mark claims to damage to fence it yet", n.id)
-			s.restartLater(n, 1)
+			restart := int64(1)
+			if injected {
+				// A test's failed flip leaves the crash image torn and
+				// starts the node after the next try, as under the race
+				// detector the start's wait, up to a tick, may come after
+				// it (fenceTest.flipFails, #1115's re-check).
+				n.tornCrash, restart = true, 150*Millisecond
+			}
+			s.restartLater(n, restart)
 			s.after(100*Millisecond, s.fenceFollower)
 			return
 		}
@@ -1746,13 +1805,65 @@ func (s *Sim) fenceFollower() {
 		return
 	}
 	// Every follower is down, as after crashes during recovery, or the
-	// others may be damaged: one is fenced when it can be, if before the
-	// heal.
-	if s.now() < s.healAt {
+	// others may be damaged or held back: one is fenced when it can be, if
+	// before the heal. After the clients' stop, a follower that missed, or
+	// one down that starts again, as after a flip that failed, may be
+	// fenced at a later try, until the room for the run's end runs out: a
+	// restart that came after the next try, under the race detector, and
+	// a torn crash image that kept the other follower, failed the run at
+	// once (#1115's re-check).
+	if s.now() < s.healAt || late && (missed || down) {
 		s.after(100*Millisecond, s.fenceFollower)
 		return
 	}
-	s.fail("FenceAt: no follower up to fence from %d ms to the heal at %d ms", s.cfg.FenceAt/Millisecond, s.healAt/Millisecond)
+	s.fail("FenceAt: no follower up that the cluster can lose to fence, from %d ms to %d ms (the heal at %d ms)", s.cfg.FenceAt/Millisecond, s.now()/Millisecond, s.healAt/Millisecond)
+}
+
+// fenceRoom is how long before the run's end FenceAt's last try after the
+// clients' stop comes: the restart after the flip, up to a second, and
+// the start that refuses the disk.
+const fenceRoom = 2 * Second
+
+// fenceTest is a test's injected failures of FenceAt's tries after the
+// clients' stop (Config.fenceTest), as a seed under the race detector may
+// meet them (#1109, #1115's review).
+type fenceTest struct {
+	// misses is how many checks before a crash find no record a sync's
+	// mark claims, whatever the log holds (fenceable).
+	misses int
+	// missFirst has each try's first follower's check find none.
+	missFirst bool
+	// flipFails is how many flips after a check that found one fail, as
+	// a kept rename can make them: each leaves the node's crash image
+	// torn and its restart after the next try.
+	flipFails int
+}
+
+// fenceable reports whether wl node n's log durably holds a record
+// flipWLRecord may flip once n crashes (wlFenceable), but for a test's
+// misses (fenceTest), which find none; first is whether n is the first
+// follower the try checks. The lock is held.
+func (s *Sim) fenceable(n *node, first bool) bool {
+	if first && s.cfg.fenceTest.missFirst || s.fenceMissed < s.cfg.fenceTest.misses {
+		s.fenceMissed++
+		return false
+	}
+	ptr, err := wlPointer(n.disk)
+	if err != nil {
+		return false
+	}
+	return wlFenceable(n.disk, ptr)
+}
+
+// flipFenced is flipWLRecord for FenceAt, but for a test's failed flips
+// after the clients' stop (fenceTest.flipFails), which it reports as
+// injected. The lock is held.
+func (s *Sim) flipFenced(n *node) (flipped, injected bool) {
+	if s.now() >= s.stopAt && s.fenceFlipsFailed < s.cfg.fenceTest.flipFails {
+		s.fenceFlipsFailed++
+		return false, true
+	}
+	return s.flipWLRecord(n), false
 }
 
 // lagAtEndKey is the key of LagAtEnd's own write, which no client uses.

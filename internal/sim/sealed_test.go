@@ -124,6 +124,11 @@ func TestDamageGoesOnlyWhereAMarkClaims(t *testing.T) {
 		if got := wlFlippable(recs); got != 0 {
 			t.Errorf("a log whose records past the checkpoint's offset no mark claims: %d of them may be flipped, want none (#1074's Astra review)", got)
 		}
+		// FenceAt's try after the clients' stop leaves such a node up
+		// (#1109).
+		if wlFenceable(d, ptr) {
+			t.Error("a log whose records past the checkpoint's offset no mark claims: FenceAt finds one to flip, want none (#1109)")
+		}
 	})
 
 	t.Run("a mark that claims part of the log", func(t *testing.T) {
@@ -143,6 +148,9 @@ func TestDamageGoesOnlyWhereAMarkClaims(t *testing.T) {
 		}
 		if got := wlFlippable(records(d)); got != 20 {
 			t.Errorf("a mark claims the 20 records before it: %d may be flipped, want 20", got)
+		}
+		if !wlFenceable(d, ptr) {
+			t.Error("a mark claims the 20 records before it: FenceAt finds none to flip (#1109)")
 		}
 	})
 }
