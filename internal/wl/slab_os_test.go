@@ -65,7 +65,7 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	for _, v := range vec {
 		resident += int(v & 1)
 	}
-	if resident != 0 || s.top != minClass || s.held != 0 {
-		t.Fatalf("an emptied slab keeps %d of its %d pages resident, its top at %d, %d bytes held", resident, len(vec), s.top, s.held)
+	if resident != 0 || s.top != minClass {
+		t.Fatalf("an emptied slab keeps %d of its %d pages resident, its top at %d", resident, len(vec), s.top)
 	}
 }

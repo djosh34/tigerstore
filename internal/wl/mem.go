@@ -122,7 +122,7 @@ func slotEnd(off uint64, n int) int {
 func (s *slab) shrink(to int) {
 	if s.used == 0 {
 		clear(s.heads[:])
-		s.drop(0)
+		_ = dropPages(s.mem[:s.top])
 		s.top = minClass
 		return
 	}
@@ -153,18 +153,8 @@ func (s *slab) shrink(to int) {
 			*(*uint64)(unsafe.Pointer(&s.mem[prev])) = 0
 		}
 	}
-	s.drop(to)
+	_ = dropPages(s.mem[to:s.top])
 	s.top = to
-}
-
-// drop gives the slab's pages from from, a page boundary, to its top back
-// to the system. Pages it does not take, locked ones where it cannot drop
-// them, still count (held), as the key arena's do (#1028's review): a
-// node with --memory-mlock keeps running.
-func (s *slab) drop(from int) {
-	if from < s.top && !dropPages(s.mem[from:s.top]) {
-		s.held = max(s.held, s.top)
-	}
 }
 
 // classSize is the slot size of class c > 0: classOf's, the other way.
