@@ -107,7 +107,7 @@ func newConfig(stderr io.Writer) *config {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, usage) } //nolint:errcheck // usage goes to the terminal
 	c.ec.AddFlags(fs)
-	fs.Lookup("memory-mlock").Usage = "Enable to lock the node's pages in memory, each as it is first touched. The limit on locked memory (ulimit -l) must cover the process's whole size, every reservation it maps, about 69 GiB at a 3 GiB budget, or the node needs CAP_IPC_LOCK; a locked node's slab keeps 48 GiB, so at most 24 GiB of records stay in memory, whatever --memory-budget-bytes"
+	fs.Lookup("memory-mlock").Usage = "Enable to lock the node's pages in memory, each as it is first touched. The limit on locked memory (ulimit -l) must cover the process's whole size, every reservation it maps, about 69 GiB at a 3 GiB budget, or the node needs CAP_IPC_LOCK"
 	c.defaultCluster = c.ec.InitialCluster
 	fs.StringVar(&c.configFile, "config-file", "", "Path to the server configuration file. Note that if a configuration file is provided, other command line flags and environment variables will be ignored.")
 	fs.Var(c.fallback, "discovery-fallback", fmt.Sprintf("Valid values include %q", c.fallback.Valids()))

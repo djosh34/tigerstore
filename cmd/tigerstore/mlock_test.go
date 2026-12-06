@@ -123,8 +123,19 @@ func TestStartLocksWithMlockFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var start *ast.FuncDecl
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "start" && fn.Recv == nil {
+			start = fn
+		}
+	}
+	if start == nil {
+		t.Fatal("main.go has no func start")
+	}
 	var calls, flagged int
-	ast.Inspect(f, func(n ast.Node) bool {
+	// In start itself, where --memory-mlock locks: a call elsewhere, as in
+	// a helper start does not call, locks nothing (#962's second re-check).
+	ast.Inspect(start.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
@@ -140,6 +151,6 @@ func TestStartLocksWithMlockFlags(t *testing.T) {
 		return true
 	})
 	if calls == 0 || flagged != calls {
-		t.Fatalf("main.go calls Mlockall %d times, %d of them with mlockFlags; want every call with it", calls, flagged)
+		t.Fatalf("start calls Mlockall %d times, %d of them with mlockFlags; want every call with it", calls, flagged)
 	}
 }

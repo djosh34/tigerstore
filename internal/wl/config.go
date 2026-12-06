@@ -59,12 +59,7 @@ type Config struct {
 	// that bootstraps the cluster, is refused (leastBudget,
 	// startFollowers).
 	MemoryBudget int64
-	// MemoryMlock is set when the node's pages are locked in memory
-	// (--memory-mlock, which the command applies): the kernel counts every
-	// reservation against the limit on locked memory, so the store's slab
-	// keeps a fixed size whatever the budget (slabFor).
-	MemoryMlock bool
-	Logger      *log.Logger
+	Logger       *log.Logger
 	// TraceLargePuts logs the local receive/propose/commit/apply/reply
 	// timeline of Put and Txn messages >=1 MiB. Off by default; intended
 	// for difftest diagnostics, including requests refused before apply.

@@ -3,16 +3,10 @@
 package wl
 
 import (
-	"bytes"
-	"context"
 	"fmt"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -20,28 +14,6 @@ import (
 	pb "go.etcd.io/raft/v3/raftpb"
 	"golang.org/x/sys/unix"
 )
-
-// A budget past 24 GiB reserves a slab of twice its size, so the store
-// keeps records up to the budget's limit, not up to half a slab of a
-// fixed 48 GiB: a budget of 64 GiB kept at most 24 GiB of records (#778).
-// The limit leaves the slab's slack out (slabSlack, #1036).
-func TestALargeBudgetKeepsRecordsPastHalfTheFixedSlab(t *testing.T) {
-	for _, budget := range []int64{1 << 30, 32 << 30, 64 << 30, 128 << 30} {
-		st, err := newStoreFor(budget, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		st.setBudget(budget, 0)
-		want := st.budget - st.goNeed() - (st.outside() - int64(st.slab.top)) - slabSlack(st.budget)
-		t.Logf("budget %d GiB: a slab of %d GiB, a limit of %d MiB", budget>>30, len(st.slab.mem)>>30, st.limit>>20)
-		if st.limit != want {
-			t.Errorf("budget %d GiB: the records' limit is %d MiB, half a slab of %d GiB, not the %d MiB the budget leaves them", budget>>30, st.limit>>20, len(st.slab.mem)>>30, want>>20)
-		}
-		if err := st.close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
 
 // A slab that lets go of every record gives every page it held back to
 // the system, a step a turn, as its top comes down to its bottom (#962's
@@ -96,8 +68,10 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	if r := residentPages(t, s.mem[pageSize:top]); r != 0 || s.held != 0 {
 		t.Fatalf("an emptied slab keeps %d of its %d pages past its first resident, %d bytes held", r, top/pageSize-1, s.held)
 	}
-	// A trim that left pages held, and a slot the top grew to over them:
-	// the steps give back only what lies past the new top.
+	// A trim that left pages held, a small slot that leaves the top inside
+	// a page, and a slot the top grew to over them: the steps give back
+	// only what lies past the page the new top is in (#962's second
+	// re-check: a top on a page caught no step rounded down).
 	s2, err := newSlab(64 << 20)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +94,16 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	}
 	to := (slotEnd(keep, 1<<20) + pageSize - 1) &^ (pageSize - 1)
 	s2.shrink(to)
+	small, err := s2.alloc(100)
+	if err != nil || s2.top%pageSize == 0 {
+		t.Fatalf("a small slot after the trim at %d (%v) leaves the top at %d, on a page", small, err, s2.top)
+	}
+	copy(s2.mem[small:small+100], strings.Repeat("s", 100))
+	for s2.giveBack(slabDropStep) > 0 {
+	}
+	if got := string(s2.mem[small : small+100]); got != strings.Repeat("s", 100) {
+		t.Fatalf("the small slot in the top's page reads %q after the pages went back", got[:8])
+	}
 	grown, err := s2.alloc(4 << 20)
 	if err != nil || slotEnd(grown, 4<<20) <= to {
 		t.Fatalf("a slot after the trim at %d (%v) is not past the trim's point %d", grown, err, to)
@@ -181,8 +165,8 @@ func TestAnEmptiedSlabGivesItsPagesBackInSteps(t *testing.T) {
 		given := s.giveBack(slabDropStep)
 		took := time.Since(start)
 		steps++
-		// The page the top lies in stays.
-		gave := held - max(s.held, (s.top+pageSize-1)&^(pageSize-1))
+		// The page the top lies in stays; the system takes whole pages.
+		gave := (held+pageSize-1)&^(pageSize-1) - max(s.held, (s.top+pageSize-1)&^(pageSize-1))
 		more := s.giving()
 		if given != gave && (given != 0 || gave > pageSize) {
 			t.Fatalf("step %d reports %d bytes given back, but %d went", steps, given, gave)
@@ -232,99 +216,6 @@ func TestARefusedDropStaysCounted(t *testing.T) {
 	}
 	if st.slab.resident() != top || st.outside() != before {
 		t.Fatalf("after a refused drop the slab counts %d bytes, the store %d outside its heap, want %d and %d as before", st.slab.resident(), st.outside(), top, before)
-	}
-}
-
-// A store whose doubled slab the system refuses, as under an address-space
-// limit (ulimit -v), takes the largest of its halves it maps, down to the
-// fixed 48 GiB: a node at a 64 GiB budget under a 96 GiB limit failed at
-// its start, where it ran before the slab was doubled (#962's review).
-func TestARefusedSlabTakesASmallerOne(t *testing.T) {
-	mapped := mapSlab
-	mapSlab = func(n int) (*slab, error) {
-		if n > 64<<30 {
-			return nil, fmt.Errorf("mmap %d bytes: %w", n, unix.ENOMEM)
-		}
-		return mapped(n)
-	}
-	t.Cleanup(func() { mapSlab = mapped })
-	st, err := newStoreFor(128<<30, false)
-	if err != nil {
-		t.Fatalf("a store of a 128 GiB budget, its 256 GiB slab refused: %v", err)
-	}
-	t.Cleanup(func() { _ = st.close() })
-	st.setBudget(128<<30, 0)
-	if len(st.slab.mem) != 64<<30 || st.limit > int64(len(st.slab.mem))/2 {
-		t.Fatalf("its slab is %d GiB, its records' limit %d MiB, want 64 GiB and at most half", len(st.slab.mem)>>30, st.limit>>20)
-	}
-}
-
-// A node's store sizes its slab from its budget, at its start and when it
-// installs a snapshot, but for a node whose pages are locked
-// (--memory-mlock), which keeps the fixed 48 GiB: the kernel counts each
-// locked reservation whole against the limit on locked memory (#962's
-// ruling on its review's finding 1).
-func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
-	const budget = 32 << 30
-	for _, locked := range []bool{false, true} {
-		want := map[bool]int{false: 64 << 30, true: slabBytes}[locked]
-		t.Run(fmt.Sprintf("locked %v", locked), func(t *testing.T) {
-			// At the start.
-			loopOf := watchLoops(t)
-			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-				tc.config = func(c *Config) { c.MemoryBudget, c.MemoryMlock = budget, locked }
-			})
-			// A node that served a read has set its loop up: the loop is
-			// told to the test before its eventfd, and a post to it before
-			// that raced with its start (#962's CI).
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			c := tc.rawClient(t, tc.endpoints[0])
-			for {
-				if _, err := c.Get(ctx, "/k"); err == nil {
-					break
-				} else if ctx.Err() != nil {
-					t.Fatalf("the node serves no read 30 s after its start: %v", err)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			l := loopOf(tc.ids[0])
-			var got int
-			if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
-				t.Fatal("the node's loop ran nothing posted")
-			}
-			if got != want {
-				t.Errorf("at its start, a node of a 32 GiB budget, locked %v, has a slab of %d GiB, want %d", locked, got>>30, want>>30)
-			}
-			// At an install.
-			n, nl := ckptNode(t)
-			t.Cleanup(func() { _ = n.st.close() })
-			putValue(t, n.st, nl, "/snap/k", "v")
-			writeCkptAt(t, n, 7)
-			b, err := os.ReadFile(filepath.Join(n.ckptDir, ckptName(7)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			recv := filepath.Join(t.TempDir(), "received")
-			if err := os.WriteFile(recv, b, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			m, _ := ckptNode(t)
-			if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(m.wal.close)
-			m.st.setBudget(budget, 0)
-			m.st.locked = locked
-			sn := &pb.Snapshot{Data: []byte(recv), Metadata: &pb.SnapshotMetadata{Index: new(uint64(9)), Term: new(uint64(1)), ConfState: m.confState}}
-			if err := m.installSnapshot(sn); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = m.st.close() })
-			if got := len(m.st.slab.mem); got != want || m.st.locked != locked {
-				t.Errorf("after an install, a node of a 32 GiB budget, locked %v, has a slab of %d GiB (locked %v), want %d", locked, got>>30, m.st.locked, want>>30)
-			}
-		})
 	}
 }
 
@@ -437,167 +328,26 @@ func TestASlabGivesBackAStepATurn(t *testing.T) {
 	}
 }
 
-// A budget past 64 TiB asks for the whole address space for its slab,
-// which the system then refuses down to what it maps: the doubling wrapped
-// past 2^62 and gave the fixed 48 GiB (#962's re-check).
-func TestAHugeBudgetsSlabDoesNotWrap(t *testing.T) {
-	for _, budget := range []int64{1<<62 + 1, 1<<63 - 1} {
-		if got := slabFor(budget, false); got != 128<<40 {
-			t.Errorf("a budget of %d asks a slab of %d GiB, want 128 TiB", budget, got>>30)
-		}
-	}
-}
-
-// rlimitChild names the child process of TestAStoreUnderAnAddressLimitStarts.
-const rlimitChild = "TIGERSTORE_RLIMIT_AS_CHILD"
-
-// A node's store under an address-space limit (ulimit -v) starts, with
-// the fixed slab, and leaves room for the rings and the stage the start
-// maps after it (#962's re-check). 81 GiB past the process's size: the
-// doubled 64 GiB slab of a 32 GiB budget fit, mapped before the history,
-// and the history's mapping failed the start. 64 MiB past the whole store
-// with the doubled slab, 84,488 MiB: the store fit, and the rings did not.
-// A child takes the limits, which apply to the whole process.
-func TestAStoreUnderAnAddressLimitStarts(t *testing.T) {
-	if raceOn {
-		t.Skip("the race detector's shadow memory takes terabytes of address space, past any such limit")
-	}
-	if os.Getenv(rlimitChild) != "" {
-		rlimitChildRun(t)
-		return
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestAStoreUnderAnAddressLimitStarts$", "-test.v")
-	cmd.Env = append(os.Environ(), rlimitChild+"=1")
-	out, err := cmd.CombinedOutput()
-	starts := 0
-	for l := range strings.SplitSeq(string(out), "\n") {
-		if strings.Contains(l, "address limit:") {
-			t.Log(strings.TrimSpace(l))
-		}
-		if strings.Contains(l, "address limit:") && strings.Contains(l, "a store with a slab of") {
-			starts++
-		}
-	}
-	if err != nil {
-		t.Fatalf("the child under the address-space limit: %v\n%s", err, out)
-	}
-	// The race build is the only skip: a child that ran no test, or
-	// skipped, says nothing of the limits (#962's ruling on this test's CI
-	// evidence).
-	if starts != 2 {
-		t.Fatalf("the child under the address-space limit started %d stores of 2\n%s", starts, out)
-	}
-}
-
-// rlimitChildRun takes an address-space limit of 81 GiB past the process's
-// size and makes a store for a 32 GiB budget, and the start's rings.
-func rlimitChildRun(t *testing.T) {
-	b, err := os.ReadFile("/proc/self/status")
+// A step's give-back counts the whole pages the system takes: madvise
+// rounds the end of a range up to a page, and a held extent that ended
+// inside one gave back more than the turn's step counted (#962's second
+// re-check).
+func TestAGiveBackCountsWholePages(t *testing.T) {
+	s, err := newSlab(64 << 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var size uint64
-	for l := range strings.SplitSeq(string(b), "\n") {
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "VmSize:" {
-			kb, err := strconv.ParseUint(f[1], 10, 64)
-			if err != nil {
-				t.Fatal(err)
-			}
-			size = kb << 10
-		}
-	}
-	if size == 0 {
-		t.Fatal("no VmSize in /proc/self/status")
-	}
-	var lim unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_AS, &lim); err != nil {
-		t.Fatal(err)
-	}
-	const budget = 32 << 30
-	for _, past := range []uint64{81 << 30, 84488<<20 + 64<<20} {
-		lim.Cur = size + past
-		if err := unix.Setrlimit(unix.RLIMIT_AS, &lim); err != nil {
-			t.Fatal(err)
-		}
-		st, err := newStoreFor(budget, false)
-		if err != nil {
-			t.Fatalf("address limit: a store of a 32 GiB budget, %d MiB past %d MiB: %v", past>>20, size>>20, err)
-		}
-		rings, err := mmapBytes(int(sizeFor(budget).mapped()))
-		if err != nil {
-			t.Fatalf("address limit: %d MiB past %d MiB: the start's rings and stage after a store with a slab of %d GiB: %v", past>>20, size>>20, len(st.slab.mem)>>30, err)
-		}
-		_ = unixMunmap(rings)
-		t.Logf("address limit: %d MiB past %d MiB: a store with a slab of %d GiB, and the start's %d MiB of rings", past>>20, size>>20, len(st.slab.mem)>>30, sizeFor(budget).mapped()>>20)
-		if err := st.close(); err != nil {
-			t.Fatal(err)
-		}
+	t.Cleanup(func() { _ = unixMunmap(s.mem) })
+	s.top, s.held = minClass, 10*pageSize+100
+	if gave := s.giveBack(slabDropStep); gave != 10*pageSize {
+		t.Fatalf("giving back pages 1 to 10 of a held extent ending 100 bytes into page 10 counted %d bytes, want %d", gave, 10*pageSize)
 	}
 }
 
-// logShell is a shell that keeps what the node logs, and does nothing else
-// an install asks of it.
-type logShell struct {
-	shell
-	mu  sync.Mutex
-	out bytes.Buffer
-}
-
-func (s *logShell) logf(format string, args ...any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fmt.Fprintf(&s.out, format+"\n", args...)
-}
-
-func (s *logShell) membersChanged() {}
-
-// A node whose slab the system maps smaller than its budget asks logs it,
-// with what that leaves of its records, at its start and when it installs
-// a snapshot: at its start it logged through a shell it did not have yet,
-// and an install, where the old store still mapped leaves less room, did
-// not log (#962's re-check).
-func TestASmallerSlabIsLogged(t *testing.T) {
-	const budget = 32 << 30
-	mapped := mapSlab
-	mapSlab = func(n int) (*slab, error) {
-		if n > slabBytes {
-			return nil, fmt.Errorf("mmap %d bytes: %w", n, unix.ENOMEM)
-		}
-		return mapped(n)
-	}
-	t.Cleanup(func() { mapSlab = mapped })
-	want := "the system maps a slab of 49152 MiB, not the 65536 MiB the budget asks"
-	// At the start.
-	var mu sync.Mutex
-	var out bytes.Buffer
-	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-		tc.config = func(c *Config) {
-			c.MemoryBudget = budget
-			c.Logger = log.New(writerFunc(func(p []byte) (int, error) {
-				mu.Lock()
-				defer mu.Unlock()
-				return out.Write(p)
-			}), "", 0)
-		}
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	c := tc.rawClient(t, tc.endpoints[0])
-	for {
-		if _, err := c.Get(ctx, "/k"); err == nil {
-			break
-		} else if ctx.Err() != nil {
-			t.Fatalf("the node serves no read 30 s after its start: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	mu.Lock()
-	logged := strings.Contains(out.String(), want)
-	mu.Unlock()
-	if !logged {
-		t.Errorf("a node whose 64 GiB slab was refused logged no %q at its start", want)
-	}
-	// At an install.
+// An install's new store keeps what the turn it runs in gave back
+// already: a fresh store gave back another step in that turn (#962's
+// second re-check).
+func TestAnInstallKeepsItsTurnsGiveBack(t *testing.T) {
 	n, nl := ckptNode(t)
 	t.Cleanup(func() { _ = n.st.close() })
 	putValue(t, n.st, nl, "/snap/k", "v")
@@ -611,22 +361,17 @@ func TestASmallerSlabIsLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := ckptNode(t)
-	sh := &logShell{}
-	m.shell = sh
 	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)
-	m.st.setBudget(budget, 0)
+	m.st.dropLeft = 0
 	sn := &pb.Snapshot{Data: []byte(recv), Metadata: &pb.SnapshotMetadata{Index: new(uint64(9)), Term: new(uint64(1)), ConfState: m.confState}}
 	if err := m.installSnapshot(sn); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.st.close() })
-	sh.mu.Lock()
-	logged = strings.Contains(sh.out.String(), want)
-	sh.mu.Unlock()
-	if !logged {
-		t.Errorf("a node whose install's 64 GiB slab was refused logged no %q", want)
+	if m.st.dropLeft != 0 {
+		t.Fatalf("the install's store may give back %d MiB more in the turn that spent its step", m.st.dropLeft>>20)
 	}
 }

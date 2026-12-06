@@ -159,13 +159,15 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 			return err
 		}
 	}
-	st, err := newStoreFor(old.budget, old.locked)
+	st, err := newStore()
 	if err != nil {
 		_ = f.Close()
 		return err
 	}
-	logSmallerSlab(n.logf, st, old.budget)
 	st.log = old.log
+	// The turn the install runs in keeps what it gave back already
+	// (#962's second re-check).
+	st.dropLeft = old.dropLeft
 	st.goLive = old.goLive
 	st.slabCap = old.slabCap
 	st.arenaMoves, st.histMoves = old.arenaMoves, old.histMoves

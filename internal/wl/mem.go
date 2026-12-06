@@ -193,7 +193,9 @@ func (s *slab) giveBack(left int) int {
 		s.refused = true
 		return 0
 	}
-	gave := s.held - from
+	// The system takes the pages to the one held ends in (madvise rounds
+	// up): they count against the turn's step (#962's second re-check).
+	gave := (s.held+pageSize-1)&^(pageSize-1) - from
 	s.held = from
 	if s.held <= (s.top+pageSize-1)&^(pageSize-1) {
 		s.held = 0

@@ -170,15 +170,12 @@ type store struct {
 	// when they came, oldest first (keepFetched, trimFetched).
 	fetchedBytes int64
 	fetchedOrder []fetchedAt
-	// bad is the first value read back that did not match its checksum
-	// (#708): the loop stops on it, and no read serves it.
+	// bad is the first value read back that did not match its checksum:
+	// the loop stops on it, and no read serves it (#708).
 	bad error
 	// dropLeft is what the slab may still give back on this turn of the
 	// loop (keepWithin, newTurn).
 	dropLeft int
-	// locked is set on a node whose pages are locked (--memory-mlock):
-	// its slab keeps the fixed slabBytes, and an install's store too.
-	locked bool
 
 	// The budget: the slab's records may take limit bytes; past it, the
 	// end of an apply lets go of records by a clock hand, and a read of a
@@ -222,59 +219,13 @@ type store struct {
 }
 
 // The store's tables reserve their room once (maxKeys, maxHist, keyArena,
-// slabFor: sys_os.go, sys_sim.go); the indexes double.
+// slabBytes: sys_os.go, sys_sim.go); the indexes double.
 const (
 	hashStart = 1 << 20 // the hash index's first size, which doubles
 	dirStart  = 1 << 14 // the directory index's first size, which doubles
 )
 
-func newStore() (*store, error) { return newStoreFor(0, false) }
-
-// mapSlab maps a slab; a test makes the system refuse a large one.
-var mapSlab = newSlab
-
-// slabAtMost maps a slab of want bytes, or, refused, the largest of its
-// halves down to slabBytes that the system maps with room bytes more for
-// what the node maps after it: an address-space limit (RLIMIT_AS) took
-// the doubled slab where the fixed one fit (#962's review), and a slab
-// that left no room failed the start at its next mapping (#962's
-// re-check). The records are kept within half of it (relimit). The fixed
-// slab needs no room: main mapped it as it is.
-func slabAtMost(want, room int) (*slab, error) {
-	for n := want; ; n = max(n/2, slabBytes) {
-		s, err := mapSlab(n)
-		if n <= slabBytes {
-			return s, err
-		}
-		if err != nil {
-			continue
-		}
-		if room == 0 {
-			return s, nil
-		}
-		if r, err := mmapBytes(room); err == nil {
-			_ = unixMunmap(r)
-			return s, nil
-		}
-		_ = unixMunmap(s.mem)
-	}
-}
-
-// logSmallerSlab logs, through logf, a store whose slab the system mapped
-// smaller than its budget asks (slabAtMost): its records' cap is half of
-// it. At start, and when the node installs a snapshot, where the old store
-// still mapped is likelier to leave less room (#962's re-check).
-func logSmallerSlab(logf func(string, ...any), st *store, budget int64) {
-	if got, want := len(st.slab.mem), slabFor(budget, st.locked); got < want {
-		logf("the system maps a slab of %d MiB, not the %d MiB the budget asks (an address-space limit): at most %d MiB of records stay in memory", got>>20, want>>20, got>>21)
-	}
-}
-
-// newStoreFor makes a store for a node of budget bytes, 0 for none, whose
-// slab reserves room for the records the budget may keep (slabFor): the
-// fixed slab's if locked (--memory-mlock), or the largest of its halves
-// the system maps (slabAtMost).
-func newStoreFor(budget int64, locked bool) (*store, error) {
+func newStore() (*store, error) {
 	st := &store{
 		tag:    new(byte),
 		rev:    1, // etcd's empty store is at revision 1
@@ -295,14 +246,10 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 	if st.kmem, err = newSlab(keyArena); err != nil {
 		return nil, err
 	}
-	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
+	if st.slab, err = newSlab(slabBytes); err != nil {
 		return nil, err
 	}
-	// The slab last: a doubled slab that the system mapped before the
-	// history left no room for it under an address-space limit (#962's
-	// re-check).
-	st.locked = locked
-	if st.slab, err = slabAtMost(slabFor(budget, locked), slabRoom(budget)); err != nil {
+	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
 		return nil, err
 	}
 	st.tree.init(st)
@@ -703,14 +650,17 @@ func (st *store) setBudget(budget, mapped int64) {
 // outside Go's heap as they grow. Its freed slots stay mapped, but letting
 // records go never unmaps them: the limit is on the records alone, and
 // the freed slots are taken again before the slab grows. The limit is at
-// most half the slab, whose size is set from the budget as the store is
-// made (slabFor): past it the slab filled before the records let go, and
-// the node stopped (#776). The slab's top then has room to grow past the
-// limit with freed slots of other sizes before shrinkSlab brings it down
-// (topMax): the limit leaves that room (slabSlack) out of what the budget
-// leaves the slab, so that the top stays within the budget (the manager's
-// ruling (a)+(b) on #1036; without it, as Go's need grew, the store held
-// more than its budget, TestTheSlabsTopStaysWithinTheBudget).
+// most half the slab, whose size is fixed (slabBytes): past it the slab
+// filled before the records let go, and the node stopped (#776). The
+// slab's top then has room to grow past the limit with freed slots of
+// other sizes before shrinkSlab brings it down (topMax): the limit leaves
+// that room (slabSlack) out of what the budget leaves the slab, so that
+// the top stays within the budget (the manager's ruling (a)+(b) on
+// #1036; without it, as Go's need grew, the store held more than its
+// budget, TestTheSlabsTopStaysWithinTheBudget). It leaves out the slab's
+// whole resident extent, the pages a trim left to give back or the system
+// refused with it: a record placed in them costs no memory more, and
+// letting one go frees none (#962's re-check).
 func (st *store) relimit() {
 	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.resident()))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
 	if st.slabCap > 0 {

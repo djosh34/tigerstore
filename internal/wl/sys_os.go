@@ -359,27 +359,3 @@ const (
 	keyArena  = 4 << 30
 	slabBytes = 48 << 30
 )
-
-// slabFor is the room the store's slab reserves for a node of budget
-// bytes: 48 GiB, and twice the budget past 24 GiB. The records are kept
-// within half the slab, so that it never fills (store.relimit, #776); at
-// a fixed 48 GiB a budget past about 28 GiB kept at most 24 GiB of records
-// (#778). The room is address space until a record takes it, but on a
-// node whose pages are locked (--memory-mlock, locked) the kernel counts
-// every byte of it against the limit on locked memory (RLIMIT_MEMLOCK)
-// from the start: such a node keeps the fixed 48 GiB, and at most 24 GiB
-// of records (#962's ruling on its review's finding 1).
-// slabRoom is the address space a start maps after its store's slab: the
-// rings and the stage (sizeFor), and a GiB for Go's heap to grow into,
-// which a slab under an address-space limit must leave (slabAtMost,
-// #962's re-check).
-func slabRoom(budget int64) int { return int(sizeFor(budget).mapped()) + 1<<30 }
-
-func slabFor(budget int64, locked bool) int {
-	if locked {
-		return slabBytes
-	}
-	// A budget past 64 TiB asks for the whole address space, 128 TiB:
-	// past it the doubling wrapped and gave 48 GiB (#962's re-check).
-	return int(max(slabBytes, 2*min(budget, 64<<40)))
-}

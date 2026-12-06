@@ -246,12 +246,9 @@ func run(ctx context.Context, cfg Config) error {
 		peers = append(peers, raft.Peer{ID: m.ID, Context: ccContext(0, 0, &mem)})
 		n.seed = append(n.seed, mem)
 	}
-	if n.st, err = newStoreFor(cfg.MemoryBudget, cfg.MemoryMlock); err != nil {
+	if n.st, err = newStore(); err != nil {
 		return err
 	}
-	// Through the config's logger: the node has no shell to log through
-	// yet, and its logf said nothing (#962's re-check).
-	logSmallerSlab(logger.Printf, n.st, cfg.MemoryBudget)
 	n.fwd = make([]fwdBatch, fwdSlots)
 	n.fwdPeers = map[uint64][]fwdBatch{}
 	n.sideCalls = map[handle]context.CancelFunc{}
