@@ -159,7 +159,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 			return err
 		}
 	}
-	st, err := newStoreFor(old.budget)
+	st, err := newStoreFor(old.budget, old.locked)
 	if err != nil {
 		_ = f.Close()
 		return err

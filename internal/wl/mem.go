@@ -31,8 +31,13 @@ type slab struct {
 	heads [classes]uint64
 	used  int64 // bytes of the slots handed out
 	// held is how far the slab's pages are resident though its top lies
-	// lower: pages dropPages could not give back. resident counts them.
+	// lower: pages dropPages could not give back, or, in the records'
+	// slab, pages a shrink left to give back a step at a time (giveBack).
+	// resident counts them.
 	held int
+	// refused is set once the system refused to take the records' slab's
+	// pages back (giveBack): they stay held, and no turn tries again.
+	refused bool
 	// bump, while the key arena is moved down across turns (arenaMove),
 	// hands out slots only past top: a freed slot below may lie where the
 	// move puts the slots it has not moved yet.
@@ -111,18 +116,16 @@ func slotEnd(off uint64, n int) int {
 	return int(off) + size
 }
 
-// shrink lowers the slab's top to to, a page boundary, and gives the pages
-// past it back to the system: the free lists keep only the free slots that
-// end by to. Every slot handed out must end by to. A slab that holds no
+// shrink lowers the slab's top to to, a page boundary, and leaves the
+// pages past it held, to give back a step a turn (giveBack): the free
+// lists keep only the free slots that end by to. Every slot handed out must end by to. A slab that holds no
 // record starts again from its bottom: the free slots below to may be of
 // classes no record takes again, as after records change size, and the
-// next records grew the top past the limit at once (#779). It gives
-// the pages back from the slab's start, which is on a page: offset 0
-// holds no slot.
+// next records grew the top past the limit at once (#779).
 func (s *slab) shrink(to int) {
 	if s.used == 0 {
 		clear(s.heads[:])
-		_ = dropPages(s.mem[:s.top])
+		s.held = max(s.held, s.top)
 		s.top = minClass
 		return
 	}
@@ -153,9 +156,52 @@ func (s *slab) shrink(to int) {
 			*(*uint64)(unsafe.Pointer(&s.mem[prev])) = 0
 		}
 	}
-	_ = dropPages(s.mem[to:s.top])
+	s.held = max(s.held, s.top)
 	s.top = to
 }
+
+// slabDropStep is the most of the records' slab's pages one turn gives
+// back (giveBack): an emptied slab after records changed size gave back
+// nearly all of it at once, some 29 ms a GiB on one host, so about 3 s on
+// the loop for a 128 GiB budget, past an election timeout (#962's review).
+const slabDropStep = 256 << 20
+
+// slabDrop is dropPages for the records' slab (giveBack); a test makes the
+// system refuse it.
+var slabDrop = dropPages
+
+// giveBack gives back the pages a shrink left past the slab's top (held),
+// slabDropStep at most, from the highest down, and reports whether pages
+// are left to give back. Pages past the top are free: a slot handed out
+// since lies below it. Pages the system refuses, locked ones before Linux
+// 5.18, stay held, counted as resident, and are not tried again, as the
+// key arena's are (#1028's review, #1117).
+func (s *slab) giveBack(step int) bool {
+	if s.held <= s.top || s.refused {
+		if s.held <= s.top {
+			s.held = 0
+		}
+		return false
+	}
+	from := (max(s.top, s.held-step) + pageSize - 1) &^ (pageSize - 1)
+	if from >= s.held {
+		s.held = 0
+		return false
+	}
+	if !slabDrop(s.mem[from:s.held]) {
+		s.refused = true
+		return false
+	}
+	// The page the top lies in stays: slots below the top may be in it.
+	s.held = from
+	if s.held <= (s.top+pageSize-1)&^(pageSize-1) {
+		s.held = 0
+	}
+	return s.giving()
+}
+
+// giving reports whether the slab has pages to give back on a later turn.
+func (s *slab) giving() bool { return s.held > s.top && !s.refused }
 
 // classSize is the slot size of class c > 0: classOf's, the other way.
 func classSize(c int) int {

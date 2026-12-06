@@ -364,5 +364,14 @@ const (
 // bytes: 48 GiB, and twice the budget past 24 GiB. The records are kept
 // within half the slab, so that it never fills (store.relimit, #776); at
 // a fixed 48 GiB a budget past about 28 GiB kept at most 24 GiB of records
-// (#778). The room is only address space until a record takes it.
-func slabFor(budget int64) int { return int(max(slabBytes, 2*budget)) }
+// (#778). The room is address space until a record takes it, but on a
+// node whose pages are locked (--memory-mlock, locked) the kernel counts
+// every byte of it against the limit on locked memory (RLIMIT_MEMLOCK)
+// from the start: such a node keeps the fixed 48 GiB, and at most 24 GiB
+// of records (#962's ruling on its review's finding 1).
+func slabFor(budget int64, locked bool) int {
+	if locked {
+		return slabBytes
+	}
+	return int(max(slabBytes, 2*budget))
+}

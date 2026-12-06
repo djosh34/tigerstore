@@ -171,9 +171,11 @@ type store struct {
 	fetchedBytes int64
 	fetchedOrder []fetchedAt
 	// bad is the first value read back that did not match its checksum
-	// (#708), or the slab's pages it could not give back: the loop stops
-	// on it, and no read serves it.
+	// (#708): the loop stops on it, and no read serves it.
 	bad error
+	// locked is set on a node whose pages are locked (--memory-mlock):
+	// its slab keeps the fixed slabBytes, and an install's store too.
+	locked bool
 
 	// The budget: the slab's records may take limit bytes; past it, the
 	// end of an apply lets go of records by a clock hand, and a read of a
@@ -223,11 +225,29 @@ const (
 	dirStart  = 1 << 14 // the directory index's first size, which doubles
 )
 
-func newStore() (*store, error) { return newStoreFor(0) }
+func newStore() (*store, error) { return newStoreFor(0, false) }
+
+// mapSlab maps a slab; a test makes the system refuse a large one.
+var mapSlab = newSlab
+
+// slabAtMost maps a slab of want bytes, or, refused, the largest of its
+// halves down to slabBytes that the system maps: an address-space limit
+// (RLIMIT_AS) took the doubled slab where the fixed one fit (#962's
+// review). The records are kept within half of it (relimit).
+func slabAtMost(want int) (*slab, error) {
+	for n := want; ; n = max(n/2, slabBytes) {
+		s, err := mapSlab(n)
+		if err == nil || n <= slabBytes {
+			return s, err
+		}
+	}
+}
 
 // newStoreFor makes a store for a node of budget bytes, 0 for none, whose
-// slab reserves room for the records the budget may keep (slabFor).
-func newStoreFor(budget int64) (*store, error) {
+// slab reserves room for the records the budget may keep (slabFor): the
+// fixed slab's if locked (--memory-mlock), or the largest of its halves
+// the system maps (slabAtMost).
+func newStoreFor(budget int64, locked bool) (*store, error) {
 	st := &store{
 		tag:    new(byte),
 		rev:    1, // etcd's empty store is at revision 1
@@ -246,7 +266,8 @@ func newStoreFor(budget int64) (*store, error) {
 	if st.kmem, err = newSlab(keyArena); err != nil {
 		return nil, err
 	}
-	if st.slab, err = newSlab(slabFor(budget)); err != nil {
+	st.locked = locked
+	if st.slab, err = slabAtMost(slabFor(budget, locked)); err != nil {
 		return nil, err
 	}
 	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
@@ -689,7 +710,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
 	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + st.histResident()*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.resident())
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves
@@ -710,7 +731,9 @@ func (st *store) goLimit() int64 {
 // when read; the slab's top comes down to that page, and the pages past
 // it go back, or to the slab's bottom once it holds no record (slab.shrink).
 func (st *store) shrinkSlab() {
-	if st.budget == 0 || int64(st.slab.top) <= st.topMax() {
+	// An emptied slab, its top at its bottom, has nothing to give back,
+	// though topMax went below it under the heap's need (#962's review).
+	if st.budget == 0 || int64(st.slab.top) <= st.topMax() || st.slab.top == minClass && st.slab.used == 0 {
 		return
 	}
 	to := (max(int(st.limit), minClass) + pageSize - 1) &^ (pageSize - 1)
@@ -936,7 +959,7 @@ func (st *store) idleTrim() bool {
 		st.compactArena()
 		st.compactHist()
 	}
-	return st.trimming || st.amove != nil || st.histDue
+	return st.trimming || st.amove != nil || st.histDue || st.slab.giving()
 }
 
 // keepWithin lets go of records past the slab's limit and gives back the
@@ -948,6 +971,10 @@ func (st *store) keepWithin() {
 	if st.budget == 0 {
 		return
 	}
+	// The pages a trim left past the slab's top go back a step a call,
+	// counted until then (giveBack, #962's review): a trim of a 32nd of a
+	// budget of 8 GiB or less goes back in the call that made it.
+	defer st.slab.giveBack(slabDropStep)
 	st.relimit()
 	if st.slab.used <= st.limit && int64(st.slab.top) <= st.topMax() {
 		return

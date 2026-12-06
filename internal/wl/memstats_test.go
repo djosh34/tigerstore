@@ -133,6 +133,8 @@ func TestALimitPastTheSlabKeepsWithinIt(t *testing.T) {
 // within a pass of the keys after they grew, and keeps it, untrimmed.
 func TestRecordsThatChangeSizeKeepTheSlabsCache(t *testing.T) {
 	st, l := newTestStore(t)
+	// Closed last, once its own slab is back (#962's review).
+	t.Cleanup(func() { _ = st.close() })
 	small, err := newSlab(8 << 20)
 	if err != nil {
 		t.Fatal(err)

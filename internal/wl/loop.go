@@ -246,8 +246,11 @@ func run(ctx context.Context, cfg Config) error {
 		peers = append(peers, raft.Peer{ID: m.ID, Context: ccContext(0, 0, &mem)})
 		n.seed = append(n.seed, mem)
 	}
-	if n.st, err = newStoreFor(cfg.MemoryBudget); err != nil {
+	if n.st, err = newStoreFor(cfg.MemoryBudget, cfg.MemoryMlock); err != nil {
 		return err
+	}
+	if got, want := len(n.st.slab.mem), slabFor(cfg.MemoryBudget, cfg.MemoryMlock); got < want {
+		n.logf("the system maps a slab of %d MiB, not the %d MiB the budget asks (an address-space limit): at most %d MiB of records stay in memory", got>>20, want>>20, got>>21)
 	}
 	n.fwd = make([]fwdBatch, fwdSlots)
 	n.fwdPeers = map[uint64][]fwdBatch{}
@@ -1358,8 +1361,7 @@ func (l *loop) run() error {
 		if err := n.st.bad; err != nil {
 			// A value read back did not match its checksum: the reads
 			// that met it were refused, and the node stops before it
-			// answers anything more (#708). Or the slab kept pages it no
-			// longer counts, past the budget (#962's review).
+			// answers anything more (#708).
 			return err
 		}
 		t3 := time.Now()
