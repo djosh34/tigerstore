@@ -26,8 +26,8 @@ import (
 // GiB kept at most 24 GiB of records (#778). Only where nothing limits the
 // room and the pages are not locked: otherwise it keeps the fixed 48 GiB,
 // and no fallback guesses what a limit leaves (the manager's rulings (d)
-// on #778 and (a) on #1121). It is at most 64 TiB, and no budget, however
-// large or small, wraps it.
+// on #778 and (a) on #1121). A budget too small to double says so first.
+// It is at most 64 TiB, and no budget, however large or small, wraps it.
 func TestTheSlabDoublesOnlyWithoutALimit(t *testing.T) {
 	const limit = "an address-space limit (RLIMIT_AS, ulimit -v) of 81920 MiB is set"
 	for _, c := range []struct {
@@ -38,9 +38,11 @@ func TestTheSlabDoublesOnlyWithoutALimit(t *testing.T) {
 		why    string
 	}{
 		{0, false, "", slabBytes, "no budget"},
+		{0, true, limit, slabBytes, "no budget"},
 		{math.MinInt64, false, "", slabBytes, "no budget"},
 		{-(1 << 62) - 1, false, "", slabBytes, "no budget"},
 		{1 << 30, false, "", slabBytes, "half of it or less"},
+		{1 << 30, true, limit, slabBytes, "half of it or less"},
 		{24 << 30, false, "", slabBytes, "half of it or less"},
 		{32 << 30, false, "", 64 << 30, "twice the budget"},
 		{128 << 30, false, "", 256 << 30, "twice the budget"},
@@ -59,34 +61,40 @@ func TestTheSlabDoublesOnlyWithoutALimit(t *testing.T) {
 	}
 }
 
-// The room is limited by an address-space limit set or by strict
-// overcommit (vm.overcommit_memory=2), where Linux ignores MAP_NORESERVE
-// and counts every reservation against the commit limit, and by either
-// that cannot be read: each keeps the fixed slab, and says why (the
-// manager's ruling (a) on #1121). Both values go through the seam a node
-// reads them by (slabFor).
-func TestTheSlabReadsTheAddressLimitAndOvercommit(t *testing.T) {
-	al, oc := readAddressLimit, readOvercommit
-	t.Cleanup(func() { readAddressLimit, readOvercommit = al, oc })
+// The room is limited by an address-space limit (RLIMIT_AS) set, by a
+// data-size limit (RLIMIT_DATA) set, which counts every private writable
+// mapping since Linux 4.7, even with MAP_NORESERVE, by strict overcommit
+// (vm.overcommit_memory=2), which counts every reservation against the
+// commit limit, and by any of them that cannot be read or reads
+// otherwise: each keeps the fixed slab, and says why (the manager's
+// rulings (a) on #1121 and its re-check). The values go through the seam
+// a node reads them by (slabFor).
+func TestTheSlabReadsItsLimitsAndOvercommit(t *testing.T) {
+	al, dl, oc := readAddressLimit, readDataLimit, readOvercommit
+	t.Cleanup(func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc })
 	unlimited := unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}
+	limited := unix.Rlimit{Cur: 80 << 30, Max: unix.RLIM_INFINITY}
 	for _, c := range []struct {
-		name    string
-		as      unix.Rlimit
-		asErr   error
-		mode    string
-		modeErr error
-		want    int
-		why     string
+		name         string
+		as, data     unix.Rlimit
+		asErr, dtErr error
+		mode         string
+		modeErr      error
+		want         int
+		why          string
 	}{
-		{"none, heuristic overcommit", unlimited, nil, "0\n", nil, 64 << 30, "twice the budget"},
-		{"none, always overcommit", unlimited, nil, "1\n", nil, 64 << 30, "twice the budget"},
-		{"strict overcommit", unlimited, nil, "2\n", nil, slabBytes, "strict overcommit (vm.overcommit_memory=2)"},
-		{"an address-space limit", unix.Rlimit{Cur: 80 << 30, Max: unix.RLIM_INFINITY}, nil, "0\n", nil, slabBytes, "an address-space limit (RLIMIT_AS, ulimit -v) of 81920 MiB is set"},
-		{"an unreadable address-space limit", unlimited, unix.EPERM, "0\n", nil, slabBytes, "the address-space limit (RLIMIT_AS) cannot be read"},
-		{"an unreadable overcommit mode", unlimited, nil, "", os.ErrPermission, slabBytes, "the overcommit mode (vm.overcommit_memory) cannot be read"},
-		{"an unknown overcommit mode", unlimited, nil, "7\n", nil, slabBytes, `the overcommit mode (vm.overcommit_memory) reads "7"`},
+		{"none, heuristic overcommit", unlimited, unlimited, nil, nil, "0\n", nil, 64 << 30, "twice the budget"},
+		{"none, always overcommit", unlimited, unlimited, nil, nil, "1\n", nil, 64 << 30, "twice the budget"},
+		{"strict overcommit", unlimited, unlimited, nil, nil, "2\n", nil, slabBytes, "strict overcommit (vm.overcommit_memory=2)"},
+		{"an unreadable overcommit mode", unlimited, unlimited, nil, nil, "", os.ErrPermission, slabBytes, "the overcommit mode (vm.overcommit_memory) cannot be read"},
+		{"an unknown overcommit mode", unlimited, unlimited, nil, nil, "7\n", nil, slabBytes, `the overcommit mode (vm.overcommit_memory) reads "7"`},
+		{"an address-space limit", limited, unlimited, nil, nil, "0\n", nil, slabBytes, "an address-space limit (RLIMIT_AS, ulimit -v) of 81920 MiB is set"},
+		{"an unreadable address-space limit", unlimited, unlimited, unix.EPERM, nil, "0\n", nil, slabBytes, "the address-space limit (RLIMIT_AS, ulimit -v) cannot be read"},
+		{"a data-size limit", unlimited, limited, nil, nil, "0\n", nil, slabBytes, "a data-size limit (RLIMIT_DATA, ulimit -d) of 81920 MiB is set"},
+		{"an unreadable data-size limit", unlimited, unlimited, nil, unix.EPERM, "0\n", nil, slabBytes, "the data-size limit (RLIMIT_DATA, ulimit -d) cannot be read"},
 	} {
 		readAddressLimit = func() (unix.Rlimit, error) { return c.as, c.asErr }
+		readDataLimit = func() (unix.Rlimit, error) { return c.data, c.dtErr }
 		readOvercommit = func() ([]byte, error) { return []byte(c.mode), c.modeErr }
 		got, why := slabFor(32<<30, false)
 		if got != c.want || !strings.Contains(why, c.why) {
@@ -95,34 +103,40 @@ func TestTheSlabReadsTheAddressLimitAndOvercommit(t *testing.T) {
 	}
 }
 
-// hostRoom is why this host limits the room for a doubled slab, "" if
-// not: read here, not through the node's own seam (slabLimit), so that a
-// seam that saw a limit everywhere fails the tests below rather than
-// setting what they expect (#1121's review).
-func hostRoom(t *testing.T) string {
-	t.Helper()
-	var l unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_AS, &l); err != nil {
-		t.Fatal(err)
-	}
-	if l.Cur != unix.RLIM_INFINITY {
-		return fmt.Sprintf("an address-space limit of %d MiB", l.Cur>>20)
+// hostRoom is why this host does not leave the room for a doubled slab,
+// "" if it does: only both limits read and unlimited, and an overcommit
+// mode of 0 or 1, leave it. It reads them here, not through the node's
+// seam (slabLimit), so that a seam that saw a limit everywhere fails the
+// tests below rather than setting what they expect (#1121's review).
+func hostRoom() string {
+	for _, r := range []struct {
+		resource int
+		name     string
+	}{{unix.RLIMIT_AS, "address-space"}, {unix.RLIMIT_DATA, "data-size"}} {
+		var l unix.Rlimit
+		if err := unix.Getrlimit(r.resource, &l); err != nil {
+			return fmt.Sprintf("the %s limit cannot be read: %v", r.name, err)
+		}
+		if l.Cur != unix.RLIM_INFINITY {
+			return fmt.Sprintf("a %s limit of %d MiB", r.name, l.Cur>>20)
+		}
 	}
 	b, err := os.ReadFile("/proc/sys/vm/overcommit_memory")
 	if err != nil {
-		t.Fatal(err)
+		return fmt.Sprintf("the overcommit mode cannot be read: %v", err)
 	}
-	if mode := strings.TrimSpace(string(b)); mode == "2" {
-		return "strict overcommit"
+	if mode := strings.TrimSpace(string(b)); mode != "0" && mode != "1" {
+		return fmt.Sprintf("the overcommit mode %q", mode)
 	}
 	return ""
 }
 
-// On a host with no limit, a store's slab doubles past 24 GiB, and its
-// records may take what the budget leaves them, not half of 48 GiB.
+// On a host that leaves the room, a store's slab doubles past 24 GiB,
+// and its records may take what the budget leaves them, not half of 48
+// GiB.
 func TestADoubledSlabLeavesTheRecordsTheBudget(t *testing.T) {
-	if why := hostRoom(t); why != "" {
-		t.Skipf("this host limits the room for a doubled slab: %s", why)
+	if why := hostRoom(); why != "" {
+		t.Skipf("this host does not leave the room for a doubled slab: %s", why)
 	}
 	for _, c := range []struct {
 		budget int64
@@ -180,11 +194,39 @@ func servedRead(t *testing.T, tc *testCluster) {
 	}
 }
 
+// startedSlab starts a node of budget bytes, its pages locked or not,
+// whose logger writes to out, and returns its slab's size once it served
+// a read. With stop, it stops the node and unmaps its store before it
+// returns, so that what follows has the room.
+func startedSlab(t *testing.T, budget int64, locked, stop bool, logOut func([]byte) (int, error)) int {
+	t.Helper()
+	loopOf := watchLoops(t)
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) {
+			c.MemoryBudget, c.MemoryMlock = budget, locked
+			c.Logger = log.New(writerFunc(logOut), "", 0)
+		}
+	})
+	servedRead(t, tc)
+	l := loopOf(tc.ids[0])
+	var got int
+	if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
+		t.Fatal("the node's loop ran nothing posted")
+	}
+	if stop {
+		tc.stop(t)
+		if err := l.n.st.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return got
+}
+
 // A node's store sizes its slab by the rule (slabSize) at its start and
 // when it installs a snapshot, and logs its size and why at both: a node
-// at a 32 GiB budget doubles to 64 GiB on a host with no limit, and a
-// node whose pages are locked (--memory-mlock) keeps the fixed 48 GiB
-// (#778, #1118).
+// at a 32 GiB budget doubles to 64 GiB on a host that leaves the room,
+// and a node whose pages are locked (--memory-mlock) keeps the fixed 48
+// GiB on any host (#778, #1118).
 func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 	const budget = 32 << 30
 	for _, c := range []struct {
@@ -196,29 +238,21 @@ func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 		{true, slabBytes, "store: a slab of 49152 MiB for a budget of 32768 MiB, the fixed slab: memory is locked"},
 	} {
 		t.Run(fmt.Sprintf("locked %v", c.locked), func(t *testing.T) {
-			if why := hostRoom(t); why != "" && !c.locked {
-				t.Skipf("this host limits the room for a doubled slab: %s", why)
+			if !c.locked {
+				if why := hostRoom(); why != "" {
+					t.Skipf("this host does not leave the room for a doubled slab: %s", why)
+				}
 			}
-			// At the start.
-			loopOf := watchLoops(t)
+			// At the start. The node stops and its store goes before the
+			// install's stores are made: a node and a store at once took
+			// more room than a node (#1121's re-check).
 			var mu sync.Mutex
 			var out bytes.Buffer
-			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-				tc.config = func(cfg *Config) {
-					cfg.MemoryBudget, cfg.MemoryMlock = budget, c.locked
-					cfg.Logger = log.New(writerFunc(func(p []byte) (int, error) {
-						mu.Lock()
-						defer mu.Unlock()
-						return out.Write(p)
-					}), "", 0)
-				}
+			got := startedSlab(t, budget, c.locked, true, func(p []byte) (int, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return out.Write(p)
 			})
-			servedRead(t, tc)
-			l := loopOf(tc.ids[0])
-			var got int
-			if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
-				t.Fatal("the node's loop ran nothing posted")
-			}
 			if got != c.want {
 				t.Errorf("at its start, a node of a 32 GiB budget, locked %v, has a slab of %d GiB, want %d", c.locked, got>>30, c.want>>30)
 			}
@@ -229,8 +263,7 @@ func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 				t.Errorf("at its start, the node logged no %q", c.line)
 			}
 			// At an install. The sender's store goes before the receiver's
-			// is made: two at once took more room than a node (#1121's
-			// review).
+			// is made, for the same room.
 			n, nl := ckptNode(t)
 			putValue(t, n.st, nl, "/snap/k", "v")
 			writeCkptAt(t, n, 7)
@@ -272,94 +305,109 @@ func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 	}
 }
 
-// addressChild names the child process of
-// TestAStartUnderAnAddressLimitKeepsTheFixedSlab.
-const addressChild = "TIGERSTORE_RLIMIT_AS_CHILD"
+// limitChild names the child process of the tests below, and which limit
+// it takes.
+const limitChild = "TIGERSTORE_SLAB_LIMIT_CHILD"
 
 // A node started under an address-space limit (ulimit -v) keeps the fixed
 // 48 GiB slab at a 32 GiB budget, though the limit, 512 GiB past the
 // process's size, would take the doubled one: any limit set keeps it
 // fixed, and no fallback guesses what a limit leaves (the manager's ruling
-// (d) on #778). A child takes the limit, which applies to the whole
-// process, and starts the node. The race build is its only skip: the race
-// detector's shadow memory takes more address space than any such limit.
+// (d) on #778). A doubled slab the system refuses says what it asked for
+// and why. A child takes the limit, which applies to the whole process.
+// The race build is its only skip: the race detector's shadow memory takes
+// more address space than any such limit.
 func TestAStartUnderAnAddressLimitKeepsTheFixedSlab(t *testing.T) {
+	limitTest(t, "address", "TestAStartUnderAnAddressLimitKeepsTheFixedSlab")
+}
+
+// A node started under a data-size limit (ulimit -d), which counts every
+// private writable mapping since Linux 4.7, even with MAP_NORESERVE, keeps
+// the fixed slab at a 32 GiB budget, though the limit, 512 GiB past the
+// process's data, would take the doubled one: a node at a 64 GiB budget
+// under a 100 GiB data limit, which main started, failed at its start
+// (the manager's ruling (a) on #1121's re-check).
+func TestAStartUnderADataLimitKeepsTheFixedSlab(t *testing.T) {
+	limitTest(t, "data", "TestAStartUnderADataLimitKeepsTheFixedSlab")
+}
+
+// limitTest runs test's child, which takes limit, and fails t unless it
+// ran and passed.
+func limitTest(t *testing.T, limit, test string) {
+	t.Helper()
 	if raceOn {
 		t.Skip("the race detector's shadow memory takes terabytes of address space, past any such limit")
 	}
-	if os.Getenv(addressChild) != "" {
-		addressChildRun(t)
+	if os.Getenv(limitChild) == limit {
+		limitChildRun(t, limit)
 		return
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestAStartUnderAnAddressLimitKeepsTheFixedSlab$", "-test.v")
-	cmd.Env = append(os.Environ(), addressChild+"=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.v")
+	cmd.Env = append(os.Environ(), limitChild+"="+limit)
 	out, err := cmd.CombinedOutput()
 	ran := false
 	for l := range strings.SplitSeq(string(out), "\n") {
-		if strings.Contains(l, "address limit: ") {
+		if strings.Contains(l, limit+" limit: ") {
 			t.Log(strings.TrimSpace(l))
 			ran = true
 		}
 	}
 	if err != nil || !ran {
-		t.Fatalf("the child under the address-space limit (ran %v): %v\n%s", ran, err, out)
+		t.Fatalf("the child under the %s limit (ran %v): %v\n%s", limit, ran, err, out)
 	}
 }
 
-// addressChildRun takes an address-space limit of 512 GiB past the
-// process's size, starts a node of a 32 GiB budget, and says its slab.
-func addressChildRun(t *testing.T) {
+// procStatus is the named field of /proc/self/status, in bytes.
+func procStatus(t *testing.T, field string) uint64 {
+	t.Helper()
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var size uint64
 	for l := range strings.SplitSeq(string(b), "\n") {
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "VmSize:" {
+		if f := strings.Fields(l); len(f) >= 2 && f[0] == field+":" {
 			kb, err := strconv.ParseUint(f[1], 10, 64)
 			if err != nil {
 				t.Fatal(err)
 			}
-			size = kb << 10
+			return kb << 10
 		}
 	}
-	if size == 0 {
-		t.Fatal("no VmSize in /proc/self/status")
+	t.Fatalf("no %s in /proc/self/status", field)
+	return 0
+}
+
+// limitChildRun takes the address-space limit (address) or the data-size
+// limit (data), 512 GiB past what the process has, starts a node of a 32
+// GiB budget, and checks its slab and its line.
+func limitChildRun(t *testing.T, limit string) {
+	resource, field, reason := unix.RLIMIT_AS, "VmSize", "an address-space limit (RLIMIT_AS, ulimit -v)"
+	if limit == "data" {
+		resource, field, reason = unix.RLIMIT_DATA, "VmData", "a data-size limit (RLIMIT_DATA, ulimit -d)"
 	}
+	size := procStatus(t, field)
 	var lim unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_AS, &lim); err != nil {
+	if err := unix.Getrlimit(resource, &lim); err != nil {
 		t.Fatal(err)
 	}
 	// The limit must leave the doubled slab room, or the test shows
 	// nothing: an inherited hard limit below it fails, and says so.
 	want := size + 512<<30
 	if lim.Max != unix.RLIM_INFINITY && lim.Max < want {
-		t.Fatalf("the inherited hard address-space limit, %d MiB, is below the %d MiB the test sets", lim.Max>>20, want>>20)
+		t.Fatalf("the inherited hard %s limit, %d MiB, is below the %d MiB the test sets", limit, lim.Max>>20, want>>20)
 	}
 	lim.Cur = want
-	if err := unix.Setrlimit(unix.RLIMIT_AS, &lim); err != nil {
+	if err := unix.Setrlimit(resource, &lim); err != nil {
 		t.Fatal(err)
 	}
 	const budget = 32 << 30
-	loopOf := watchLoops(t)
 	var mu sync.Mutex
 	var out bytes.Buffer
-	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
-		tc.config = func(c *Config) {
-			c.MemoryBudget = budget
-			c.Logger = log.New(writerFunc(func(p []byte) (int, error) {
-				mu.Lock()
-				defer mu.Unlock()
-				return out.Write(p)
-			}), "", 0)
-		}
+	got := startedSlab(t, budget, false, true, func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return out.Write(p)
 	})
-	servedRead(t, tc)
-	l := loopOf(tc.ids[0])
-	var got int
-	if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
-		t.Fatal("the node's loop ran nothing posted")
-	}
 	mu.Lock()
 	logged := ""
 	for line := range strings.SplitSeq(out.String(), "\n") {
@@ -368,24 +416,26 @@ func addressChildRun(t *testing.T) {
 		}
 	}
 	mu.Unlock()
-	t.Logf("address limit: %d MiB past %d MiB: a slab of %d MiB; it logged %q", (lim.Cur-size)>>20, size>>20, got>>20, logged)
+	t.Logf("%s limit: %d MiB past %d MiB: a slab of %d MiB; it logged %q", limit, (lim.Cur-size)>>20, size>>20, got>>20, logged)
 	if got != slabBytes {
-		t.Errorf("under an address-space limit, a node of a 32 GiB budget has a slab of %d MiB, want the fixed %d MiB", got>>20, slabBytes>>20)
+		t.Errorf("under the %s limit, a node of a 32 GiB budget has a slab of %d MiB, want the fixed %d MiB", limit, got>>20, slabBytes>>20)
 	}
-	if want := fmt.Sprintf("store: a slab of %d MiB for a budget of 32768 MiB, the fixed slab: an address-space limit (RLIMIT_AS, ulimit -v)", slabBytes>>20); !strings.HasPrefix(logged, want) {
-		t.Errorf("under an address-space limit, the node logged %q, want %q", logged, want)
+	if want := fmt.Sprintf("store: a slab of %d MiB for a budget of 32768 MiB, the fixed slab: %s", slabBytes>>20, reason); !strings.HasPrefix(logged, want) {
+		t.Errorf("under the %s limit, the node logged %q, want %q", limit, logged, want)
 	}
 	// A doubled slab the system refuses says what it asked for and why:
-	// here a seam that sees no limit asks the 2 TiB of a 1 TiB budget,
-	// past the limit (#1121's review).
-	al := readAddressLimit
-	readAddressLimit = func() (unix.Rlimit, error) {
+	// here a seam that sees no limit and no strict overcommit asks the 2
+	// TiB of a 1 TiB budget, past the real limit (#1121's review).
+	al, dl, oc := readAddressLimit, readDataLimit, readOvercommit
+	none := func() (unix.Rlimit, error) {
 		return unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}, nil
 	}
-	defer func() { readAddressLimit = al }()
+	readAddressLimit, readDataLimit = none, none
+	readOvercommit = func() ([]byte, error) { return []byte("0\n"), nil }
+	defer func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc }()
 	if st, err := newStoreFor(1<<40, false); err == nil {
 		_ = st.close()
-		t.Error("a store of a 1 TiB budget mapped its 2 TiB slab under a 512 GiB address-space limit")
+		t.Errorf("a store of a 1 TiB budget mapped its 2 TiB slab under the %s limit", limit)
 	} else if want := "store: a slab of 2097152 MiB, twice the budget: "; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("a refused doubled slab failed with %q, want it to start %q", err, want)
 	}

@@ -364,34 +364,60 @@ const (
 
 // slabFor is the room the store's slab reserves for a node of budget
 // bytes, and why (slabSize): doubled past 24 GiB only where its pages are
-// not locked and nothing limits the room (slabLimit).
+// not locked and nothing limits the room (slabLimit), which is read only
+// for a budget that could double.
 func slabFor(budget int64, locked bool) (int, string) {
-	return slabSize(budget, locked, slabLimit())
+	limit := ""
+	if budget > slabBytes/2 && !locked {
+		limit = slabLimit()
+	}
+	return slabSize(budget, locked, limit)
 }
 
-// readAddressLimit and readOvercommit read the process's address-space
-// limit and the system's overcommit mode: a test gives its own.
+// logSlab logs the slab a node's store reserves, and why (slabLine), at
+// its start and at an install.
+func logSlab(logf func(string, ...any), st *store, budget int64) {
+	logf("%s", slabLine(st, budget))
+}
+
+// readAddressLimit, readDataLimit and readOvercommit read the process's
+// address-space and data-size limits and the system's overcommit mode: a
+// test gives its own.
 var (
-	readAddressLimit = func() (unix.Rlimit, error) {
-		var l unix.Rlimit
-		err := unix.Getrlimit(unix.RLIMIT_AS, &l)
-		return l, err
-	}
-	readOvercommit = func() ([]byte, error) { return os.ReadFile("/proc/sys/vm/overcommit_memory") }
+	readAddressLimit = func() (unix.Rlimit, error) { return getrlimit(unix.RLIMIT_AS) }
+	readDataLimit    = func() (unix.Rlimit, error) { return getrlimit(unix.RLIMIT_DATA) }
+	readOvercommit   = func() ([]byte, error) { return os.ReadFile("/proc/sys/vm/overcommit_memory") }
 )
 
-// slabLimit is why the room for a doubled slab is limited, "" if it is
-// not: an address-space limit set (RLIMIT_AS, ulimit -v), or strict
-// overcommit (vm.overcommit_memory=2), where Linux ignores MAP_NORESERVE
-// and counts every reservation against the commit limit (#1121's review).
-// What cannot be read counts as limited.
+func getrlimit(resource int) (unix.Rlimit, error) {
+	var l unix.Rlimit
+	err := unix.Getrlimit(resource, &l)
+	return l, err
+}
+
+// slabLimit is why a limit counts a doubled slab against it, "" if none
+// does. The slab doubles only where the address-space limit (RLIMIT_AS,
+// ulimit -v) and the data-size limit (RLIMIT_DATA, ulimit -d), which
+// counts every private writable mapping since Linux 4.7, even with
+// MAP_NORESERVE, are known unlimited, and the overcommit mode
+// (vm.overcommit_memory) reads 0 or 1: strict overcommit, 2, counts every
+// reservation against the commit limit (#1121's review). What cannot be
+// read, or reads otherwise, counts as limited.
 func slabLimit() string {
-	l, err := readAddressLimit()
-	switch {
-	case err != nil:
-		return fmt.Sprintf("the address-space limit (RLIMIT_AS) cannot be read: %v", err)
-	case l.Cur != unix.RLIM_INFINITY:
-		return fmt.Sprintf("an address-space limit (RLIMIT_AS, ulimit -v) of %d MiB is set", l.Cur>>20)
+	for _, r := range []struct {
+		read      func() (unix.Rlimit, error)
+		set, name string
+	}{
+		{readAddressLimit, "an address-space limit (RLIMIT_AS, ulimit -v)", "the address-space limit (RLIMIT_AS, ulimit -v)"},
+		{readDataLimit, "a data-size limit (RLIMIT_DATA, ulimit -d)", "the data-size limit (RLIMIT_DATA, ulimit -d)"},
+	} {
+		l, err := r.read()
+		switch {
+		case err != nil:
+			return fmt.Sprintf("%s cannot be read: %v", r.name, err)
+		case l.Cur != unix.RLIM_INFINITY:
+			return fmt.Sprintf("%s of %d MiB is set", r.set, l.Cur>>20)
+		}
 	}
 	b, err := readOvercommit()
 	switch mode := strings.TrimSpace(string(b)); {
