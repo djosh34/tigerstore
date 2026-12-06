@@ -3,6 +3,7 @@ package sim
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
@@ -132,6 +133,50 @@ func TestALaggedFollowerWaitsForTheClientsMovedStop(t *testing.T) {
 	}, nil)
 }
 
+// TestAFenceTooLateToEndFailsTheRun is #1115's review: a fence after the
+// clients' stop must end before the run does, the node refused and fenced
+// by its start, which comes up to a second after the flip. One tried a
+// second before the end left the node down and not fenced, and the end's
+// checks failed it; FenceAt says so instead.
+func TestAFenceTooLateToEndFailsTheRun(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.length() - Second - Millisecond
+		res, err := runWith(t, cfg, nil)
+		if err == nil || !strings.Contains(err.Error(), "FenceAt: no follower fenced by") {
+			t.Fatalf("a fence tried %s before the run's end: got %v, want FenceAt's failure", seconds(cfg.length()-cfg.FenceAt), err)
+		}
+		if res == nil {
+			return Stats{}
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAFenceAfterTheLagFailsTheRun is #1115's review: LagAtEnd's
+// follower, held back once the clients stop with its links down until the
+// end, counts as one the cluster lost. In three nodes a fence after it
+// took the third node, which left no quorum, and the run failed on a watch
+// that could not catch up; FenceAt says instead that it finds no follower
+// the cluster can lose.
+func TestAFenceAfterTheLagFailsTheRun(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.LagAtEnd = true
+		cfg.FenceAt = cfg.Duration + cfg.Heal + cfg.ClientTimeout + 600*Millisecond
+		res, err := runWith(t, cfg, nil)
+		if err == nil || !strings.Contains(err.Error(), "FenceAt: no follower up that the cluster can lose to fence") {
+			t.Fatalf("a fence after LagAtEnd held a follower back in three nodes: got %v, want FenceAt's failure", err)
+		}
+		if res == nil {
+			return Stats{}
+		}
+		return res.Stats
+	}, nil)
+}
+
 // TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow is #1004's
 // Opus review: the member the membership work added leaves on its removal
 // after healing, and its node, inactive then, moves the rule's start
@@ -175,10 +220,9 @@ func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) 
 // rule counts came while it was in.
 //
 // Its fence's first two tries find no record a sync's mark claims, as a
-// seed under the race detector found (#1109): after the clients' stop no
-// write comes to sync a mark, and the run failed at the first. The node
-// starts again, syncs a mark alone once idle, and is fenced at a later
-// try.
+// seed under the race detector found (#1109), where the run failed at the
+// first: injected misses (Config.fenceMisses). The node is left up, and
+// is fenced at a later try with the one crash the fence makes.
 func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
@@ -199,8 +243,11 @@ func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if missed != cfg.fenceMisses || fencedAt < cfg.FenceAt+int64(missed)*Second {
-			t.Fatalf("the fence missed %d of %d tries and fenced the node at %s: the test shows no try after a miss", missed, cfg.fenceMisses, seconds(fencedAt))
+		if missed != cfg.fenceMisses {
+			t.Fatalf("the fence missed %d of %d tries: the test shows no try after a miss", missed, cfg.fenceMisses)
+		}
+		if res.Stats.Crashes != 1 {
+			t.Fatalf("a run with no faults crashed its nodes %d times for a fence that missed %d tries, want once: a try that misses leaves the node up", res.Stats.Crashes, missed)
 		}
 		if fencedAt < healAt+cfg.Heal {
 			t.Fatalf("the node was fenced at %s, before the clients stopped at %s: the test shows nothing", seconds(fencedAt), seconds(healAt+cfg.Heal))
