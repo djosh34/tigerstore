@@ -53,6 +53,25 @@ func TestUnsafeNoFsyncReachesWL(t *testing.T) {
 	}
 }
 
+// --memory-mlock reaches wl, whose store's slab keeps the fixed 48 GiB
+// on a locked node (#778, #1118): dropped, a locked node mapped a slab
+// doubled from its budget, which the limit on locked memory counts whole
+// (#1121's review).
+func TestMemoryMlockReachesWL(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--memory-mlock"}, true}} {
+		c, err := parseArgs(t, tc.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, nil, 0, 0, 0).MemoryMlock; got != tc.want {
+			t.Errorf("%v: wl's MemoryMlock %v; want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestPeerCertAllowedFlags(t *testing.T) {
 	c, err := parseArgs(t, "--peer-cert-allowed-cn", "old", "--peer-cert-allowed-cn", "node1,node2", "--peer-cert-allowed-hostname", "a.example,10.0.0.1")
 	if err != nil {
