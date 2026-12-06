@@ -49,9 +49,12 @@ deadline=${DEADLINE:-1320}
 ) &
 watchdog=$!
 # shmDir is TestCompact's directory on the tmpfs while it runs (#802): the
-# trap removes it if the run fails or is killed.
+# trap removes it if the run fails or is killed. Every command in the trap
+# is guarded: under set -e a failing one ends the script with its status,
+# and the watchdog, its sleep killed, may have exited before the kill
+# (#1110).
 shmDir=""
-trap 'pkill -P "$watchdog" 2>/dev/null; kill "$watchdog" 2>/dev/null; [ -z "$shmDir" ] || rm -rf "$shmDir"' EXIT
+trap 'pkill -P "$watchdog" 2>/dev/null || true; kill "$watchdog" 2>/dev/null || true; [ -z "$shmDir" ] || rm -rf "$shmDir" || true' EXIT
 
 phase "building tigerstore and the factory"
 go build ${RACE:+-race} -o "$work/tigerstore" "$repo/cmd/tigerstore"
