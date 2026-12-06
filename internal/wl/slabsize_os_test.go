@@ -103,6 +103,28 @@ func TestTheSlabReadsItsLimitsAndOvercommit(t *testing.T) {
 	}
 }
 
+// A budget too small to double, or a locked node, reads none of the
+// limits: their slab is fixed whatever they say (#1121's narrow check).
+func TestASlabThatCannotDoubleReadsNoLimit(t *testing.T) {
+	al, dl, oc := readAddressLimit, readDataLimit, readOvercommit
+	t.Cleanup(func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc })
+	reads := 0
+	limit := func() (unix.Rlimit, error) { reads++; return unix.Rlimit{}, nil }
+	readAddressLimit, readDataLimit = limit, limit
+	readOvercommit = func() ([]byte, error) { reads++; return []byte("2\n"), nil }
+	for _, c := range []struct {
+		budget int64
+		locked bool
+	}{{1 << 30, false}, {24 << 30, false}, {128 << 30, true}} {
+		if got, why := slabFor(c.budget, c.locked); got != slabBytes {
+			t.Errorf("a budget of %d GiB, locked %v: a slab of %d MiB (%s), want the fixed one", c.budget>>30, c.locked, got>>20, why)
+		}
+	}
+	if reads != 0 {
+		t.Fatalf("slabs that cannot double read the limits %d times, want none", reads)
+	}
+}
+
 // hostRoom is why this host does not leave the room for a doubled slab,
 // "" if it does: only both limits read and unlimited, and an overcommit
 // mode of 0 or 1, leave it. It reads them here, not through the node's
@@ -195,10 +217,10 @@ func servedRead(t *testing.T, tc *testCluster) {
 }
 
 // startedSlab starts a node of budget bytes, its pages locked or not,
-// whose logger writes to out, and returns its slab's size once it served
-// a read. With stop, it stops the node and unmaps its store before it
+// whose logger writes to logOut, and returns its slab's size once it
+// served a read. It stops the node and unmaps its store before it
 // returns, so that what follows has the room.
-func startedSlab(t *testing.T, budget int64, locked, stop bool, logOut func([]byte) (int, error)) int {
+func startedSlab(t *testing.T, budget int64, locked bool, logOut func([]byte) (int, error)) int {
 	t.Helper()
 	loopOf := watchLoops(t)
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
@@ -213,11 +235,9 @@ func startedSlab(t *testing.T, budget int64, locked, stop bool, logOut func([]by
 	if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
 		t.Fatal("the node's loop ran nothing posted")
 	}
-	if stop {
-		tc.stop(t)
-		if err := l.n.st.close(); err != nil {
-			t.Fatal(err)
-		}
+	tc.stop(t)
+	if err := l.n.st.close(); err != nil {
+		t.Fatal(err)
 	}
 	return got
 }
@@ -248,7 +268,7 @@ func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 			// more room than a node (#1121's re-check).
 			var mu sync.Mutex
 			var out bytes.Buffer
-			got := startedSlab(t, budget, c.locked, true, func(p []byte) (int, error) {
+			got := startedSlab(t, budget, c.locked, func(p []byte) (int, error) {
 				mu.Lock()
 				defer mu.Unlock()
 				return out.Write(p)
@@ -385,6 +405,18 @@ func limitChildRun(t *testing.T, limit string) {
 	if limit == "data" {
 		resource, field, reason = unix.RLIMIT_DATA, "VmData", "a data-size limit (RLIMIT_DATA, ulimit -d)"
 	}
+	// The address-space limit is read first, and names its own reason: an
+	// inherited one fails the data child here, and says so (#1121's narrow
+	// check).
+	if limit == "data" {
+		var as unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_AS, &as); err != nil {
+			t.Fatal(err)
+		}
+		if as.Cur != unix.RLIM_INFINITY {
+			t.Fatalf("the data limit's child inherits an address-space limit of %d MiB, which the node names first: the test needs none", as.Cur>>20)
+		}
+	}
 	size := procStatus(t, field)
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(resource, &lim); err != nil {
@@ -403,7 +435,7 @@ func limitChildRun(t *testing.T, limit string) {
 	const budget = 32 << 30
 	var mu sync.Mutex
 	var out bytes.Buffer
-	got := startedSlab(t, budget, false, true, func(p []byte) (int, error) {
+	got := startedSlab(t, budget, false, func(p []byte) (int, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return out.Write(p)
