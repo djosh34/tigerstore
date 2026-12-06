@@ -173,23 +173,34 @@ func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) 
 // exited and called no more, so the rule lost 2 s of its calls. A node
 // that goes out after the clients stopped moves neither: every call the
 // rule counts came while it was in.
+//
+// Its fence's first two tries find no record a sync's mark claims, as a
+// seed under the race detector found (#1109): after the clients' stop no
+// write comes to sync a mark, and the run failed at the first. The node
+// starts again, syncs a mark alone once idle, and is fenced at a later
+// try.
 func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
 		cfg.Faults = Faults{}
 		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
+		cfg.fenceMisses = 2
 		var stop, from, healAt, fencedAt int64
+		var missed int
 		res, err := runWith(t, cfg, func(s *Sim) error {
 			i := slices.IndexFunc(s.nodes, (*node).out)
 			if i < 0 || len(s.nodes[i].fences) == 0 {
 				return errors.New("no node was fenced: the test shows nothing")
 			}
 			fencedAt = s.nodes[i].fences[len(s.nodes[i].fences)-1]
-			stop, from, healAt = s.stopAt, s.liveFrom(), s.healAt
+			stop, from, healAt, missed = s.stopAt, s.liveFrom(), s.healAt, s.fenceMissed
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if missed != cfg.fenceMisses || fencedAt < cfg.FenceAt+int64(missed)*Second {
+			t.Fatalf("the fence missed %d of %d tries and fenced the node at %s: the test shows no try after a miss", missed, cfg.fenceMisses, seconds(fencedAt))
 		}
 		if fencedAt < healAt+cfg.Heal {
 			t.Fatalf("the node was fenced at %s, before the clients stopped at %s: the test shows nothing", seconds(fencedAt), seconds(healAt+cfg.Heal))

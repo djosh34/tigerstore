@@ -267,6 +267,11 @@ type Config struct {
 	// formed first: TestSeeds' runs, whose rule over a set needs fenced
 	// nodes.
 	flipRecords bool
+	// fenceMisses, a test's, is how many of FenceAt's tries after the
+	// clients' stop find, after their crash, no record a sync's mark
+	// claims, whatever the log holds: such a try, which a seed under the
+	// race detector may make, restarts the node and tries again (#1109).
+	fenceMisses int
 }
 
 // Wave is a change of the faults' rates (Config.Waves).
@@ -743,6 +748,9 @@ type Sim struct {
 	// can elect no leader at its end (lostQuorum), 0 while a quorum
 	// stays. lastFenceAt is when a node was last fenced for good.
 	quorumLostAt, lastFenceAt int64
+	// fenceMissed is how many of a test's misses FenceAt made
+	// (Config.fenceMisses).
+	fenceMissed int
 	// lagged is LagAtEnd's follower, whose links are down until the end.
 	lagged *node
 	// downFor is how long HoldDown keeps its follower down.
@@ -1724,19 +1732,26 @@ func (s *Sim) fenceFollower() {
 		}
 		n.why = "the run damaged its log to fence it"
 		s.crash(n)
-		if !s.flipWLRecord(n) {
+		if !s.flipFenced(n) {
 			// The log holds no record a sync's mark claims yet, as right
 			// after a sync with no mark past the checkpoint's offset:
 			// damage there reads as the torn last sync (wlClaimed). The
 			// node starts again and the fence is tried 100 ms later, while
-			// the clients run (#1074's Opus re-check).
+			// the clients run (#1074's Opus re-check). After their stop no
+			// write comes to sync a mark: the node, started again, syncs
+			// one alone once idle (wl's markIdle, at a tick), so the fence
+			// is tried a second later, until the run's end (#1109).
+			retry := 100 * Millisecond
 			if s.now() >= s.stopAt {
-				s.fail("FenceAt: node %d's log held no record a sync's mark claims to damage by the clients' stop at %d ms", n.id, s.stopAt/Millisecond)
-				return
+				retry = Second
+				if s.now()+retry >= s.endAt {
+					s.fail("FenceAt: node %d's log held no record a sync's mark claims to damage by the run's end at %d ms", n.id, s.endAt/Millisecond)
+					return
+				}
 			}
 			s.tracef("node %d: no record a mark claims to damage to fence it yet", n.id)
 			s.restartLater(n, 1)
-			s.after(100*Millisecond, s.fenceFollower)
+			s.after(retry, s.fenceFollower)
 			return
 		}
 		n.corrupted = true
@@ -1753,6 +1768,16 @@ func (s *Sim) fenceFollower() {
 		return
 	}
 	s.fail("FenceAt: no follower up to fence from %d ms to the heal at %d ms", s.cfg.FenceAt/Millisecond, s.healAt/Millisecond)
+}
+
+// flipFenced is flipWLRecord for FenceAt, but for a test's misses after
+// the clients' stop (Config.fenceMisses). The lock is held.
+func (s *Sim) flipFenced(n *node) bool {
+	if s.fenceMissed < s.cfg.fenceMisses && s.now() >= s.stopAt {
+		s.fenceMissed++
+		return false
+	}
+	return s.flipWLRecord(n)
 }
 
 // lagAtEndKey is the key of LagAtEnd's own write, which no client uses.
