@@ -69,7 +69,7 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	if s.top != minClass || s.resident() != top {
 		t.Fatalf("an emptied slab's top is at %d, and it counts %d bytes resident, want %d and %d until it gives them back", s.top, s.resident(), minClass, top)
 	}
-	for s.giveBack(slabDropStep) {
+	for s.giveBack() {
 	}
 	// Past the page its top, at its bottom, lies in.
 	if r := residentPages(t, s.mem[pageSize:top]); r != 0 || s.held != 0 {
@@ -129,7 +129,7 @@ func TestAnEmptiedSlabGivesItsPagesBackInSteps(t *testing.T) {
 	for {
 		held := s.held
 		start := time.Now()
-		more := s.giveBack(slabDropStep)
+		more := s.giveBack()
 		took := time.Since(start)
 		steps++
 		gave := held - max(s.held, s.top)
@@ -169,10 +169,10 @@ func TestARefusedDropStaysCounted(t *testing.T) {
 		}
 	}
 	st.slab.shrink(pageSize)
-	if more := st.slab.giveBack(slabDropStep); more || !st.slab.refused {
+	if more := st.slab.giveBack(); more || !st.slab.refused {
 		t.Fatalf("a refused drop left more to give back (%v), refused %v", more, st.slab.refused)
 	}
-	if st.slab.giveBack(slabDropStep) {
+	if st.slab.giveBack() {
 		t.Fatal("a turn tries the refused pages again")
 	}
 	if st.slab.resident() != top || st.outside() != before {

@@ -176,14 +176,14 @@ var slabDrop = dropPages
 // since lies below it. Pages the system refuses, locked ones before Linux
 // 5.18, stay held, counted as resident, and are not tried again, as the
 // key arena's are (#1028's review, #1117).
-func (s *slab) giveBack(step int) bool {
+func (s *slab) giveBack() bool {
 	if s.held <= s.top || s.refused {
 		if s.held <= s.top {
 			s.held = 0
 		}
 		return false
 	}
-	from := (max(s.top, s.held-step) + pageSize - 1) &^ (pageSize - 1)
+	from := (max(s.top, s.held-slabDropStep) + pageSize - 1) &^ (pageSize - 1)
 	if from >= s.held {
 		s.held = 0
 		return false

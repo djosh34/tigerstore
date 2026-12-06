@@ -974,7 +974,7 @@ func (st *store) keepWithin() {
 	// The pages a trim left past the slab's top go back a step a call,
 	// counted until then (giveBack, #962's review): a trim of a 32nd of a
 	// budget of 8 GiB or less goes back in the call that made it.
-	defer st.slab.giveBack(slabDropStep)
+	defer st.slab.giveBack()
 	st.relimit()
 	if st.slab.used <= st.limit && int64(st.slab.top) <= st.topMax() {
 		return

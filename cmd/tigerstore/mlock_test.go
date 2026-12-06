@@ -36,9 +36,9 @@ func TestMemoryMlockLocksPagesAsTheyAreTouched(t *testing.T) {
 		t.Fatalf("the child: %v\n%s", err, out)
 	}
 	line := ""
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.HasPrefix(l, "mlock: ") {
-			line = strings.TrimPrefix(l, "mlock: ")
+	for l := range strings.SplitSeq(string(out), "\n") {
+		if rest, ok := strings.CutPrefix(l, "mlock: "); ok {
+			line = rest
 		}
 	}
 	if skip, ok := strings.CutPrefix(line, "skip "); ok {
@@ -58,18 +58,18 @@ func TestMemoryMlockLocksPagesAsTheyAreTouched(t *testing.T) {
 // grew, in kB, or why it cannot.
 func mlockChildRun() {
 	if err := unix.Mlockall(mlockFlags &^ unix.MCL_CURRENT); err != nil {
-		fmt.Printf("mlock: skip mlockall: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stdout, "mlock: skip mlockall: %v\n", err)
 		return
 	}
 	before := vmRSS()
 	b, err := unix.Mmap(-1, 0, 4<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS|unix.MAP_NORESERVE)
 	if err != nil {
-		fmt.Printf("mlock: skip mmap of 4 MiB under the limit on locked memory: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stdout, "mlock: skip mmap of 4 MiB under the limit on locked memory: %v\n", err)
 		return
 	}
 	after := vmRSS()
 	_ = unix.Munmap(b)
-	fmt.Printf("mlock: %d\n", after-before)
+	_, _ = fmt.Fprintf(os.Stdout, "mlock: %d\n", after-before)
 }
 
 // vmRSS is the process's resident memory in kB.
@@ -78,7 +78,7 @@ func vmRSS() int {
 	if err != nil {
 		return 0
 	}
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "VmRSS:" {
 			n, _ := strconv.Atoi(f[1])
 			return n
