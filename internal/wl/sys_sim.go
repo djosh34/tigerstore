@@ -269,6 +269,9 @@ const (
 // slabBytes, whatever the budget.
 func slabFor(int64, bool) int { return slabBytes }
 
+// slabRoom is none: the simulator's slab is fixed (slabAtMost).
+func slabRoom(int64) int { return 0 }
+
 // SimFootprint is what a node of the simulator makes at its start with
 // budget bytes: its rings and stage, and the room its store's tables
 // reserve.

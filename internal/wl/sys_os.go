@@ -369,9 +369,17 @@ const (
 // every byte of it against the limit on locked memory (RLIMIT_MEMLOCK)
 // from the start: such a node keeps the fixed 48 GiB, and at most 24 GiB
 // of records (#962's ruling on its review's finding 1).
+// slabRoom is the address space a start maps after its store's slab: the
+// rings and the stage (sizeFor), and a GiB for Go's heap to grow into,
+// which a slab under an address-space limit must leave (slabAtMost,
+// #962's re-check).
+func slabRoom(budget int64) int { return int(sizeFor(budget).mapped()) + 1<<30 }
+
 func slabFor(budget int64, locked bool) int {
 	if locked {
 		return slabBytes
 	}
-	return int(max(slabBytes, 2*budget))
+	// A budget past 64 TiB asks for the whole address space, 128 TiB:
+	// past it the doubling wrapped and gave 48 GiB (#962's re-check).
+	return int(max(slabBytes, 2*min(budget, 64<<40)))
 }

@@ -3,7 +3,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"strconv"
@@ -44,6 +48,9 @@ func TestMemoryMlockLocksPagesAsTheyAreTouched(t *testing.T) {
 	if skip, ok := strings.CutPrefix(line, "skip "); ok {
 		t.Skip(skip)
 	}
+	if bad, ok := strings.CutPrefix(line, "error "); ok {
+		t.Fatalf("the child: %s", bad)
+	}
 	grew, err := strconv.Atoi(line)
 	if err != nil {
 		t.Fatalf("the child said %q\n%s", line, out)
@@ -57,32 +64,82 @@ func TestMemoryMlockLocksPagesAsTheyAreTouched(t *testing.T) {
 // mlockChildRun locks the process, maps 4 MiB, and prints how far VmRSS
 // grew, in kB, or why it cannot.
 func mlockChildRun() {
+	// Only the system's limits skip: a lock it refuses (EPERM, ENOMEM) or
+	// a mapping past the limit on locked memory (EAGAIN). Bad flags, or no
+	// measure, fail (#962's re-check).
+	limited := func(err error) bool {
+		return errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOMEM) || errors.Is(err, unix.EAGAIN)
+	}
 	if err := unix.Mlockall(mlockFlags &^ unix.MCL_CURRENT); err != nil {
-		_, _ = fmt.Fprintf(os.Stdout, "mlock: skip mlockall: %v\n", err)
+		verdict := "error"
+		if limited(err) {
+			verdict = "skip"
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "mlock: %s mlockall: %v\n", verdict, err)
 		return
 	}
 	before := vmRSS()
 	b, err := unix.Mmap(-1, 0, 4<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS|unix.MAP_NORESERVE)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stdout, "mlock: skip mmap of 4 MiB under the limit on locked memory: %v\n", err)
+		verdict := "error"
+		if limited(err) {
+			verdict = "skip"
+		}
+		_, _ = fmt.Fprintf(os.Stdout, "mlock: %s mmap of 4 MiB under the limit on locked memory: %v\n", verdict, err)
 		return
 	}
 	after := vmRSS()
+	if before < 0 || after < 0 {
+		_, _ = fmt.Fprintf(os.Stdout, "mlock: error no VmRSS in /proc/self/status\n")
+		return
+	}
 	_ = unix.Munmap(b)
 	_, _ = fmt.Fprintf(os.Stdout, "mlock: %d\n", after-before)
 }
 
-// vmRSS is the process's resident memory in kB.
+// vmRSS is the process's resident memory in kB, -1 if it cannot be read.
 func vmRSS() int {
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
-		return 0
+		return -1
 	}
 	for l := range strings.SplitSeq(string(b), "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "VmRSS:" {
-			n, _ := strconv.Atoi(f[1])
+			n, err := strconv.Atoi(f[1])
+			if err != nil {
+				return -1
+			}
 			return n
 		}
 	}
-	return 0
+	return -1
+}
+
+// start locks with mlockFlags, the flags the test above covers: a start
+// that named its own flags would pass it (#962's re-check).
+func TestStartLocksWithMlockFlags(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls, flagged int
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Mlockall" {
+			calls++
+			if len(call.Args) == 1 {
+				if id, ok := call.Args[0].(*ast.Ident); ok && id.Name == "mlockFlags" {
+					flagged++
+				}
+			}
+		}
+		return true
+	})
+	if calls == 0 || flagged != calls {
+		t.Fatalf("main.go calls Mlockall %d times, %d of them with mlockFlags; want every call with it", calls, flagged)
+	}
 }

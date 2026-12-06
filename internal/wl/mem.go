@@ -171,33 +171,34 @@ const slabDropStep = 256 << 20
 var slabDrop = dropPages
 
 // giveBack gives back the pages a shrink left past the slab's top (held),
-// slabDropStep at most, from the highest down, and reports whether pages
-// are left to give back. Pages past the top are free: a slot handed out
+// left bytes at most, from the highest down, and returns what it gave
+// back; giving reports whether pages are left to give back. Pages past the top are free: a slot handed out
 // since lies below it. Pages the system refuses, locked ones before Linux
 // 5.18, stay held, counted as resident, and are not tried again, as the
 // key arena's are (#1028's review, #1117).
-func (s *slab) giveBack() bool {
-	if s.held <= s.top || s.refused {
+func (s *slab) giveBack(left int) int {
+	if s.held <= s.top || s.refused || left < pageSize {
 		if s.held <= s.top {
 			s.held = 0
 		}
-		return false
+		return 0
 	}
-	from := (max(s.top, s.held-slabDropStep) + pageSize - 1) &^ (pageSize - 1)
+	// The page the top lies in stays: slots below the top may be in it.
+	from := (max(s.top, s.held-left) + pageSize - 1) &^ (pageSize - 1)
 	if from >= s.held {
 		s.held = 0
-		return false
+		return 0
 	}
 	if !slabDrop(s.mem[from:s.held]) {
 		s.refused = true
-		return false
+		return 0
 	}
-	// The page the top lies in stays: slots below the top may be in it.
+	gave := s.held - from
 	s.held = from
 	if s.held <= (s.top+pageSize-1)&^(pageSize-1) {
 		s.held = 0
 	}
-	return s.giving()
+	return gave
 }
 
 // giving reports whether the slab has pages to give back on a later turn.

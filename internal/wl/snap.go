@@ -164,6 +164,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 		_ = f.Close()
 		return err
 	}
+	logSmallerSlab(n.logf, st, old.budget)
 	st.log = old.log
 	st.goLive = old.goLive
 	st.slabCap = old.slabCap

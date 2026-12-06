@@ -173,6 +173,9 @@ type store struct {
 	// bad is the first value read back that did not match its checksum
 	// (#708): the loop stops on it, and no read serves it.
 	bad error
+	// dropLeft is what the slab may still give back on this turn of the
+	// loop (keepWithin, newTurn).
+	dropLeft int
 	// locked is set on a node whose pages are locked (--memory-mlock):
 	// its slab keeps the fixed slabBytes, and an install's store too.
 	locked bool
@@ -231,15 +234,39 @@ func newStore() (*store, error) { return newStoreFor(0, false) }
 var mapSlab = newSlab
 
 // slabAtMost maps a slab of want bytes, or, refused, the largest of its
-// halves down to slabBytes that the system maps: an address-space limit
-// (RLIMIT_AS) took the doubled slab where the fixed one fit (#962's
-// review). The records are kept within half of it (relimit).
-func slabAtMost(want int) (*slab, error) {
+// halves down to slabBytes that the system maps with room bytes more for
+// what the node maps after it: an address-space limit (RLIMIT_AS) took
+// the doubled slab where the fixed one fit (#962's review), and a slab
+// that left no room failed the start at its next mapping (#962's
+// re-check). The records are kept within half of it (relimit). The fixed
+// slab needs no room: main mapped it as it is.
+func slabAtMost(want, room int) (*slab, error) {
 	for n := want; ; n = max(n/2, slabBytes) {
 		s, err := mapSlab(n)
-		if err == nil || n <= slabBytes {
+		if n <= slabBytes {
 			return s, err
 		}
+		if err != nil {
+			continue
+		}
+		if room == 0 {
+			return s, nil
+		}
+		if r, err := mmapBytes(room); err == nil {
+			_ = unixMunmap(r)
+			return s, nil
+		}
+		_ = unixMunmap(s.mem)
+	}
+}
+
+// logSmallerSlab logs, through logf, a store whose slab the system mapped
+// smaller than its budget asks (slabAtMost): its records' cap is half of
+// it. At start, and when the node installs a snapshot, where the old store
+// still mapped is likelier to leave less room (#962's re-check).
+func logSmallerSlab(logf func(string, ...any), st *store, budget int64) {
+	if got, want := len(st.slab.mem), slabFor(budget, st.locked); got < want {
+		logf("the system maps a slab of %d MiB, not the %d MiB the budget asks (an address-space limit): at most %d MiB of records stay in memory", got>>20, want>>20, got>>21)
 	}
 }
 
@@ -255,6 +282,8 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 		seed:   maphash.MakeSeed(),
 		nhist:  1,
 		leases: map[int64]*lease{},
+		// A store's first turn, before the loop starts its turns.
+		dropLeft: slabDropStep,
 	}
 	var err error
 	if st.keys, err = mmapSlice[keyEnt](maxKeys); err != nil {
@@ -266,11 +295,14 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 	if st.kmem, err = newSlab(keyArena); err != nil {
 		return nil, err
 	}
-	st.locked = locked
-	if st.slab, err = slabAtMost(slabFor(budget, locked)); err != nil {
+	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
 		return nil, err
 	}
-	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
+	// The slab last: a doubled slab that the system mapped before the
+	// history left no room for it under an address-space limit (#962's
+	// re-check).
+	st.locked = locked
+	if st.slab, err = slabAtMost(slabFor(budget, locked), slabRoom(budget)); err != nil {
 		return nil, err
 	}
 	st.tree.init(st)
@@ -680,7 +712,7 @@ func (st *store) setBudget(budget, mapped int64) {
 // ruling (a)+(b) on #1036; without it, as Go's need grew, the store held
 // more than its budget, TestTheSlabsTopStaysWithinTheBudget).
 func (st *store) relimit() {
-	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
+	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.resident()))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
 	if st.slabCap > 0 {
 		st.limit = min(st.limit, st.slabCap)
 	}
@@ -967,14 +999,20 @@ func (st *store) idleTrim() bool {
 // loop: a read builds the records it finds let go again (load), and a node
 // that serves reads alone grew its slab past its budget (past-ram's cache
 // mode). Neither holds a record's bytes past its end: a reply copies them.
+// newTurn starts a turn of the loop: the slab may give back slabDropStep
+// of its pages again (keepWithin).
+func (st *store) newTurn() { st.dropLeft = slabDropStep }
+
 func (st *store) keepWithin() {
 	if st.budget == 0 {
 		return
 	}
-	// The pages a trim left past the slab's top go back a step a call,
-	// counted until then (giveBack, #962's review): a trim of a 32nd of a
-	// budget of 8 GiB or less goes back in the call that made it.
-	defer st.slab.giveBack()
+	// The pages a trim left past the slab's top go back slabDropStep a
+	// turn of the loop at most, whatever number of applies it ends,
+	// counted until then (giveBack, #962's review and re-check): a trim of
+	// a 32nd of a budget of 8 GiB or less goes back in the turn that made
+	// it.
+	defer func() { st.dropLeft -= st.slab.giveBack(st.dropLeft) }()
 	st.relimit()
 	if st.slab.used <= st.limit && int64(st.slab.top) <= st.topMax() {
 		return
