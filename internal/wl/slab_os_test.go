@@ -3,6 +3,7 @@
 package wl
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -219,12 +220,21 @@ func TestANodesSlabIsSizedFromItsBudgetUnlessLocked(t *testing.T) {
 			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 				tc.config = func(c *Config) { c.MemoryBudget, c.MemoryMlock = budget, locked }
 			})
-			var l *loop
-			for deadline := time.Now().Add(30 * time.Second); l == nil; time.Sleep(10 * time.Millisecond) {
-				if l = loopOf(tc.ids[0]); l == nil && time.Now().After(deadline) {
-					t.Fatal("the node's loop did not start in 30 s")
+			// A node that served a read has set its loop up: the loop is
+			// told to the test before its eventfd, and a post to it before
+			// that raced with its start (#962's CI).
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			c := tc.rawClient(t, tc.endpoints[0])
+			for {
+				if _, err := c.Get(ctx, "/k"); err == nil {
+					break
+				} else if ctx.Err() != nil {
+					t.Fatalf("the node serves no read 30 s after its start: %v", err)
 				}
+				time.Sleep(10 * time.Millisecond)
 			}
+			l := loopOf(tc.ids[0])
 			var got int
 			if !onLoop(l, func() { got = len(l.n.st.slab.mem) }) {
 				t.Fatal("the node's loop ran nothing posted")
