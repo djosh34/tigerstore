@@ -260,7 +260,7 @@ func (cw *ckptWriter) write(c *ckptChunk) error {
 		return fmt.Errorf("write a checkpoint: %w", err)
 	}
 	if cw.unsynced += int64(len(c.buf)); cw.unsynced >= ckptSyncEvery && !c.last {
-		if err := cw.f.Sync(); err != nil {
+		if err := cw.sys.sync(cw.f); err != nil {
 			return fmt.Errorf("sync a checkpoint: %w", err)
 		}
 		cw.unsynced = 0
@@ -270,7 +270,7 @@ func (cw *ckptWriter) write(c *ckptChunk) error {
 	if !c.last {
 		return nil
 	}
-	if err := cw.f.Sync(); err != nil {
+	if err := cw.sys.sync(cw.f); err != nil {
 		return fmt.Errorf("sync a checkpoint: %w", err)
 	}
 	select {
@@ -1166,7 +1166,7 @@ func loadCkptChecked(f ckptFile, gen int, st *store, check bool) (ckptMeta, erro
 					return m, err
 				}
 			}
-			st.changes = append(st.changes, change{rev: int64(rev), key: ids[fid], del: del != 0})
+			st.addChange(change{rev: int64(rev), key: ids[fid], del: del != 0})
 		default:
 			return m, fmt.Errorf("%s: %w: a record of kind %d", f.Name(), ErrCorruptCheckpoint, kind)
 		}
@@ -1236,7 +1236,7 @@ func writeFileSynced(sys sysEnv, path string, b []byte) error {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := sys.sync(f); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -1259,7 +1259,7 @@ func syncDir(sys sysEnv, dir string) error {
 	if err != nil {
 		return err
 	}
-	err = d.Sync()
+	err = sys.sync(d)
 	if cerr := d.Close(); err == nil {
 		err = cerr
 	}
@@ -1429,12 +1429,12 @@ type ckptHeader struct {
 // selfContained writes to dst the checkpoint in src with every value in
 // it: a follower has neither this node's log nor its checkpoint before.
 // Values the file names in the log are read from log. Once ctx is done
-// it reads no more of them, and fails at the copy's end.
+// it reads no more of the file or the log, and fails (#941).
 func selfContained(ctx context.Context, src file, log durableLog, dst io.Writer) error {
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return copyCkpt(src, func(p []byte, inFile bool, at int64) error {
+	return copyCkpt(ctxReader{ctx, src}, func(p []byte, inFile bool, at int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1444,6 +1444,19 @@ func selfContained(ctx context.Context, src file, log durableLog, dst io.Writer)
 		}
 		return log.readDurable(p, at)
 	}, dst, nil)
+}
+
+// ctxReader reads r until ctx is done, then fails with ctx's error.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // rewriteCkpt copies the checkpoint r holds, every value in it, to dst

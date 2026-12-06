@@ -12,6 +12,7 @@ import (
 // A budget past 24 GiB reserves a slab of twice its size, so the store
 // keeps records up to the budget's limit, not up to half a slab of a
 // fixed 48 GiB: a budget of 64 GiB kept at most 24 GiB of records (#778).
+// The limit leaves the slab's slack out (slabSlack, #1036).
 func TestALargeBudgetKeepsRecordsPastHalfTheFixedSlab(t *testing.T) {
 	for _, budget := range []int64{1 << 30, 32 << 30, 64 << 30, 128 << 30} {
 		st, err := newStoreFor(budget)
@@ -19,7 +20,7 @@ func TestALargeBudgetKeepsRecordsPastHalfTheFixedSlab(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.setBudget(budget, 0)
-		want := st.budget - st.goNeed() - (st.outside() - int64(st.slab.top))
+		want := st.budget - st.goNeed() - (st.outside() - int64(st.slab.top)) - slabSlack(st.budget)
 		t.Logf("budget %d GiB: a slab of %d GiB, a limit of %d MiB", budget>>30, len(st.slab.mem)>>30, st.limit>>20)
 		if st.limit != want {
 			t.Errorf("budget %d GiB: the records' limit is %d MiB, half a slab of %d GiB, not the %d MiB the budget leaves them", budget>>30, st.limit>>20, len(st.slab.mem)>>30, want>>20)
@@ -55,9 +56,7 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	for _, off := range offs {
 		s.free(off, 64<<10)
 	}
-	if err := s.shrink(pageSize); err != nil {
-		t.Fatalf("an emptied slab gave its pages back with %v", err)
-	}
+	s.shrink(pageSize)
 	vec := make([]byte, (top+pageSize-1)/pageSize)
 	if _, _, e := unix.Syscall(unix.SYS_MINCORE, uintptr(unsafe.Pointer(&s.mem[0])), uintptr(top), uintptr(unsafe.Pointer(&vec[0]))); e != 0 {
 		t.Fatal(e)
@@ -66,7 +65,7 @@ func TestAnEmptiedSlabGivesItsPagesBack(t *testing.T) {
 	for _, v := range vec {
 		resident += int(v & 1)
 	}
-	if resident != 0 || s.top != minClass {
-		t.Fatalf("an emptied slab keeps %d of its %d pages resident, its top at %d", resident, len(vec), s.top)
+	if resident != 0 || s.top != minClass || s.held != 0 {
+		t.Fatalf("an emptied slab keeps %d of its %d pages resident, its top at %d, %d bytes held", resident, len(vec), s.top, s.held)
 	}
 }

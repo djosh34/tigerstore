@@ -8,9 +8,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -36,6 +38,15 @@ type member struct {
 	format    uint8
 	run       uint64
 	confirmed uint64
+	// budget is the memory budget the member announced, 0 for none: the
+	// key cap holds every member's (node.keyCap).
+	budget int64
+	// seed marks a member of the bootstrap conf state, applied from its
+	// ConfChange of no origin (raft.Bootstrap's): its start was checked
+	// for the bootstrap's members (Config.check). One added by a client's
+	// ConfChange is not. A checkpoint keeps the mark; one written before
+	// it has none, as for an added member.
+	seed bool
 }
 
 // peerAddr is where the node dials m: the host and port of its first
@@ -79,6 +90,12 @@ const (
 	fieldRun       = 51
 	fieldConfirmed = 52
 	fieldEpoch     = 53
+	// fieldBudget is the member's memory budget (member.budget), only if
+	// it has one: a node with none announces what it did before.
+	fieldBudget = 54
+	// fieldSeed is member.seed, in a checkpoint only and only if set; an
+	// announcement's is never applied (applyAnnouncement).
+	fieldSeed = 55
 )
 
 // appendMemberState appends m as a checkpoint keeps it.
@@ -86,16 +103,29 @@ func appendMemberState(b []byte, m *member) []byte {
 	b = appendMember(b, m)
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
-	return appendVarintField(b, fieldConfirmed, m.confirmed)
+	b = appendVarintField(b, fieldConfirmed, m.confirmed)
+	if m.seed {
+		b = appendVarintField(b, fieldSeed, 1)
+	}
+	return appendBudget(b, m)
+}
+
+// appendBudget appends m's budget, if it has one.
+func appendBudget(b []byte, m *member) []byte {
+	if m.budget > 0 {
+		b = appendVarintField(b, fieldBudget, uint64(m.budget))
+	}
+	return b
 }
 
 // appendAnnouncement appends m's announcement of its name, client URLs,
 // format and run, confirming epoch.
-func appendAnnouncement(b []byte, m *member, epoch uint64) []byte {
-	b = appendMember(b, m)
+func appendAnnouncement(m *member, epoch uint64) []byte {
+	b := appendMember(nil, m)
 	b = appendVarintField(b, fieldFormat, uint64(m.format))
 	b = appendVarintField(b, fieldRun, m.run)
-	return appendVarintField(b, fieldEpoch, epoch)
+	b = appendVarintField(b, fieldEpoch, epoch)
+	return appendBudget(b, m)
 }
 
 // parseMember reads etcd's Member message, with the gate's state.
@@ -133,6 +163,10 @@ func parseAnnouncement(b []byte) (member, uint64, error) {
 			m.confirmed = v
 		case fieldEpoch:
 			epoch = v
+		case fieldBudget:
+			m.budget = int64(min(v, 1<<62))
+		case fieldSeed:
+			m.seed = v != 0
 		}
 		b = rest
 	}
@@ -174,8 +208,126 @@ var (
 var ErrRemoved = errors.New("the member was removed from the cluster")
 
 // removedNotice is what a member says on a connection from a member the
-// cluster removed, then its own ID, before it closes it.
+// cluster removed, then its own ID and the IDs it applied the removal of
+// (noticeBytes, #994), before it closes it.
 const removedNotice = 0x6465766f6d6572 // "removed"
+
+// noticeMaxRemoved bounds the removed IDs a notice may carry, as its
+// receiver reads it: 32 KiB of them, an eighth of the read buffer that
+// takes it (ptBuf).
+const noticeMaxRemoved = 4096
+
+// noticePage is how many removed IDs a notice carries: 8000 bytes, which
+// a fresh connection's first window takes whole, so the write before its
+// close is rarely cut (#1006's review).
+const noticePage = 1000
+
+// noticePages is where the next notice to each member takes up the
+// sorted removed IDs (noticeBytes), and sorted those IDs, taken when the
+// removed set last changed: a member removed that dials again gets the
+// next page. While the set is unchanged, one sender's notices to a member
+// offer every removed ID within ceil(len/noticePage) of them, whatever
+// the set's size (#1006's review); offered, not delivered, as a cut write
+// delivers only the notice's first 16 bytes. A change to the set starts
+// the pages again (#1078), and each sender keeps its own.
+// The bound: every page goes when the removed set changes, and a member's
+// entry goes once its pages wrap; a notice goes only to a member in
+// removed, never in members nor heard, so it holds at most one entry for
+// each removed member part-way through its pages (#1006's ruling).
+type noticePages struct {
+	sorted []uint64
+	of     int // len(removed) when sorted was taken
+	next   map[uint64]int
+}
+
+// noticeBytes is the notice this node sends member to, which it removed:
+// the notice and its own ID, as before #994, then how many IDs follow and
+// those IDs, the next page of the members whose removal it applied. A
+// receiver from before #994 reads the first 16 bytes and drops the rest.
+func (n *node) noticeBytes(to uint64) []byte {
+	b := binary.LittleEndian.AppendUint64(nil, removedNotice)
+	b = binary.LittleEndian.AppendUint64(b, n.id)
+	p := &n.notices
+	if p.sorted == nil || p.of != len(n.removed) {
+		// The removed set only grows: a removed ID never comes back.
+		p.sorted, p.of, p.next = slices.Sorted(maps.Keys(n.removed)), len(n.removed), nil
+	}
+	from := 0
+	if len(p.sorted) > noticePage {
+		from = p.next[to]
+		if p.next == nil {
+			p.next = map[uint64]int{}
+		}
+		if from+noticePage >= len(p.sorted) {
+			delete(p.next, to)
+		} else {
+			p.next[to] = from + noticePage
+		}
+	}
+	ids := p.sorted[from:min(from+noticePage, len(p.sorted))]
+	b = binary.LittleEndian.AppendUint64(b, uint64(len(ids)))
+	for _, id := range ids {
+		b = binary.LittleEndian.AppendUint64(b, id)
+	}
+	return b
+}
+
+// putNotice puts the notice to member to on s: its first 16 bytes, the
+// notice from before #994, in a TLS record of their own, then the list.
+// The write before the connection closes may be cut, by the socket's room
+// or a reset; a cut in the list's records drops the list, never the
+// notice (#1006's review).
+func (n *node) putNotice(s *sock, to uint64) {
+	b := n.noticeBytes(to)
+	s.put(b[:16])
+	s.seal()
+	s.put(b[16:])
+}
+
+// noticeIn reads what came back on outgoing peer connection v: nothing
+// but the notice that this node was removed, which names the member that
+// sent it, then the members whose removal it applied (noticeBytes). A
+// sender from before #994 sends no list, and closes: the notice counts as
+// soon as its 16 bytes are in, and the IDs once they all are.
+func (n *node) noticeIn(v *peerOut) {
+	s := &v.sock
+	if s.pw-s.pr < 16 {
+		return
+	}
+	if binary.LittleEndian.Uint64(s.pt[s.pr:]) != removedNotice {
+		s.pr = s.pw
+		return
+	}
+	if !v.noticed {
+		v.noticed = true
+		n.removalNotice(binary.LittleEndian.Uint64(s.pt[s.pr+8:]))
+	}
+	if ids, done := noticeRemoved(s.pt[s.pr+16 : s.pw]); done {
+		n.removalConsent(ids)
+		s.pr = s.pw
+	}
+}
+
+// noticeRemoved reads the removed IDs a notice carries past its first 16
+// bytes, from rest: whether they are all there, and the IDs. A count past
+// noticeMaxRemoved is no list: the notice counts as one from before #994.
+func noticeRemoved(rest []byte) (ids []uint64, done bool) {
+	if len(rest) < 8 {
+		return nil, false
+	}
+	k := binary.LittleEndian.Uint64(rest)
+	if k > noticeMaxRemoved {
+		return nil, true
+	}
+	if uint64(len(rest)-8) < 8*k {
+		return nil, false
+	}
+	ids = make([]uint64, k)
+	for i := range ids {
+		ids[i] = binary.LittleEndian.Uint64(rest[8+8*i:])
+	}
+	return ids, true
+}
 
 func (n *node) memberAt(id uint64) int {
 	return slices.IndexFunc(n.members, func(m member) bool { return m.id == id })
@@ -255,30 +407,7 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 		// Raft leaves a change of node None out.
 		cc.NodeId = new(uint64(0))
 	} else {
-		added := false
-		switch i := n.memberAt(cc.GetNodeId()); cc.GetType() {
-		case pb.ConfChangeAddNode, pb.ConfChangeAddLearnerNode:
-			if i >= 0 {
-				n.members[i].learner = false
-			} else {
-				added = true
-				m.id, m.learner = cc.GetNodeId(), cc.GetType() == pb.ConfChangeAddLearnerNode
-				n.members = append(n.members, m)
-				slices.SortFunc(n.members, func(a, b member) int { return compareIDs(a.id, b.id) })
-			}
-		case pb.ConfChangeRemoveNode:
-			n.members = slices.Delete(n.members, i, i+1)
-			if n.removed == nil {
-				n.removed = map[uint64]bool{}
-			}
-			n.removed[cc.GetNodeId()] = true
-		case pb.ConfChangeUpdateNode:
-			if !planted.On("B28") {
-				// Planted (B28): the change is answered, and the peer URLs
-				// stay as they were.
-				n.members[i].peerURLs = m.peerURLs
-			}
-		}
+		added := n.changeMembers(cc, m, origin)
 		// Every member confirms the new membership's support again.
 		n.formatEpoch = index
 		if added && n.budgetKeeps(len(n.members)) != nil {
@@ -293,6 +422,7 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 	}
 	n.confState = n.rn.ApplyConfChange(cc)
 	n.storage.confIndex = index
+	n.storage.confsApplied(index)
 	if origin == n.id {
 		n.answerMemberRequest(seq, rerr)
 	}
@@ -303,6 +433,37 @@ func (n *node) applyConfChange(cc *pb.ConfChange, index uint64) error {
 		n.shell.membersChanged()
 	}
 	return nil
+}
+
+// changeMembers takes change cc, of member m, that checkConfChange let
+// pass, into the member list, and reports whether it added a member.
+// origin is the node that proposed it, 0 for the bootstrap's.
+func (n *node) changeMembers(cc *pb.ConfChange, m member, origin uint64) bool {
+	switch i := n.memberAt(cc.GetNodeId()); cc.GetType() {
+	case pb.ConfChangeAddNode, pb.ConfChangeAddLearnerNode:
+		if i >= 0 {
+			n.members[i].learner = false
+			return false
+		}
+		m.id, m.learner = cc.GetNodeId(), cc.GetType() == pb.ConfChangeAddLearnerNode
+		m.seed = origin == 0
+		n.members = append(n.members, m)
+		slices.SortFunc(n.members, func(a, b member) int { return compareIDs(a.id, b.id) })
+		return true
+	case pb.ConfChangeRemoveNode:
+		n.members = slices.Delete(n.members, i, i+1)
+		if n.removed == nil {
+			n.removed = map[uint64]bool{}
+		}
+		n.removed[cc.GetNodeId()] = true
+	case pb.ConfChangeUpdateNode:
+		if !planted.On("B28") {
+			// Planted (B28): the change is answered, and the peer URLs
+			// stay as they were.
+			n.members[i].peerURLs = m.peerURLs
+		}
+	}
+	return false
 }
 
 func compareIDs(a, b uint64) int {
@@ -330,14 +491,28 @@ const publishEvery = time.Second
 
 // publish proposes the node's announcement: its name, client URLs, newest
 // format and run, and the epoch it confirms, while it has one to make.
+// testUnannounced, if set, is a node that announces no budget: a test's
+// member whose budget the others do not know, as an older release's
+// during an upgrade (#1039's alarm-only path).
+var testUnannounced atomic.Uint64
+
+// announcedBudget is the budget this node announces: its own, or none for
+// testUnannounced.
+func (n *node) announcedBudget() int64 {
+	if testUnannounced.Load() == n.id {
+		return 0
+	}
+	return n.st.budget
+}
+
 func (n *node) publish() {
 	i := n.memberAt(n.id)
 	if i < 0 || n.now.Before(n.publishAt) || !n.announces(&n.members[i]) {
 		return
 	}
 	n.publishAt = n.now.Add(publishEvery)
-	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run}
-	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(nil, &self, n.formatEpoch))
+	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.announcedBudget()}
+	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(&self, n.formatEpoch))
 }
 
 // encodeMembers appends the member list: a count, then each member's
@@ -389,10 +564,13 @@ type ckptMembers struct {
 // takeMembers takes the member list a checkpoint holds.
 func (n *node) takeMembers(cm *ckptMembers) error {
 	n.members, n.removed = cm.members, cm.removed
-	n.alarms = cm.alarms
+	// A checkpoint keeps no alarm's mark as raised ahead: each it holds
+	// stays up until a disarm, as a certain one.
+	n.alarms, n.ahead = cm.alarms, nil
 	n.downgrade = cm.downgrade
 	n.format, n.formatEpoch = cm.format, cm.formatEpoch
 	n.auth = cm.auth
+	n.authChanged()
 	clear(n.tokens)
 	n.alarmsChanged()
 	if n.format > maxFormat {
@@ -516,6 +694,11 @@ func RemoteMembers(ctx context.Context, sys Sys, cfg *tls.Config, addrs []string
 		if err == nil {
 			return ms, cluster, nil
 		}
+		// A cancel shuts the socket down, which a read reports as the
+		// peer's end: the lookup was canceled, and asks no other member.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, 0, fmt.Errorf("ask %s for the member list: %w", addr, cerr)
+		}
 		errs = append(errs, fmt.Errorf("%s: %w", addr, err))
 	}
 	return nil, 0, fmt.Errorf("no member answered with the member list: %w", errors.Join(errs...))
@@ -536,6 +719,7 @@ func askMembers(ctx context.Context, sys sysEnv, cfg *tls.Config, addr string) (
 	if err := sys.blocking(h.fd, snapTimeout); err != nil {
 		return nil, 0, err
 	}
+	defer interruptOn(ctx, h.fd)()
 	s := newSock(h, &counters{})
 	s.put(peerHelloBytes(membersAsk, 0, 0, ""))
 	if err := flushAll(s); err != nil {

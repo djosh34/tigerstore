@@ -151,6 +151,7 @@ func (n *node) refused(f []byte) {
 	// for is free again (ringRefuses): kept, it refused every write the
 	// size of the one refused for good (#814's test, through a follower).
 	n.releasePledge(b)
+	n.failedCap(seq)
 	n.stats.refusalsGot++
 }
 

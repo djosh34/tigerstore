@@ -90,24 +90,27 @@ func TestTheBuffersFitTheBudget(t *testing.T) {
 	}
 }
 
-// The least budgets of #760's table: a cluster of three keeps 110 MiB,
-// and its members that bootstrap it start with at least 137 MiB, room for
+// The least budgets of #760's table: a cluster of three keeps 140 MiB,
+// and its members that bootstrap it start with at least 161 MiB, room for
 // a learner as well (startFollowers); a learner that joins them starts at
-// the same 137 MiB. A cluster of seven needs 220 MiB.
+// the same 161 MiB. A cluster of seven needs 224 MiB. Up to six
+// followers, the tables' line (the manager's ruling C3, #1036) leaves the
+// key cap less than keyCapFloor past an empty store's tables below these,
+// where the buffers alone kept 83, 110, 137, 164, 191 and 220 MiB.
 func TestTheLeastBudgetsAreTheTables(t *testing.T) {
 	for _, c := range []struct {
 		followers int
 		mib       int64
-	}{{1, 83}, {2, 110}, {3, 137}, {4, 164}, {5, 191}, {6, 220}} {
+	}{{1, 120}, {2, 140}, {3, 161}, {4, 182}, {5, 202}, {6, 224}} {
 		if got := leastBudget(c.followers); got != c.mib<<20 {
 			t.Errorf("%d followers: a least budget of %d MiB, want %d MiB", c.followers, got>>20, c.mib)
 		}
 	}
-	if got := leastBudget(startFollowers(3, false)); got != 137<<20 {
-		t.Errorf("three voters start with a least budget of %d MiB, want 137 MiB", got>>20)
+	if got := leastBudget(startFollowers(3, false)); got != 161<<20 {
+		t.Errorf("three voters start with a least budget of %d MiB, want 161 MiB", got>>20)
 	}
-	if got := leastBudget(startFollowers(4, true)); got != 137<<20 {
-		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 137 MiB", got>>20)
+	if got := leastBudget(startFollowers(4, true)); got != 161<<20 {
+		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 161 MiB", got>>20)
 	}
 }
 
@@ -205,5 +208,34 @@ func TestAMemberAddPastTheBudgetIsRefused(t *testing.T) {
 	}
 	if r, err := c.MemberList(ctx); err != nil || len(r.Members) != 4 {
 		t.Fatalf("the member list after the refused add: %v (%v), want 4 members", r, err)
+	}
+}
+
+// The least budget of a cluster keeps every budget above it, past 8
+// followers too: with 95, 3052 MiB kept and 3072 MiB, whose stage
+// doubles, did not (#786). Each budget above it has an alarm's line no
+// lower than the least's, which seedLine counts a member whose budget is
+// not announced at (#958's review, Opus 1): on main, with 95 followers,
+// 3072 MiB had a line 1,926,223 bytes below 3052 MiB's. Every MiB is
+// checked up to 256 MiB past steadyBudget or the least, whichever is
+// more: from 104 followers the least is past steadyBudget and 256 MiB,
+// where the scan ended, and it checked no budget (#958's review, Astra
+// 3). Every count from none is checked, the clusters seedLine serves most
+// among them (#958's re-check, Opus 2).
+func TestTheLeastBudgetKeepsEveryBudgetAboveIt(t *testing.T) {
+	for f := 0; f <= 128; f++ {
+		least := leastBudget(f)
+		if keeps(least-1<<20, f) {
+			t.Errorf("%d followers: %d MiB, below the least of %d MiB, keeps its buffers too", f, (least-1<<20)>>20, least>>20)
+		}
+		line := alarmLineOf(least, f)
+		for b := least; b <= max(steadyBudget, least)+256<<20; b += 1 << 20 {
+			if got := alarmLineOf(b, f); got < line {
+				t.Fatalf("%d followers: %d MiB, past the least of %d MiB, has an alarm's line of %d bytes, %d below the least's", f, b>>20, least>>20, got, line-got)
+			}
+			if !keeps(b, f) {
+				t.Fatalf("%d followers: %d MiB, past the least of %d MiB, does not keep its buffers", f, b>>20, least>>20)
+			}
+		}
 	}
 }

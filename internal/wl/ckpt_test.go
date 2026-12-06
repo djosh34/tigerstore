@@ -650,7 +650,7 @@ func TestASnapshotInstallsWithinTheBudget(t *testing.T) {
 	for i := range keys {
 		putValue(t, m.st, ml, fmt.Sprintf("/old/%06d", i), "v")
 	}
-	if m.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)
@@ -658,12 +658,17 @@ func TestASnapshotInstallsWithinTheBudget(t *testing.T) {
 	m.st.setBudget(budget, 0)
 	m.limitGo()
 	old, before := m.st, m.goLimits
+	// The store's move counts go on across the install (#1040's review).
+	old.arenaMoves, old.histMoves = 3, 5
 	sn := &pb.Snapshot{Data: []byte(recv), Metadata: &pb.SnapshotMetadata{Index: new(uint64(9)), Term: new(uint64(1)), ConfState: m.confState}}
 	if err := m.installSnapshot(sn); err != nil {
 		t.Fatal(err)
 	}
 	if m.st == old || !old.closed {
 		t.Fatal("the old store outlives the install")
+	}
+	if m.st.arenaMoves != 3 || m.st.histMoves != 5 {
+		t.Fatalf("the install's store counts %d arena and %d history moves, want 3 and 5 carried", m.st.arenaMoves, m.st.histMoves)
 	}
 	if m.st.nkeys != keys || m.st.grew != nil {
 		t.Fatalf("the installed store holds %d keys (grew set: %v), want %d", m.st.nkeys, m.st.grew != nil, keys)
@@ -1013,7 +1018,7 @@ func installFixture(t *testing.T) (*node, *pb.Snapshot) {
 	if err := os.WriteFile(recv, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)

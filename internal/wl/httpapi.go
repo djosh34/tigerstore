@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	etcdmetrics "github.com/djosh34/tigerstore/internal/metrics"
@@ -32,6 +33,10 @@ type httpAPI struct {
 	cors    map[string]struct{}
 	hosts   map[string]struct{}
 	pprof   bool
+	// clientCertAuth is --client-cert-auth, and authOn whether auth is
+	// on, as the loop last applied it.
+	clientCertAuth bool
+	authOn         *atomic.Bool
 	// raftStatus is the node's Raft status in JSON, as etcd's
 	// /debug/vars shows it; read makes a health check's read.
 	raftStatus func() []byte
@@ -49,8 +54,10 @@ const (
 )
 
 // ServeHTTP is etcd's accessController: it moves /v3beta/ to /v3/,
-// checks the Host of a request without TLS against the whitelist, adds
-// the CORS headers, answers OPTIONS, and serves the endpoint.
+// checks the Host of a request without TLS against the whitelist, refuses
+// a gateway request whose certificate has a name with --client-cert-auth
+// and auth on, adds the CORS headers, answers OPTIONS, and serves the
+// endpoint.
 func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rest, ok := strings.CutPrefix(r.URL.Path, "/v3beta/"); ok {
 		r.URL.Path = "/v3/" + rest
@@ -59,6 +66,16 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if host := hostname(r); !allowed(a.hosts, host) {
 			http.Error(w, errCVE20185702(host), http.StatusMisdirectedRequest)
 			return
+		}
+	} else if a.clientCertAuth && a.authOn.Load() && strings.HasPrefix(r.URL.Path, "/v3/") {
+		// etcd's: the gateway shows the node's certificate, so with
+		// --client-cert-auth and auth on, a client's certificate with a
+		// name is refused rather than ignored (#1095's review).
+		for _, chain := range r.TLS.VerifiedChains {
+			if len(chain) > 0 && chain[0].Subject.CommonName != "" {
+				http.Error(w, "CommonName of client sending a request against gateway will be ignored and not used as expected", http.StatusBadRequest)
+				return
+			}
 		}
 	}
 	if allowed(a.cors, "*") {

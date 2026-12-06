@@ -277,7 +277,10 @@ func (m *heldModel) step(step int, mayCkpt bool) {
 	if m.rng.Intn(4) == 0 {
 		st.trimSteps(1 << 20)
 	} else {
-		st.trimSteps(m.rng.Intn(3))
+		// A turn's trim of a few states: it stops inside keys' chains, and
+		// the model's puts, deletes, holds, compactions and checkpoints
+		// come between its turns (#1053's re-check).
+		st.trimSome(1+m.rng.Intn(3), 1+m.rng.Intn(3))
 	}
 	m.check(step)
 }

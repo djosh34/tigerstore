@@ -383,6 +383,11 @@ func restore(sys sysEnv, f io.ReaderAt, size int64, dataDir string, members []Me
 			return 0, 0, 0, err
 		}
 		mem.clientURLs = nil
+		// Each node of the new cluster starts as a first member, its
+		// budget checked for these members (Config.check), as after
+		// raft.Bootstrap: they are of its bootstrap conf state
+		// (inflight.go's floor, #1039's Opus check).
+		mem.seed = true
 		cm.members = append(cm.members, mem)
 		cs.Voters = append(cs.Voters, m.ID)
 	}
@@ -412,7 +417,7 @@ func restore(sys sysEnv, f io.ReaderAt, size int64, dataDir string, members []Me
 	src := io.NewSectionReader(f, int64(clientSnapHeader), size-int64(clientSnapHeader)-sha256.Size)
 	err = rewriteCkpt(src, out, &ckptHeader{cs: cs, members: cm})
 	if err == nil {
-		err = out.Sync()
+		err = sys.sync(out)
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
