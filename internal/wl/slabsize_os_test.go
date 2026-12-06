@@ -338,7 +338,7 @@ const limitChild = "TIGERSTORE_SLAB_LIMIT_CHILD"
 // The race build is its only skip: the race detector's shadow memory takes
 // more address space than any such limit.
 func TestAStartUnderAnAddressLimitKeepsTheFixedSlab(t *testing.T) {
-	limitTest(t, "address", "TestAStartUnderAnAddressLimitKeepsTheFixedSlab")
+	limitTest(t, "address", "TestAStartUnderAnAddressLimitKeepsTheFixedSlab", limitChildRun)
 }
 
 // A node started under a data-size limit (ulimit -d), which counts every
@@ -348,18 +348,19 @@ func TestAStartUnderAnAddressLimitKeepsTheFixedSlab(t *testing.T) {
 // under a 100 GiB data limit, which main started, failed at its start
 // (the manager's ruling (a) on #1121's re-check).
 func TestAStartUnderADataLimitKeepsTheFixedSlab(t *testing.T) {
-	limitTest(t, "data", "TestAStartUnderADataLimitKeepsTheFixedSlab")
+	limitTest(t, "data", "TestAStartUnderADataLimitKeepsTheFixedSlab", limitChildRun)
 }
 
-// limitTest runs test's child, which takes limit, and fails t unless it
-// ran and passed.
-func limitTest(t *testing.T, limit, test string) {
+// limitTest runs test's child, which takes limit in child, and fails t
+// unless it ran, logged a line that contains limit and " limit: ", and
+// passed.
+func limitTest(t *testing.T, limit, test string, child func(*testing.T, string)) {
 	t.Helper()
 	if raceOn {
 		t.Skip("the race detector's shadow memory takes terabytes of address space, past any such limit")
 	}
 	if os.Getenv(limitChild) == limit {
-		limitChildRun(t, limit)
+		child(t, limit)
 		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.v")

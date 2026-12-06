@@ -290,6 +290,15 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 		dropLeft: slabDropStep,
 	}
 	var err error
+	// A mapping refused leaves none of the store's mapped: those before it
+	// stayed, some 15 GiB of address space when the slab was refused, on
+	// an install, whose node stops, and with each retry of a caller
+	// (#1119).
+	defer func() {
+		if err != nil {
+			_ = st.close()
+		}
+	}()
 	if st.keys, err = mmapSlice[keyEnt](maxKeys); err != nil {
 		return nil, err
 	}
@@ -304,7 +313,8 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 	if st.slab, err = newSlab(size); err != nil {
 		// A doubled slab the system refused says why it was asked for
 		// (#1121's review).
-		return nil, fmt.Errorf("store: a slab of %d MiB, %s: %w", size>>20, why, err)
+		err = fmt.Errorf("store: a slab of %d MiB, %s: %w", size>>20, why, err)
+		return nil, err
 	}
 	st.slabWhy = why
 	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
@@ -1770,10 +1780,22 @@ func (st *store) close() error {
 			st.ckpts[i] = nil
 		}
 	}
+	// A store whose making failed has only the mappings made before
+	// (newStoreFor, #1119).
 	var errs []error
-	for _, b := range [][]byte{st.kmem.mem, st.slab.mem} {
-		errs = append(errs, unixMunmap(b))
+	for _, s := range []*slab{st.kmem, st.slab} {
+		if s != nil {
+			errs = append(errs, unixMunmap(s.mem))
+		}
 	}
-	errs = append(errs, munmapSlice(st.keys), munmapSlice(st.hash), munmapSlice(st.hist))
+	if st.keys != nil {
+		errs = append(errs, munmapSlice(st.keys))
+	}
+	if st.hash != nil {
+		errs = append(errs, munmapSlice(st.hash))
+	}
+	if st.hist != nil {
+		errs = append(errs, munmapSlice(st.hist))
+	}
 	return errors.Join(errs...)
 }
