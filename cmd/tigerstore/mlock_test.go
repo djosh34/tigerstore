@@ -10,8 +10,10 @@ import (
 	"go/token"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -70,6 +72,13 @@ func mlockChildRun() {
 	limited := func(err error) bool {
 		return errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOMEM) || errors.Is(err, unix.EAGAIN)
 	}
+	// The threads the runtime takes come before the lock: under
+	// MCL_FUTURE a thread started after it locks its stack, 8 MiB with
+	// cgo, past the default limit on locked memory, and the child aborted
+	// on any thread the runtime started then, as after it printed its
+	// result (#962's dispatched ci). Threads started and let go here stay
+	// idle, for the runtime to take again.
+	spareThreads(32)
 	if err := unix.Mlockall(mlockFlags &^ unix.MCL_CURRENT); err != nil {
 		verdict := "error"
 		if limited(err) {
@@ -94,7 +103,32 @@ func mlockChildRun() {
 		return
 	}
 	_ = unix.Munmap(b)
+	// The runtime takes threads after the lock too, from the idle ones:
+	// the child takes 8 at once here, every run.
+	spareThreads(8)
 	_, _ = fmt.Fprintf(os.Stdout, "mlock: %d\n", after-before)
+	// At once, before anything else the runtime might start.
+	os.Exit(0)
+}
+
+// spareThreads has the runtime run n threads at once, each held by a
+// goroutine, then lets them go: they stay, idle, for it to take again.
+func spareThreads(n int) {
+	held, release := make(chan struct{}, n), make(chan struct{})
+	var done sync.WaitGroup
+	for range n {
+		done.Go(func() {
+			runtime.LockOSThread()
+			held <- struct{}{}
+			<-release
+			runtime.UnlockOSThread()
+		})
+	}
+	for range n {
+		<-held
+	}
+	close(release)
+	done.Wait()
 }
 
 // vmRSS is the process's resident memory in kB, -1 if it cannot be read.
