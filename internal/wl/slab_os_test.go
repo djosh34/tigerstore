@@ -184,7 +184,7 @@ func TestAnEmptiedSlabGivesItsPagesBackInSteps(t *testing.T) {
 		// The page the top lies in stays.
 		gave := held - max(s.held, (s.top+pageSize-1)&^(pageSize-1))
 		more := s.giving()
-		if given != gave && !(given == 0 && gave <= pageSize) {
+		if given != gave && (given != 0 || gave > pageSize) {
 			t.Fatalf("step %d reports %d bytes given back, but %d went", steps, given, gave)
 		}
 		t.Logf("step %d: gave back %d MiB in %v", steps, gave>>20, took)
