@@ -133,7 +133,7 @@ func residentPages(t *testing.T, b []byte) int {
 // An emptied slab gives its pages back a step a turn, slabDropStep at
 // most: at once, a slab emptied after its records changed size gave back
 // nearly all of it in one call on the loop, some 29 ms a GiB on one host,
-// about 3 s for a 128 GiB budget (#962's review). The log gives each
+// up to 1.4 s for the fixed slab (#962's review). The log gives each
 // step's time on this host.
 func TestAnEmptiedSlabGivesItsPagesBackInSteps(t *testing.T) {
 	const size = 3*slabDropStep + slabDropStep/2

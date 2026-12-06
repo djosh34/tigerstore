@@ -944,15 +944,15 @@ func (st *store) idleTrim() bool {
 	return st.trimming || st.amove != nil || st.histDue || st.slab.giving()
 }
 
+// newTurn starts a turn of the loop: the slab may give back slabDropStep
+// of its pages again (keepWithin).
+func (st *store) newTurn() { st.dropLeft = slabDropStep }
+
 // keepWithin lets go of records past the slab's limit and gives back the
 // memory past it. An apply ends with it, and so does each turn of the
 // loop: a read builds the records it finds let go again (load), and a node
 // that serves reads alone grew its slab past its budget (past-ram's cache
 // mode). Neither holds a record's bytes past its end: a reply copies them.
-// newTurn starts a turn of the loop: the slab may give back slabDropStep
-// of its pages again (keepWithin).
-func (st *store) newTurn() { st.dropLeft = slabDropStep }
-
 func (st *store) keepWithin() {
 	if st.budget == 0 {
 		return

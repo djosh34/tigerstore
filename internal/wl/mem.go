@@ -118,10 +118,11 @@ func slotEnd(off uint64, n int) int {
 
 // shrink lowers the slab's top to to, a page boundary, and leaves the
 // pages past it held, to give back a step a turn (giveBack): the free
-// lists keep only the free slots that end by to. Every slot handed out must end by to. A slab that holds no
-// record starts again from its bottom: the free slots below to may be of
-// classes no record takes again, as after records change size, and the
-// next records grew the top past the limit at once (#779).
+// lists keep only the free slots that end by to. Every slot handed out
+// must end by to. A slab that holds no record starts again from its
+// bottom: the free slots below to may be of classes no record takes
+// again, as after records change size, and the next records grew the top
+// past the limit at once (#779).
 func (s *slab) shrink(to int) {
 	if s.used == 0 {
 		clear(s.heads[:])
@@ -162,8 +163,10 @@ func (s *slab) shrink(to int) {
 
 // slabDropStep is the most of the records' slab's pages one turn gives
 // back (giveBack): an emptied slab after records changed size gave back
-// nearly all of it at once, some 29 ms a GiB on one host, so about 3 s on
-// the loop for a 128 GiB budget, past an election timeout (#962's review).
+// nearly all of it at once, some 29 ms a GiB on one host: some 0.8 s on
+// the loop at a 128 GiB budget, whose limit is half the fixed slab, and up
+// to 1.4 s for the whole slab, past the 1 s election timeout (#962's
+// review).
 const slabDropStep = 256 << 20
 
 // slabDrop is dropPages for the records' slab (giveBack); a test makes the
@@ -172,8 +175,8 @@ var slabDrop = dropPages
 
 // giveBack gives back the pages a shrink left past the slab's top (held),
 // left bytes at most, from the highest down, and returns what it gave
-// back; giving reports whether pages are left to give back. Pages past the top are free: a slot handed out
-// since lies below it. Pages the system refuses, locked ones before Linux
+// back; giving reports whether pages are left to give back. Pages past
+// the top are free: a slot handed out since lies below it. Pages the system refuses, locked ones before Linux
 // 5.18, stay held, counted as resident, and are not tried again, as the
 // key arena's are (#1028's review, #1117).
 func (s *slab) giveBack(left int) int {
