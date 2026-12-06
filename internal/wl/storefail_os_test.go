@@ -17,9 +17,10 @@ import (
 // its slab as well, at each attempt: an install's, whose node stops, or a
 // caller's retry (#1119). A child takes an address-space limit that
 // leaves room for all but half of the mapping refused, which applies to
-// the whole process, and tries three times. The race build is its only
-// skip: the race detector's shadow memory takes more address space than
-// any such limit.
+// the whole process, and tries enough times that the smallest mapping,
+// left at each, would show past the runtime's own growth. The race build
+// is its only skip: the race detector's shadow memory takes more address
+// space than any such limit.
 func TestAStoreRefusedAMappingLeavesNoneMapped(t *testing.T) {
 	limitTest(t, "store", "TestAStoreRefusedAMappingLeavesNoneMapped", failedStoreChild)
 }
@@ -39,6 +40,12 @@ func failedStoreChild(t *testing.T, limit string) {
 	var h histEnt
 	made := uint64(maxKeys)*uint64(unsafe.Sizeof(k)) + hashStart*8 + keyArena
 	hist := uint64(maxHist) * uint64(unsafe.Sizeof(h))
+	// Not 0: the runtime may take a heap arena of its own, 64 MiB,
+	// meanwhile. The smallest of the store's mappings, the hash index's 8
+	// MiB, left at each attempt, comes past it: three attempts left 24 MiB
+	// unseen (#1123's review).
+	const slack = 64 << 20
+	const tries = slack/(hashStart*8) + 1
 	for _, c := range []struct {
 		name string
 		room uint64 // past the process's size
@@ -55,7 +62,7 @@ func failedStoreChild(t *testing.T, limit string) {
 		}
 		// Each attempt fails at the same mapping: the 15 GiB or more one
 		// leaves mapped fails the next before it, at its keys.
-		for i := range 3 {
+		for i := range tries {
 			st, err := newStoreFor(0, false)
 			if err == nil {
 				_ = st.close()
@@ -69,12 +76,9 @@ func failedStoreChild(t *testing.T, limit string) {
 			}
 		}
 		after := procStatus(t, "VmSize")
-		// Not 0: the runtime may take a heap arena of its own, 64 MiB,
-		// meanwhile. What a failed store left was 15 GiB at least.
-		const slack = 64 << 20
-		t.Logf("%s limit: %s refused in %d MiB past %d MiB, three times: the process grew %d MiB", limit, c.name, c.room>>20, size>>20, (int64(after)-int64(size))>>20)
+		t.Logf("%s limit: %s refused in %d MiB past %d MiB, %d times: the process grew %d MiB", limit, c.name, c.room>>20, size>>20, tries, (int64(after)-int64(size))>>20)
 		if after > size+slack {
-			t.Errorf("%s: three failed stores left the process %d MiB larger, want %d MiB at most", c.name, (after-size)>>20, slack>>20)
+			t.Errorf("%s: %d failed stores left the process %d MiB larger, want %d MiB at most", c.name, tries, (after-size)>>20, slack>>20)
 		}
 		// The limit is lifted for the next: a soft limit may be raised up
 		// to the hard one.
