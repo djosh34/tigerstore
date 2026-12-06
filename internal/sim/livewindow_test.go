@@ -135,14 +135,14 @@ func TestALaggedFollowerWaitsForTheClientsMovedStop(t *testing.T) {
 
 // TestAFenceTooLateToEndFailsTheRun is #1115's review: a fence after the
 // clients' stop must end before the run does, the node refused and fenced
-// by its start, which comes up to a second after the flip. One tried a
-// second before the end left the node down and not fenced, and the end's
-// checks failed it; FenceAt says so instead.
+// by its start, which comes up to a second after the flip. One tried just
+// before the end left the node down and not fenced, and the end's checks
+// failed it on that; FenceAt says instead that no fence had room to end.
 func TestAFenceTooLateToEndFailsTheRun(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
 		cfg.Faults = Faults{}
-		cfg.FenceAt = cfg.length() - Second - Millisecond
+		cfg.FenceAt = cfg.length() - Millisecond
 		res, err := runWith(t, cfg, nil)
 		if err == nil || !strings.Contains(err.Error(), "FenceAt: no follower fenced by") {
 			t.Fatalf("a fence tried %s before the run's end: got %v, want FenceAt's failure", seconds(cfg.length()-cfg.FenceAt), err)
