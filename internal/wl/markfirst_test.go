@@ -215,7 +215,7 @@ func TestARecordOf977sBinaryIsCheckedTwoStagesPastIt(t *testing.T) {
 	t.Cleanup(func() { segSize, maxStage, markFirst, segChunk = wasSeg, wasStage, wasFirst, wasChunk })
 	dir := t.TempDir()
 	// #977's binary, run 1: each sync's mark last in the next.
-	w, err := openWALRing(sysEnv{}, dir, stage, 8*segSize, 0, 0, nil)
+	w, err := openWALRing(dir, stage, 8*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

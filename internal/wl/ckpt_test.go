@@ -650,7 +650,7 @@ func TestASnapshotInstallsWithinTheBudget(t *testing.T) {
 	for i := range keys {
 		putValue(t, m.st, ml, fmt.Sprintf("/old/%06d", i), "v")
 	}
-	if m.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)
@@ -1018,7 +1018,7 @@ func installFixture(t *testing.T) (*node, *pb.Snapshot) {
 	if err := os.WriteFile(recv, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)

@@ -240,17 +240,19 @@ func segPath(dir string, k int64) string { return filepath.Join(dir, fmt.Sprintf
 // first that does not check; the log goes on after that one, and what lay
 // from it on is cut. from is where a checkpoint left the log, 0 for none;
 // the log before keep is removed, and from keep on it is kept to read.
-// stage is the size of the stage, a power of two (sizes.stage).
-func openWAL(sys sysEnv, dir string, stage int, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALRing(sys, dir, stage, 0, keep, from, fn)
+// stage is the size of the stage, a power of two (sizes.stage). It and
+// openWALRing open the log with the system's defaults, which sync; the
+// node opens its own with its system (openWALRun).
+func openWAL(dir string, stage int, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALRing(dir, stage, 0, keep, from, fn)
 }
 
 // openWALRing is openWAL with a ring of ring bytes (logring.go), 0 for
 // none: a log with no segment formats it. A log formatted before keeps
 // its ring, and one made without a ring keeps none. Its ring's end is
 // checked to the ring's end.
-func openWALRing(sys sysEnv, dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALRun(sys, dir, stage, ring, keep, from, 0, fn)
+func openWALRing(dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALRun(sysEnv{}, dir, stage, ring, keep, from, 0, fn)
 }
 
 // openWALRun is openWALRing for the node's start run (nextRun), which

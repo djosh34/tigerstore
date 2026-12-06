@@ -41,7 +41,7 @@ func syncWAL(t *testing.T, w *wal) {
 
 func TestWALScanReadsWhatWasWritten(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestWALScanReadsWhatWasWritten(t *testing.T) {
 
 func TestWALScanStopsAtATornRecord(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func tear(b []byte, off int64) {
 // lose what the node acknowledged.
 func TestWALRefusesADamagedRecord(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestWALRefusesADamagedRecord(t *testing.T) {
 // write durably before the next's.
 func TestWALRefusesALostWriteBeforeTheLastSegment(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestWALRefusesALostWriteBeforeTheLastSegment(t *testing.T) {
 // write that reached the disk.
 func TestWALCutsWhatACrashLeft(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestWALCutsWhatACrashLeft(t *testing.T) {
 }
 
 func TestWALStageTailIsZeros(t *testing.T) {
-	w, err := openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestWALStageTailIsZeros(t *testing.T) {
 }
 
 func TestWALReadPastTheEndFails(t *testing.T) {
-	w, err := openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestWALReadPastTheEndFails(t *testing.T) {
 // truncate did not grow a file and the start refused the log).
 func TestWALGoesOnFromACheckpointPastItsEnd(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestWALGoesOnFromACheckpointPastItsEnd(t *testing.T) {
 		}
 		return nil
 	}
-	w, err = openWAL(sysEnv{}, dir, sizeFor(0).stage, from, from, collect)
+	w, err = openWAL(dir, sizeFor(0).stage, from, from, collect)
 	if err != nil {
 		t.Fatalf("a start from a checkpoint past the log's end: %v", err)
 	}
@@ -347,7 +347,7 @@ func TestWALGoesOnFromACheckpointPastItsEnd(t *testing.T) {
 	}
 	syncWAL(t, w)
 	w.close()
-	w, err = openWAL(sysEnv{}, dir, sizeFor(0).stage, from, from, collect)
+	w, err = openWAL(dir, sizeFor(0).stage, from, from, collect)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestWALGoesOnFromACheckpointPastItsEnd(t *testing.T) {
 // segments it makes do not exist yet.
 func TestWALRemovesSegmentsPastAGap(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestWALRemovesSegmentsPastAGap(t *testing.T) {
 	if err := os.WriteFile(segPath(dir, 2), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w, err = openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err = openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestWALRemovesSegmentsPastAGap(t *testing.T) {
 // sector).
 func TestWALRefusesARecordThatClaimsMoreThanTheLogHolds(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestWALRefusesARecordThatClaimsMoreThanTheLogHolds(t *testing.T) {
 // log's end: nothing that checks follows its start.
 func TestWALCutsARecordTornAtTheEnd(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestWALCutsARecordTornAtTheEnd(t *testing.T) {
 // takes large batches on every run, and a lightly loaded node's syncs
 // follow each other as before (#689, "0 ms: the bisect").
 func TestASyncAfterALargeOneWaitsTheLoadGap(t *testing.T) {
-	w, err := openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +518,7 @@ func TestTheHelperStopsWaitingForASegmentWhenTheLogCloses(t *testing.T) {
 // with no damage claimed.
 func TestARecordChecksOnlyWhereItWasWritten(t *testing.T) {
 	dir := t.TempDir()
-	w, err := openWAL(sysEnv{}, dir, sizeFor(0).stage, 0, 0, nil)
+	w, err := openWAL(dir, sizeFor(0).stage, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

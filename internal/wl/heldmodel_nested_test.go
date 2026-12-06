@@ -110,7 +110,7 @@ func (m *heldModel) install(step int) {
 		return
 	}
 	if n.wal == nil {
-		n.wal, err = openWAL(sysEnv{}, filepath.Join(n.ckptDir, "wal"), sizeFor(0).stage, 0, 0, nil)
+		n.wal, err = openWAL(filepath.Join(n.ckptDir, "wal"), sizeFor(0).stage, 0, 0, nil)
 		if err != nil {
 			m.fail("snapshot wal: %v", err)
 			return

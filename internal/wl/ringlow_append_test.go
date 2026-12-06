@@ -43,7 +43,7 @@ func newRingLowFixture(t *testing.T) *ringLowFixture {
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
 	n, _ := ckptNode(t)
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 256<<10, 68*segSize, 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 256<<10, 68*segSize, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

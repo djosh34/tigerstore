@@ -214,7 +214,7 @@ func TestSameIndexCheckpointKeepsStorageTermAndIndex(t *testing.T) {
 	if err := os.WriteFile(recv, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if n.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(n.wal.close)
