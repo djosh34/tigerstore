@@ -48,7 +48,10 @@ deadline=${DEADLINE:-1320}
 	phase "sent SIGQUIT to $quit test binaries"
 ) &
 watchdog=$!
-trap 'pkill -P "$watchdog" 2>/dev/null; kill "$watchdog" 2>/dev/null || true' EXIT
+# shmDir is TestCompact's directory on the tmpfs while it runs (#802): the
+# trap removes it if the run fails or is killed.
+shmDir=""
+trap 'pkill -P "$watchdog" 2>/dev/null; kill "$watchdog" 2>/dev/null; [ -z "$shmDir" ] || rm -rf "$shmDir"' EXIT
 
 phase "building tigerstore and the factory"
 go build ${RACE:+-race} -o "$work/tigerstore" "$repo/cmd/tigerstore"
@@ -77,8 +80,56 @@ fi
 # the first tests for the disk and the CPU.
 phase "compiling the tests"
 go test -count=1 -run '^$' ./pkg/storage/etcd3/... ./pkg/storage/testing
-phase "running the tests"
-go test -count=1 -timeout=20m -v "$@" ./pkg/storage/etcd3/... ./pkg/storage/testing | tee "$work/test-$version.log"
+# TestCompact runs alone, its clusters' data on a tmpfs (#802,
+# https://github.com/djosh34/tigerstore/issues/802): after each step of its
+# fake clock it gives the compactor 100 ms of wall time
+# (waitForClockWaiters) for a cycle of two writes through Raft on three
+# nodes. Kubernetes' own test server runs etcd with --unsafe-no-fsync;
+# tigerstore takes that flag and ignores it (#1108), so the runner's
+# shared disk made the nodes' fsyncs miss the 100 ms. Running alone also
+# keeps the other packages' clusters off its CPUs. Every other test runs
+# as before, its data on the disk; -skip prints no --- SKIP, so #48's
+# check below covers both runs. There is no fallback: with /dev/shm
+# missing, not a tmpfs, or short of room for a cluster's three 64 MiB
+# rings, their checkpoints and the test binary, the run fails.
+#
+# A caller who picks tests (-run, -skip or -bench, in any spelling) gets
+# one run of what they pick, all on the disk, as before #802: the split
+# would override their choice, as apiserver-compare.yml's -run '^$' and
+# its -run rounds.
+pkgs=(./pkg/storage/etcd3/... ./pkg/storage/testing)
+selector=""
+for arg in "$@"; do
+	if [[ $arg =~ ^--?(test\.)?(run|skip|bench)(=|$) ]]; then
+		selector=$arg
+	fi
+done
+if [ -n "$selector" ]; then
+	run=(go test -count=1 -timeout=20m -v "$@" "${pkgs[@]}")
+	phase "running the tests the caller picks ($selector), all on the disk, TestCompact too: ${run[*]}"
+	"${run[@]}" | tee "$work/test-$version.log"
+else
+	shm=/dev/shm
+	shmNeed=$((512 << 20))
+	if [ ! -d "$shm" ] || [ "$(stat -f -c %T "$shm")" != tmpfs ]; then
+		echo "$shm is not a tmpfs; TestCompact needs one (#802)" >&2
+		exit 1
+	fi
+	run=(go test -count=1 -timeout=20m -v -skip '^TestCompact$' "$@" "${pkgs[@]}")
+	phase "running the tests, all but TestCompact: ${run[*]}"
+	"${run[@]}" | tee "$work/test-$version.log"
+	shmFree=$(df --output=avail -B1 "$shm" | tail -1 | tr -d ' ')
+	if [ "$shmFree" -lt "$shmNeed" ]; then
+		echo "$shm has $shmFree bytes free, TestCompact needs $shmNeed (#802)" >&2
+		exit 1
+	fi
+	shmDir=$(mktemp -d -p "$shm" apiserver-compact.XXXXXX)
+	run=(go test -count=1 -timeout=5m -v "$@" -run '^TestCompact$' ./pkg/storage/etcd3)
+	phase "running TestCompact alone, its data on $shm (tmpfs, $shmFree bytes free) in $shmDir, go's work in $work (#802): TMPDIR=$shmDir GOTMPDIR=$work ${run[*]}"
+	TMPDIR=$shmDir GOTMPDIR=$work "${run[@]}" | tee -a "$work/test-$version.log"
+	rm -rf "$shmDir"
+	shmDir=""
+fi
 phase "the tests passed"
 # #48 allows no skipped test.
 if grep -q -- '--- SKIP' "$work/test-$version.log"; then
