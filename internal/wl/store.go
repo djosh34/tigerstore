@@ -173,6 +173,11 @@ type store struct {
 	// bad is the first value read back that did not match its checksum:
 	// the loop stops on it, and no read serves it (#708).
 	bad error
+	// locked is set on a node whose pages are locked (--memory-mlock), and
+	// slabWhy says why its slab has its size (slabSize): an install's
+	// store takes both from the old one's node.
+	locked  bool
+	slabWhy string
 	// dropLeft is what the slab may still give back on this turn of the
 	// loop (keepWithin, newTurn).
 	dropLeft int
@@ -225,7 +230,42 @@ const (
 	dirStart  = 1 << 14 // the directory index's first size, which doubles
 )
 
-func newStore() (*store, error) {
+func newStore() (*store, error) { return newStoreFor(0, false) }
+
+// slabSize is the room a slab reserves for a node of budget bytes, and
+// why: twice the budget past 24 GiB, so that the records, which are kept
+// within half the slab lest it fill (relimit, #776), may take what the
+// budget leaves them; a fixed 48 GiB kept at most 24 GiB of records
+// (#778). Only where nothing limits the process's address space: with an
+// address-space limit (limited), which main's reservations already near,
+// or with its pages locked (locked), whose every reservation counts
+// against the limit on locked memory (#1118), it is the fixed slabBytes,
+// and no fallback guesses what the limit leaves (the manager's ruling (d)
+// on #778). A budget past 64 TiB asks for 128 TiB, the whole address
+// space, and no more: past 2^62 bytes the doubling wrapped.
+func slabSize(budget int64, locked, limited bool) (int, string) {
+	switch doubled := 2 * min(budget, 64<<40); {
+	case locked:
+		return slabBytes, "the fixed slab: memory is locked (--memory-mlock), and every reservation counts against the limit on locked memory (#1118)"
+	case limited:
+		return slabBytes, "the fixed slab: an address-space limit (RLIMIT_AS, ulimit -v) is set"
+	case doubled <= slabBytes:
+		return slabBytes, "the fixed slab: the budget is half of it or less"
+	default:
+		return int(doubled), "twice the budget"
+	}
+}
+
+// logSlab logs, through logf, the slab a store reserves for a node of
+// budget bytes, and why (slabSize): at start and at an install.
+func logSlab(logf func(string, ...any), st *store, budget int64) {
+	logf("store: a slab of %d MiB for a budget of %d MiB, %s: its records take at most %d MiB", len(st.slab.mem)>>20, budget>>20, st.slabWhy, len(st.slab.mem)>>21)
+}
+
+// newStoreFor makes a store for a node of budget bytes, 0 for none, whose
+// pages are locked or not (--memory-mlock): its slab reserves the room
+// slabFor gives, which slabWhy says why (#778).
+func newStoreFor(budget int64, locked bool) (*store, error) {
 	st := &store{
 		tag:    new(byte),
 		rev:    1, // etcd's empty store is at revision 1
@@ -246,9 +286,12 @@ func newStore() (*store, error) {
 	if st.kmem, err = newSlab(keyArena); err != nil {
 		return nil, err
 	}
-	if st.slab, err = newSlab(slabBytes); err != nil {
+	st.locked = locked
+	size, why := slabFor(budget, locked)
+	if st.slab, err = newSlab(size); err != nil {
 		return nil, err
 	}
+	st.slabWhy = why
 	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {
 		return nil, err
 	}

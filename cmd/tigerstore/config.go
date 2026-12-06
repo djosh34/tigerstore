@@ -107,7 +107,7 @@ func newConfig(stderr io.Writer) *config {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, usage) } //nolint:errcheck // usage goes to the terminal
 	c.ec.AddFlags(fs)
-	fs.Lookup("memory-mlock").Usage = "Enable to lock the node's pages in memory, each as it is first touched. The limit on locked memory (ulimit -l) must cover the process's whole size, every reservation it maps, about 69 GiB at a 3 GiB budget, or the node needs CAP_IPC_LOCK"
+	fs.Lookup("memory-mlock").Usage = "Enable to lock the node's pages in memory, each as it is first touched. The limit on locked memory (ulimit -l) must cover the process's whole size, every reservation it maps, about 69 GiB at a 3 GiB budget, or the node needs CAP_IPC_LOCK; a locked node's slab keeps 48 GiB, so at most 24 GiB of records stay in memory, whatever --memory-budget-bytes"
 	c.defaultCluster = c.ec.InitialCluster
 	fs.StringVar(&c.configFile, "config-file", "", "Path to the server configuration file. Note that if a configuration file is provided, other command line flags and environment variables will be ignored.")
 	fs.Var(c.fallback, "discovery-fallback", fmt.Sprintf("Valid values include %q", c.fallback.Valids()))
@@ -118,7 +118,7 @@ func newConfig(stderr io.Writer) *config {
 		fs.Var(&flags.IgnoredFlag{Name: name}, name, "")
 	}
 	fs.Int64Var(&c.own.DiskBudget, "disk-budget-bytes", 0, "bytes the data directory may take: the log's ring, formatted when the directory is made, takes half, and the rest is left to the checkpoints; at least 1 GiB, a ring of eight 64 MiB segments (0 means no budget: the ring is the quota's size, at least 512 MiB). A ring the disk's free space cannot hold is refused at start")
-	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 161 MiB for a start of three members, more for more; a member add checks the budget of the node asked alone, so give every member the same")
+	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 161 MiB for a start of three members, more for more; a member add checks the budget of the node asked alone, so give every member the same; past 24 GiB the store's slab reserves twice the budget, so that its records may take what the budget leaves them, unless an address-space limit (ulimit -v) is set or --memory-mlock is, where it keeps 48 GiB and at most 24 GiB of records")
 	fs.Int64Var(&c.own.UnsafeSegment, "unsafe-segment-bytes", 0, "for tests only: the bytes of a segment of the log, a multiple of 4 KiB, which a data directory keeps from when it is made (0 means 64 MiB)")
 	fs.Int64Var(&c.own.UnsafeLogRing, "unsafe-log-ring-bytes", 0, "for tests only: bytes of the log's ring, formatted when the data directory is made; the node checkpoints at least every quarter of it, and refuses to start on one too small for --max-request-bytes: the ring must hold two requests at the limit with their framing, a segment and a follower's margin, and the refusal names the largest limit it takes; give every member the same --max-request-bytes (0 means half the disk budget, else the quota)")
 	return c

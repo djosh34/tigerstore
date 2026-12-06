@@ -27,7 +27,7 @@ import (
 func wlConfig(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, budget, diskBudget, logRing int64) wl.Config {
 	return wl.Config{
 		Name: ec.Name, ID: ident.id, ClusterID: ident.cluster, DataDir: ec.Dir,
-		ClientTLS: ctls, ClientCertAuth: ec.ClientTLSInfo.ClientCertAuth, UnsafeNoFsync: ec.UnsafeNoFsync, PeerListeners: pcfg.Listeners, MemoryBudget: budget, DiskBudget: diskBudget, LogRing: logRing,
+		ClientTLS: ctls, ClientCertAuth: ec.ClientTLSInfo.ClientCertAuth, UnsafeNoFsync: ec.UnsafeNoFsync, MemoryMlock: ec.MemoryMlock, PeerListeners: pcfg.Listeners, MemoryBudget: budget, DiskBudget: diskBudget, LogRing: logRing,
 		CORS: ec.CORS, HostWhitelist: ec.HostWhitelist, Pprof: ec.EnablePprof,
 		Logger:         log.New(os.Stderr, "tigerstore-wl ", log.LstdFlags|log.Lmicroseconds|log.LUTC),
 		TraceLargePuts: os.Getenv("TIGERSTORE_TRACE_LARGE_PUTS") == "1",

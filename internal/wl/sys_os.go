@@ -359,3 +359,20 @@ const (
 	keyArena  = 4 << 30
 	slabBytes = 48 << 30
 )
+
+// slabFor is the room the store's slab reserves for a node of budget
+// bytes, and why (slabSize): doubled past 24 GiB only where neither its
+// pages are locked nor an address-space limit is set (RLIMIT_AS).
+func slabFor(budget int64, locked bool) (int, string) {
+	return slabSize(budget, locked, addressLimited())
+}
+
+// addressLimited reports whether the process's address space is limited
+// (RLIMIT_AS, ulimit -v), or its limit cannot be read.
+func addressLimited() bool {
+	var l unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_AS, &l); err != nil {
+		return true
+	}
+	return l.Cur != unix.RLIM_INFINITY
+}
