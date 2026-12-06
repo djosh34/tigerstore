@@ -159,11 +159,12 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 			return err
 		}
 	}
-	st, err := newStore()
+	st, err := newStoreFor(old.budget, old.locked)
 	if err != nil {
 		_ = f.Close()
 		return err
 	}
+	logSlab(n.logf, st, old.budget)
 	st.log = old.log
 	// The turn the install runs in keeps what it gave back already
 	// (#962's second re-check).

@@ -265,6 +265,17 @@ const (
 	slabBytes = 64 << 20
 )
 
+// slabFor is the room the store's slab reserves: the simulator's fixed
+// slabBytes, whatever the budget.
+func slabFor(int64, bool) (int, string) {
+	return slabBytes, "the simulator's fixed slab"
+}
+
+// logSlab logs nothing: the simulator's slab is fixed whatever the
+// budget, and a line at each start moved its runs' traces (#1121's
+// re-check).
+func logSlab(func(string, ...any), *store, int64) {}
+
 // SimFootprint is what a node of the simulator makes at its start with
 // budget bytes: its rings and stage, and the room its store's tables
 // reserve.
