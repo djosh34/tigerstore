@@ -43,6 +43,14 @@ type Config struct {
 	// set. ClientTLS may ask for and verify a certificate without it, as
 	// etcd's does with --trusted-ca-file alone (#1088).
 	ClientCertAuth bool
+	// UnsafeNoFsync is etcd's --unsafe-no-fsync, unsafe, for tests: the
+	// log's segments are opened without O_DSYNC and no explicit sync is
+	// made, so a power loss can lose what the node acknowledged. etcd
+	// skips its WAL's fdatasync and bbolt's syncs with it
+	// (server/v3@v3.7.2 storage/wal/wal.go:876, storage/backend/backend.go:207),
+	// and Kubernetes' own test server sets it (#1108). Only the system
+	// (sysEnv) reads it: openDirect and sync.
+	UnsafeNoFsync bool
 	// PeerServerTLS checks the peers that connect; PeerClientTLS is how
 	// this node connects to them.
 	PeerServerTLS, PeerClientTLS *tls.Config

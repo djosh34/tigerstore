@@ -219,6 +219,7 @@ tigerstore answers as etcd v3.7.2 does except for these points, from [Research: 
 - A client address serves http or https, not both.
 - The feature gate `SetMemberLocalAddr` is accepted but does not bind the address of outgoing peer connections.
 - With DNS SRV discovery over https and no peer CA file, a peer's certificate is checked for the host of its URL, not for the discovery domain.
+- `--unsafe-no-fsync` is honoured, as etcd honours it: **unsafe, for tests only.** The log's segments are written without `O_DSYNC` and no file or directory is synced, so a power loss or a crash of the machine can lose writes the node acknowledged. etcd skips its WAL's fdatasync and its backend's syncs with it; Kubernetes' own test server sets it. The node logs a warning at start (#1108).
 - `--snapshot-count`, `--snapshot-catchup-entries`, `--max-snapshots`, `--max-wals`, `--backend-*`, `--compaction-batch-limit` and `--compaction-sleep-interval` are accepted and ignored: tigerstore has no bbolt and cuts checkpoints by bytes.
 - The feature gates `FastLeaseKeepAlive`, `TxnModeWriteWithSharedBuffer` and `LeaseCheckpointPersist` are accepted and do nothing; lease checkpoints always persist.
 - `Hash` and `HashKV` count the versions etcd counts, but their numbers are not etcd's for the same data; the members of one cluster still compare with each other.

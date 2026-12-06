@@ -260,7 +260,7 @@ func (cw *ckptWriter) write(c *ckptChunk) error {
 		return fmt.Errorf("write a checkpoint: %w", err)
 	}
 	if cw.unsynced += int64(len(c.buf)); cw.unsynced >= ckptSyncEvery && !c.last {
-		if err := cw.f.Sync(); err != nil {
+		if err := cw.sys.sync(cw.f); err != nil {
 			return fmt.Errorf("sync a checkpoint: %w", err)
 		}
 		cw.unsynced = 0
@@ -270,7 +270,7 @@ func (cw *ckptWriter) write(c *ckptChunk) error {
 	if !c.last {
 		return nil
 	}
-	if err := cw.f.Sync(); err != nil {
+	if err := cw.sys.sync(cw.f); err != nil {
 		return fmt.Errorf("sync a checkpoint: %w", err)
 	}
 	select {
@@ -1236,7 +1236,7 @@ func writeFileSynced(sys sysEnv, path string, b []byte) error {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := sys.sync(f); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -1259,7 +1259,7 @@ func syncDir(sys sysEnv, dir string) error {
 	if err != nil {
 		return err
 	}
-	err = d.Sync()
+	err = sys.sync(d)
 	if cerr := d.Close(); err == nil {
 		err = cerr
 	}

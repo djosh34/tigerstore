@@ -417,7 +417,7 @@ func restore(sys sysEnv, f io.ReaderAt, size int64, dataDir string, members []Me
 	src := io.NewSectionReader(f, int64(clientSnapHeader), size-int64(clientSnapHeader)-sha256.Size)
 	err = rewriteCkpt(src, out, &ckptHeader{cs: cs, members: cm})
 	if err == nil {
-		err = out.Sync()
+		err = sys.sync(out)
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr

@@ -189,6 +189,9 @@ func run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	logger := cfg.Logger
+	if cfg.UnsafeNoFsync {
+		logger.Printf("fsync disabled (--unsafe-no-fsync): unsafe, a power loss can lose acknowledged writes; for tests only, as etcd's (#1108)")
+	}
 	if err := sys.mkdirAll(cfg.DataDir); err != nil {
 		return err
 	}

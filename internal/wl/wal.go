@@ -561,7 +561,7 @@ func (w *wal) zeroFrom(path string, off int64) error {
 // past the end go with them.
 func (w *wal) syncSegments() error {
 	for k, fd := range w.rfds {
-		if err := sysFsync(fd); err != nil {
+		if err := w.sys.sync(fdFile(fd)); err != nil {
 			return fmt.Errorf("sync %s: %w", segPath(w.dir, w.rbase+int64(k)), err)
 		}
 	}
@@ -570,7 +570,7 @@ func (w *wal) syncSegments() error {
 		return err
 	}
 	defer func() { _ = sysClose(dfd) }()
-	if err := sysFsync(dfd); err != nil {
+	if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return fmt.Errorf("sync %s: %w", w.dir, err)
 	}
 	return nil
@@ -718,7 +718,7 @@ func (w *wal) takeSpare(dfd int, k int64) (segment, error) {
 	if planted.On("B05") {
 		// Planted: the segment takes records before its directory
 		// entry is synced, as makeSegment's.
-	} else if err := sysFsync(dfd); err != nil {
+	} else if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return segment{}, err
 	}
 	var sg segment
@@ -814,7 +814,7 @@ func (w *wal) makeSegment(dfd int, path string) (segment, error) {
 	if planted.On("B05") {
 		// Planted: the segment takes records before its directory
 		// entry is synced.
-	} else if err := sysFsync(dfd); err != nil {
+	} else if err := w.sys.sync(fdFile(dfd)); err != nil {
 		return segment{}, err
 	}
 	var sg segment
@@ -837,7 +837,7 @@ func (w *wal) makeSegment(dfd int, path string) (segment, error) {
 	// system without fallocate leaves the segment to grow as before too.
 	if free, err := w.sys.freeSpace(w.dir); err == nil && free >= allocFree() {
 		if err := w.sys.allocate(sg.wfd, segSize); err == nil {
-			_ = sysFsync(sg.wfd)
+			_ = w.sys.sync(fdFile(sg.wfd))
 		}
 	}
 	if sg.rfd, err = w.sys.open(path, unix.O_RDONLY, 0); err != nil {

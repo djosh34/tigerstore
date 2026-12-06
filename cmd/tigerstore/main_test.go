@@ -34,6 +34,23 @@ func parseArgs(t *testing.T, args ...string) (*config, error) {
 	return c, c.parse(args, io.Discard)
 }
 
+// --unsafe-no-fsync reaches wl, which honours it, as etcd does; it is
+// off by default (#1108).
+func TestUnsafeNoFsyncReachesWL(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--unsafe-no-fsync"}, true}} {
+		c, err := parseArgs(t, tc.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, nil, 0, 0, 0).UnsafeNoFsync; got != tc.want {
+			t.Errorf("%v: wl's UnsafeNoFsync %v; want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestPeerCertAllowedFlags(t *testing.T) {
 	c, err := parseArgs(t, "--peer-cert-allowed-cn", "old", "--peer-cert-allowed-cn", "node1,node2", "--peer-cert-allowed-hostname", "a.example,10.0.0.1")
 	if err != nil {

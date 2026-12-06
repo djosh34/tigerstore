@@ -206,7 +206,7 @@ func writeZeros(sys sysEnv, path string, from int64, zeros []byte, create bool) 
 		}
 		off += int64(n)
 	}
-	return sysFsync(fd)
+	return sys.sync(fdFile(fd))
 }
 
 // ringMinSegs is the fewest segments a ring sized from a budget or the

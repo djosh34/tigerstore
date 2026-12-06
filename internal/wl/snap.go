@@ -644,5 +644,5 @@ func receiveFile(ctx context.Context, sys sysEnv, s *sock, path string, size int
 	if got != size || len(tail) != 4 || binary.LittleEndian.Uint32(tail) != crc && !planted.On("B22") {
 		return fmt.Errorf("%w: a snapshot received", ErrCorruptCheckpoint)
 	}
-	return f.Sync()
+	return sys.sync(f)
 }
