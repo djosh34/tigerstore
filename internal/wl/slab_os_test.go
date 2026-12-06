@@ -469,13 +469,23 @@ func TestAStoreUnderAnAddressLimitStarts(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestAStoreUnderAnAddressLimitStarts$", "-test.v")
 	cmd.Env = append(os.Environ(), rlimitChild+"=1")
 	out, err := cmd.CombinedOutput()
+	starts := 0
 	for l := range strings.SplitSeq(string(out), "\n") {
 		if strings.Contains(l, "address limit:") {
 			t.Log(strings.TrimSpace(l))
 		}
+		if strings.Contains(l, "address limit:") && strings.Contains(l, "a store with a slab of") {
+			starts++
+		}
 	}
 	if err != nil {
 		t.Fatalf("the child under the address-space limit: %v\n%s", err, out)
+	}
+	// The race build is the only skip: a child that ran no test, or
+	// skipped, says nothing of the limits (#962's ruling on this test's CI
+	// evidence).
+	if starts != 2 {
+		t.Fatalf("the child under the address-space limit started %d stores of 2\n%s", starts, out)
 	}
 }
 
