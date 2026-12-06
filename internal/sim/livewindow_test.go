@@ -144,7 +144,7 @@ func TestAFenceTooLateToEndFailsTheRun(t *testing.T) {
 		cfg.Faults = Faults{}
 		cfg.FenceAt = cfg.length() - Millisecond
 		res, err := runWith(t, cfg, nil)
-		if err == nil || !strings.Contains(err.Error(), "FenceAt: no follower fenced by") {
+		if err == nil || !strings.Contains(err.Error(), "1 ms before the run's end at 40000 ms, short of the 2000 ms a fence needs") {
 			t.Fatalf("a fence tried %s before the run's end: got %v, want FenceAt's failure", seconds(cfg.length()-cfg.FenceAt), err)
 		}
 		if res == nil {
@@ -172,6 +172,66 @@ func TestAFenceAfterTheLagFailsTheRun(t *testing.T) {
 		}
 		if res == nil {
 			return Stats{}
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAFenceTakesTheNextFollowerWhenOneMisses is #1115's re-check: after
+// the clients' stop a try whose first follower holds no record to flip
+// yet checks the next, which may, in the same try. It returned at the
+// first, and each try began there again, until the room for the run's end
+// ran out. Here every try's first follower misses (fenceTest.missFirst).
+func TestAFenceTakesTheNextFollowerWhenOneMisses(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
+		cfg.fenceTest.missFirst = true
+		var tries, missed int
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			if !slices.ContainsFunc(s.nodes, func(n *node) bool { return n.out() && len(n.fences) > 0 }) {
+				return errors.New("no node was fenced")
+			}
+			tries, missed = s.fenceTries, s.fenceMissed
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if missed != 1 || tries != 1 {
+			t.Fatalf("the fence tried %d times and missed %d checks, want one try with one miss: the next follower was not checked", tries, missed)
+		}
+		return res.Stats
+	}, nil)
+}
+
+// TestAFenceTriesAgainWhileAFollowerStarts is #1115's re-check: after the
+// clients' stop a flip that failed after its check starts the node again
+// and tries 100 ms later. Under the race detector that start, waiting up
+// to a tick, may come after the try, and a torn crash image keeps the
+// other follower in three nodes: the try found no follower, and failed
+// the run at once with seconds of room left. Here an injected failed flip
+// (fenceTest.flipFails) leaves both.
+func TestAFenceTriesAgainWhileAFollowerStarts(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Faults = Faults{}
+		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
+		cfg.fenceTest.flipFails = 1
+		var failed int
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			if !slices.ContainsFunc(s.nodes, func(n *node) bool { return n.out() && len(n.fences) > 0 }) {
+				return errors.New("no node was fenced")
+			}
+			failed = s.fenceFlipsFailed
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if failed != 1 {
+			t.Fatalf("%d flips failed, want 1: the test shows no try after one", failed)
 		}
 		return res.Stats
 	}, nil)
@@ -221,33 +281,34 @@ func TestAMembershipRemovalAfterHealingGivesTheRuleItsWholeWindow(t *testing.T) 
 //
 // Its fence's first two tries find no record a sync's mark claims, as a
 // seed under the race detector found (#1109), where the run failed at the
-// first: injected misses (Config.fenceMisses). The node is left up, and
-// is fenced at a later try with the one crash the fence makes.
+// first: injected misses (Config.fenceTest). The node is left up, and is
+// fenced at a later try: no node crashed before a check found a record
+// to flip (#1115's re-check: a flip may still fail after it, legally).
 func TestANodeOutAfterTheClientsStoppedLeavesTheRuleAlone(t *testing.T) {
 	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
 		cfg := DefaultConfig(seed)
 		cfg.Faults = Faults{}
 		cfg.FenceAt = cfg.Duration + cfg.Heal + 500*Millisecond
-		cfg.fenceMisses = 2
+		cfg.fenceTest.misses = 2
 		var stop, from, healAt, fencedAt int64
-		var missed int
+		var missed, crashesAtPass int
 		res, err := runWith(t, cfg, func(s *Sim) error {
 			i := slices.IndexFunc(s.nodes, (*node).out)
 			if i < 0 || len(s.nodes[i].fences) == 0 {
 				return errors.New("no node was fenced: the test shows nothing")
 			}
 			fencedAt = s.nodes[i].fences[len(s.nodes[i].fences)-1]
-			stop, from, healAt, missed = s.stopAt, s.liveFrom(), s.healAt, s.fenceMissed
+			stop, from, healAt, missed, crashesAtPass = s.stopAt, s.liveFrom(), s.healAt, s.fenceMissed, s.fenceCrashesAtPass
 			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if missed != cfg.fenceMisses {
-			t.Fatalf("the fence missed %d of %d tries: the test shows no try after a miss", missed, cfg.fenceMisses)
+		if missed != cfg.fenceTest.misses {
+			t.Fatalf("the fence missed %d of %d checks: the test shows no try after a miss", missed, cfg.fenceTest.misses)
 		}
-		if res.Stats.Crashes != 1 {
-			t.Fatalf("a run with no faults crashed its nodes %d times for a fence that missed %d tries, want once: a try that misses leaves the node up", res.Stats.Crashes, missed)
+		if crashesAtPass != 0 {
+			t.Fatalf("a run with no faults crashed its nodes %d times before the fence's check found a record to flip, after %d misses, want none: a check that misses leaves the node up", crashesAtPass, missed)
 		}
 		if fencedAt < healAt+cfg.Heal {
 			t.Fatalf("the node was fenced at %s, before the clients stopped at %s: the test shows nothing", seconds(fencedAt), seconds(healAt+cfg.Heal))
