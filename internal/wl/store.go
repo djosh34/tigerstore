@@ -232,34 +232,48 @@ const (
 
 func newStore() (*store, error) { return newStoreFor(0, false) }
 
+// slabMax is the most a slab reserves, 64 TiB, for a budget of 32 TiB
+// or more: half of what x86-64's 128 TiB of user space less a page can
+// map, where 128 TiB never maps (#1121's review).
+const slabMax = 64 << 40
+
 // slabSize is the room a slab reserves for a node of budget bytes, and
 // why: twice the budget past 24 GiB, so that the records, which are kept
 // within half the slab lest it fill (relimit, #776), may take what the
 // budget leaves them; a fixed 48 GiB kept at most 24 GiB of records
-// (#778). Only where nothing limits the process's address space: with an
-// address-space limit (limited), which main's reservations already near,
-// or with its pages locked (locked), whose every reservation counts
-// against the limit on locked memory (#1118), it is the fixed slabBytes,
-// and no fallback guesses what the limit leaves (the manager's ruling (d)
-// on #778). A budget past 64 TiB asks for 128 TiB, the whole address
-// space, and no more: past 2^62 bytes the doubling wrapped.
-func slabSize(budget int64, locked, limited bool) (int, string) {
-	switch doubled := 2 * min(budget, 64<<40); {
+// (#778). Only where nothing limits the room: with limit set, why the
+// address space or the commit is limited (slabLimit), or with its pages
+// locked (locked), whose every reservation counts against the limit on
+// locked memory (#1118), it is the fixed slabBytes, and no fallback
+// guesses what a limit leaves (the manager's rulings (d) on #778 and (a)
+// on #1121). The budget is compared before it doubles: a budget past
+// 2^62 bytes, or below -2^62, wrapped.
+func slabSize(budget int64, locked bool, limit string) (int, string) {
+	switch {
 	case locked:
 		return slabBytes, "the fixed slab: memory is locked (--memory-mlock), and every reservation counts against the limit on locked memory (#1118)"
-	case limited:
-		return slabBytes, "the fixed slab: an address-space limit (RLIMIT_AS, ulimit -v) is set"
-	case doubled <= slabBytes:
+	case limit != "":
+		return slabBytes, "the fixed slab: " + limit
+	case budget <= 0:
+		return slabBytes, "the fixed slab: no budget"
+	case budget <= slabBytes/2:
 		return slabBytes, "the fixed slab: the budget is half of it or less"
+	case budget >= slabMax/2:
+		return slabMax, "the most a slab reserves, for a budget of half of it or more"
 	default:
-		return int(doubled), "twice the budget"
+		return int(2 * budget), "twice the budget"
 	}
 }
 
 // logSlab logs, through logf, the slab a store reserves for a node of
-// budget bytes, and why (slabSize): at start and at an install.
+// budget bytes, and why (slabSize): at start and at an install. A store
+// with a budget keeps its records within half of it (relimit).
 func logSlab(logf func(string, ...any), st *store, budget int64) {
-	logf("store: a slab of %d MiB for a budget of %d MiB, %s: its records take at most %d MiB", len(st.slab.mem)>>20, budget>>20, st.slabWhy, len(st.slab.mem)>>21)
+	if budget <= 0 {
+		logf("store: a slab of %d MiB with no budget, %s", len(st.slab.mem)>>20, st.slabWhy)
+		return
+	}
+	logf("store: a slab of %d MiB for a budget of %d MiB, %s: its records are kept within half of it", len(st.slab.mem)>>20, budget>>20, st.slabWhy)
 }
 
 // newStoreFor makes a store for a node of budget bytes, 0 for none, whose
@@ -289,7 +303,9 @@ func newStoreFor(budget int64, locked bool) (*store, error) {
 	st.locked = locked
 	size, why := slabFor(budget, locked)
 	if st.slab, err = newSlab(size); err != nil {
-		return nil, err
+		// A doubled slab the system refused says why it was asked for
+		// (#1121's review).
+		return nil, fmt.Errorf("store: a slab of %d MiB, %s: %w", size>>20, why, err)
 	}
 	st.slabWhy = why
 	if st.hist, err = mmapSlice[histEnt](maxHist); err != nil {

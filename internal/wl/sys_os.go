@@ -5,6 +5,7 @@ package wl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"math"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -361,18 +363,44 @@ const (
 )
 
 // slabFor is the room the store's slab reserves for a node of budget
-// bytes, and why (slabSize): doubled past 24 GiB only where neither its
-// pages are locked nor an address-space limit is set (RLIMIT_AS).
+// bytes, and why (slabSize): doubled past 24 GiB only where its pages are
+// not locked and nothing limits the room (slabLimit).
 func slabFor(budget int64, locked bool) (int, string) {
-	return slabSize(budget, locked, addressLimited())
+	return slabSize(budget, locked, slabLimit())
 }
 
-// addressLimited reports whether the process's address space is limited
-// (RLIMIT_AS, ulimit -v), or its limit cannot be read.
-func addressLimited() bool {
-	var l unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_AS, &l); err != nil {
-		return true
+// readAddressLimit and readOvercommit read the process's address-space
+// limit and the system's overcommit mode: a test gives its own.
+var (
+	readAddressLimit = func() (unix.Rlimit, error) {
+		var l unix.Rlimit
+		err := unix.Getrlimit(unix.RLIMIT_AS, &l)
+		return l, err
 	}
-	return l.Cur != unix.RLIM_INFINITY
+	readOvercommit = func() ([]byte, error) { return os.ReadFile("/proc/sys/vm/overcommit_memory") }
+)
+
+// slabLimit is why the room for a doubled slab is limited, "" if it is
+// not: an address-space limit set (RLIMIT_AS, ulimit -v), or strict
+// overcommit (vm.overcommit_memory=2), where Linux ignores MAP_NORESERVE
+// and counts every reservation against the commit limit (#1121's review).
+// What cannot be read counts as limited.
+func slabLimit() string {
+	l, err := readAddressLimit()
+	switch {
+	case err != nil:
+		return fmt.Sprintf("the address-space limit (RLIMIT_AS) cannot be read: %v", err)
+	case l.Cur != unix.RLIM_INFINITY:
+		return fmt.Sprintf("an address-space limit (RLIMIT_AS, ulimit -v) of %d MiB is set", l.Cur>>20)
+	}
+	b, err := readOvercommit()
+	switch mode := strings.TrimSpace(string(b)); {
+	case err != nil:
+		return fmt.Sprintf("the overcommit mode (vm.overcommit_memory) cannot be read: %v", err)
+	case mode == "2":
+		return "strict overcommit (vm.overcommit_memory=2) counts every reservation against the commit limit"
+	case mode != "0" && mode != "1":
+		return fmt.Sprintf("the overcommit mode (vm.overcommit_memory) reads %q", mode)
+	}
+	return ""
 }
