@@ -143,7 +143,9 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 				}
 				up = append(up, a)
 				// Counted only if it was up as its disarm applied: one raised
-				// ahead may have cleared by itself since the list.
+				// ahead may have cleared by itself since the list. So too a
+				// disarm whose reply was lost is left out, its retry finding
+				// the alarm down: the count is the disarms confirmed.
 				resp := call(leader, &pb.AlarmRequest{Action: pb.AlarmRequest_DEACTIVATE, MemberID: a.MemberID, Alarm: a.Alarm})
 				if len(resp.(*pb.AlarmResponse).Alarms) > 0 {
 					disarmed[a.MemberID] = true
@@ -160,14 +162,20 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 			if err == nil {
 				break
 			}
-			if !refusedNoSpace(err) && !ambiguous(err) {
+			// A node that briefly knows no leader, or a refused connection,
+			// answers without a write, as the puts through every node retried
+			// before they were in the wait (#1126's re-check). Any other
+			// definite error fails.
+			again := refusedNoSpace(err) || ambiguous(err) ||
+				errors.Is(err, rpctypes.ErrGRPCNoLeader) || errors.Is(err, errConnRefused)
+			if !again {
 				t.Fatalf("an update through node %d after the compaction: %v", through.id, err)
 			}
 			if time.Now().After(deadline) {
 				t.Fatalf("no pass's updates all answered taken 30 s after the compaction and the disarms; the last pass's alarms up as it began %v, and its update through node %d: %v", up, through.id, err)
 			}
 		}
-		t.Logf("%d updates taken before NOSPACE, alarms %v; taken again through every node after the compaction and the disarms of members %v", taken.Load(), raised, slices.Sorted(maps.Keys(disarmed)))
+		t.Logf("%d updates taken before NOSPACE, alarms %v; taken again through every node after the compaction and the confirmed disarms of members %v", taken.Load(), raised, slices.Sorted(maps.Keys(disarmed)))
 	})
 }
 
