@@ -451,12 +451,13 @@ func TestAHugeBudgetsSlabDoesNotWrap(t *testing.T) {
 // rlimitChild names the child process of TestAStoreUnderAnAddressLimitStarts.
 const rlimitChild = "TIGERSTORE_RLIMIT_AS_CHILD"
 
-// A node's store under an address-space limit (ulimit -v) of 81 GiB past
-// the process's size starts, with the fixed slab: the doubled 64 GiB slab
-// of a 32 GiB budget fit, mapped before the history, and the history's
-// mapping then failed the start (#962's re-check). The rings and the stage
-// the start maps after the store fit too. A child takes the limit, which
-// applies to the whole process.
+// A node's store under an address-space limit (ulimit -v) starts, with
+// the fixed slab, and leaves room for the rings and the stage the start
+// maps after it (#962's re-check). 81 GiB past the process's size: the
+// doubled 64 GiB slab of a 32 GiB budget fit, mapped before the history,
+// and the history's mapping failed the start. 64 MiB past the whole store
+// with the doubled slab, 84,488 MiB: the store fit, and the rings did not.
+// A child takes the limits, which apply to the whole process.
 func TestAStoreUnderAnAddressLimitStarts(t *testing.T) {
 	if raceOn {
 		t.Skip("the race detector's shadow memory takes terabytes of address space, past any such limit")
@@ -502,22 +503,26 @@ func rlimitChildRun(t *testing.T) {
 	if err := unix.Getrlimit(unix.RLIMIT_AS, &lim); err != nil {
 		t.Fatal(err)
 	}
-	lim.Cur = size + 81<<30
-	if err := unix.Setrlimit(unix.RLIMIT_AS, &lim); err != nil {
-		t.Fatal(err)
-	}
 	const budget = 32 << 30
-	st, err := newStoreFor(budget, false)
-	if err != nil {
-		t.Fatalf("address limit: a store of a 32 GiB budget, 81 GiB past %d MiB: %v", size>>20, err)
+	for _, past := range []uint64{81 << 30, 84488<<20 + 64<<20} {
+		lim.Cur = size + past
+		if err := unix.Setrlimit(unix.RLIMIT_AS, &lim); err != nil {
+			t.Fatal(err)
+		}
+		st, err := newStoreFor(budget, false)
+		if err != nil {
+			t.Fatalf("address limit: a store of a 32 GiB budget, %d MiB past %d MiB: %v", past>>20, size>>20, err)
+		}
+		rings, err := mmapBytes(int(sizeFor(budget).mapped()))
+		if err != nil {
+			t.Fatalf("address limit: %d MiB past %d MiB: the start's rings and stage after a store with a slab of %d GiB: %v", past>>20, size>>20, len(st.slab.mem)>>30, err)
+		}
+		_ = unixMunmap(rings)
+		t.Logf("address limit: %d MiB past %d MiB: a store with a slab of %d GiB, and the start's %d MiB of rings", past>>20, size>>20, len(st.slab.mem)>>30, sizeFor(budget).mapped()>>20)
+		if err := st.close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer func() { _ = st.close() }()
-	rings, err := mmapBytes(int(sizeFor(budget).mapped()))
-	if err != nil {
-		t.Fatalf("address limit: the start's rings and stage after a store with a slab of %d GiB: %v", len(st.slab.mem)>>30, err)
-	}
-	_ = unixMunmap(rings)
-	t.Logf("address limit: 81 GiB past %d MiB: a store with a slab of %d GiB, and the start's %d MiB of rings", size>>20, len(st.slab.mem)>>30, sizeFor(budget).mapped()>>20)
 }
 
 // logShell is a shell that keeps what the node logs, and does nothing else
