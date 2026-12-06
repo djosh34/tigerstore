@@ -370,7 +370,7 @@ func TestIdentityKeepsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := clusterIdentity(clusterSpec{members: ms, self: 1, token: "tok", key: "k"})
-	if err := saveIdentity(dir, want); err != nil {
+	if err := saveIdentity(dir, want, false); err != nil {
 		t.Fatal(err)
 	}
 	got, started, err := readIdentity(dir)
@@ -392,6 +392,39 @@ func TestIdentityKeepsMembers(t *testing.T) {
 // --initial-cluster-state says: a joiner restarted with "new" must not
 // repair a torn bootstrap with its own members, and a first member
 // restarted with "existing" must (#280).
+// A fresh member of a new cluster saves its identity with the node's
+// --unsafe-no-fsync, so it syncs neither the file nor the directory when
+// it is set (#1113's review: Astra 1, Opus 1).
+func TestANewMembersIdentityTakesUnsafeNoFsync(t *testing.T) {
+	was := wlSaveIdentity
+	t.Cleanup(func() { wlSaveIdentity = was })
+	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []bool{false, true} {
+		args := []string{"--data-dir", t.TempDir()}
+		if flag {
+			args = append(args, "--unsafe-no-fsync")
+		}
+		c, err := parseArgs(t, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []bool
+		wlSaveIdentity = func(sys wl.Sys, dataDir string, id wl.Identity, unsafeNoFsync bool) error {
+			got = append(got, unsafeNoFsync)
+			return was(sys, dataDir, id, unsafeNoFsync)
+		}
+		if _, err := newIdentity(&c.ec, clusterSpec{members: ms, self: 0, token: "tok", key: "k"}, peer.Config{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0] != flag {
+			t.Errorf("--unsafe-no-fsync %v: the identity was saved with %v; want once, with %v", flag, got, flag)
+		}
+	}
+}
+
 func TestJoinComesFromIdentity(t *testing.T) {
 	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
 	if err != nil {
@@ -401,7 +434,7 @@ func TestJoinComesFromIdentity(t *testing.T) {
 	joiner := identity{id: 9, cluster: first.cluster, members: first.members}
 	for name, want := range map[string]identity{"first member": first, "joiner": joiner} {
 		dir := t.TempDir()
-		if err := saveIdentity(dir, want); err != nil {
+		if err := saveIdentity(dir, want, false); err != nil {
 			t.Fatal(err)
 		}
 		got, _, err := readIdentity(dir)

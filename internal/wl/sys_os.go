@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -172,12 +174,29 @@ func (e sysEnv) openDirect(path string) (int, error) {
 
 // sync syncs f, a file or a descriptor (fdFile): every explicit sync of
 // the node goes through it. With --unsafe-no-fsync (noSync) it skips it,
-// as etcd skips its syncs (#1108).
+// as etcd skips its syncs (#1108). syncsMade counts the syncs it makes.
 func (e sysEnv) sync(f syncer) error {
 	if e.noSync {
 		return nil
 	}
+	syncsMade.Add(1)
 	return f.Sync()
+}
+
+// syncsMade is how many syncs sysEnv.sync made in the process.
+var syncsMade atomic.Int64
+
+// syncsWrites reports whether the log's writes are synced as they are
+// made (O_DSYNC): not with --unsafe-no-fsync, whose write times are no
+// fsync's, as etcd observes no WAL fsync with it (#1108).
+func (e sysEnv) syncsWrites() bool { return !e.noSync }
+
+// warnUnsafe logs, with --unsafe-no-fsync, that the node syncs nothing
+// (#1108).
+func (e sysEnv) warnUnsafe(l *log.Logger) {
+	if e.noSync {
+		l.Printf("fsync disabled (--unsafe-no-fsync): unsafe, a power loss can lose acknowledged writes and leave the data directory unreadable; for tests only, as etcd's (#1108)")
+	}
 }
 
 // allocate allocates fd's space up to size and keeps its size.

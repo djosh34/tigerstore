@@ -105,8 +105,11 @@ type wal struct {
 	// prom, once set, takes each sync's time: a write is durable when
 	// it returns, so it is etcd's WAL fsync and backend commit.
 	prom atomic.Pointer[metrics.Set]
-	dir  string
-	off  int64 // the log's end, where the next record goes
+	// fsyncs is whether a write's time is an fsync's, as its segment is
+	// O_DSYNC: not with --unsafe-no-fsync (sysEnv.syncsWrites, #1108).
+	fsyncs bool
+	dir    string
+	off    int64 // the log's end, where the next record goes
 
 	iov     [][]byte
 	hdrs    []byte
@@ -320,7 +323,7 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	w := &wal{
 		sys: sys, dir: dir, kickFD: kick, wakeFD: wake, made: make(chan segment, 1),
 		stop: make(chan struct{}), madeDone: make(chan struct{}), helperDone: make(chan struct{}),
-		formatted: formatted, hole: -1,
+		formatted: formatted, hole: -1, fsyncs: sys.syncsWrites(),
 	}
 	if w.stage, err = mmapBytes(stage); err != nil {
 		return nil, err
@@ -970,7 +973,9 @@ func (w *wal) writeLoop(flushed int64) error {
 		w.lastSyncNs.Store(int64(d))
 		if m := w.prom.Load(); m != nil {
 			m.WALWrite.Observe(d.Seconds())
-			m.WALFsync.Observe(d.Seconds())
+			if w.fsyncs {
+				m.WALFsync.Observe(d.Seconds())
+			}
 			m.BackendCommit.Observe(d.Seconds())
 			m.WALWriteBytes.Add(float64(target - flushed))
 		}
