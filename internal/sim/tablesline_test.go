@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -125,8 +127,20 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 		}
 		r := call(leader, &pb.RangeRequest{Key: key(0)}).(*pb.RangeResponse)
 		call(leader, &pb.CompactionRequest{Revision: r.Header.Revision})
+		// Each pass lists the alarms again and disarms every NOSPACE up, as
+		// an operator's etcdctl alarm disarm does: each member raises its
+		// own through the log, and one whose raise commits after the list
+		// above stayed up through the disarms of the members listed, and
+		// refused every update (#1063).
+		disarmed := map[uint64]bool{}
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-			for _, a := range raised {
+			var up []*pb.AlarmMember
+			for _, a := range call(leader, &pb.AlarmRequest{Action: pb.AlarmRequest_GET}).(*pb.AlarmResponse).Alarms {
+				if a.Alarm != pb.AlarmType_NOSPACE {
+					continue
+				}
+				up = append(up, a)
+				disarmed[a.MemberID] = true
 				call(leader, &pb.AlarmRequest{Action: pb.AlarmRequest_DEACTIVATE, MemberID: a.MemberID, Alarm: a.Alarm})
 			}
 			_, err := try(leader, &pb.PutRequest{Key: key(0), Value: []byte("after")})
@@ -137,13 +151,13 @@ func TestUpdatesStopAtTheTablesLineAndResumeAfterCompactAndDisarm(t *testing.T) 
 				t.Fatalf("an update after the compaction: %v", err)
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("an update still refused 30 s after the compaction and the disarms: %v", err)
+				t.Fatalf("an update still refused 30 s after the compaction and the disarms, with the alarms %v up as this pass began: %v", up, err)
 			}
 		}
 		for i, n := range s.nodes {
 			call(n, &pb.PutRequest{Key: key(i), Value: []byte("after, through every node")})
 		}
-		t.Logf("%d updates taken before NOSPACE, alarms %v; taken again after the compaction and the disarms", taken.Load(), raised)
+		t.Logf("%d updates taken before NOSPACE, alarms %v; taken again after the compaction and the disarms of members %v", taken.Load(), raised, slices.Sorted(maps.Keys(disarmed)))
 	})
 }
 
