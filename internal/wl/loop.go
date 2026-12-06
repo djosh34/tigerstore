@@ -1222,6 +1222,7 @@ func (l *loop) run() error {
 			return err
 		}
 		n.now = time.Now()
+		n.st.newTurn()
 		l.watch.begin(n.now)
 		if n.stopErr != nil && n.selfRemoval.apply == nil && n.selfRemoval.drainBy.IsZero() {
 			// A survivor may send removedNotice before the removing leader
@@ -1749,11 +1750,11 @@ func (l *loop) logStats() {
 	l.logger.Printf("stats %.1fs: replies/s %.0f turns/s %.0f | per reply: turns %.3f reads %.3f writes %.3f walWrites %.3f %s %.4f proposals %.3f readIndex %.3f peerMsgs %.3f walBytes %.1f | keys %d rev %d slab %d MB",
 		secs, r/secs, float64(d.turns-p.turns)/secs, float64(d.turns-p.turns)/r, float64(d.reads-p.reads)/r, float64(d.writes-p.writes)/r,
 		float64(ws.writes-pw.writes)/r, syncs, float64(ws.syncs-pw.syncs)/r, float64(d.proposals-p.proposals)/r, float64(d.readIndex-p.readIndex)/r, float64(d.peerMsgs-p.peerMsgs)/r, float64(ws.bytes-pw.bytes)/r,
-		l.n.st.nkeys, l.n.st.rev, l.n.st.slab.top>>20)
+		l.n.st.nkeys, l.n.st.rev, l.n.st.slab.resident()>>20)
 	l.lastWAL = ws
 	st := l.n.st
 	l.logger.Printf("budget: slab used %d MB of %d MB mapped, limit %s, evictions %d loads %d (not kept %d), shrinks %d; stage waits %d; values read off the loop %d in %d fetches",
-		st.slab.used>>20, st.slab.top>>20, st.limitText(), st.evictions, st.loads, st.unkept, st.shrinks, l.n.wal.stats.waits, l.n.stats.fetched, l.n.stats.fetches)
+		st.slab.used>>20, st.slab.resident()>>20, st.limitText(), st.evictions, st.loads, st.unkept, st.shrinks, l.n.wal.stats.waits, l.n.stats.fetched, l.n.stats.fetches)
 	m := l.n.memStats()
 	l.logger.Printf("memory MB: rss %d, go %d (live heap %d, goal %d); tables: keys %d hash %d history %d key arena %d slab %d (used %d) tree %d changes %d; sockets out %d in %d, held %d, held for clients' windows %d; clients %d (refused %d in all), requests sent in part %d",
 		m.rss>>20, m.goTotal>>20, m.goLive>>20, m.goGoal>>20, m.keys>>20, m.hash>>20, m.hist>>20, m.arena>>20, m.slabTop>>20, m.slabUsed>>20, m.tree>>20, m.ch>>20,

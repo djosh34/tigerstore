@@ -165,6 +165,9 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 		return err
 	}
 	st.log = old.log
+	// The turn the install runs in keeps what it gave back already
+	// (#962's second re-check).
+	st.dropLeft = old.dropLeft
 	st.goLive = old.goLive
 	st.slabCap = old.slabCap
 	st.arenaMoves, st.histMoves = old.arenaMoves, old.histMoves

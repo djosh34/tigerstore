@@ -122,3 +122,50 @@ func TestALimitPastTheSlabKeepsWithinIt(t *testing.T) {
 		t.Fatalf("the slab let go down to %d KiB of records, far below its limit of %d KiB", st.slab.used>>10, st.limit>>10)
 	}
 }
+
+// Records that change size leave the slab's slots below its limit free in
+// a class no record takes again, and the next ones grow its top past
+// topMax. A trim that then lets go of every record the slab held starts
+// it again from its bottom, so the records that follow fill the limit
+// again and do not grow the top: before, the top stayed at the limit, and
+// every seventh put after records grew from 64 KiB to 256 KiB let the
+// whole cache go, for good (#779). The slab holds its limit's worth again
+// within a pass of the keys after they grew, and keeps it, untrimmed.
+func TestRecordsThatChangeSizeKeepTheSlabsCache(t *testing.T) {
+	st, l := newTestStore(t)
+	// Closed last, once its own slab is back (#962's review).
+	t.Cleanup(func() { _ = st.close() })
+	small, err := newSlab(8 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := st.slab
+	st.slab = small
+	t.Cleanup(func() {
+		st.slab = old
+		if err := unixMunmap(small.mem); err != nil {
+			t.Error(err)
+		}
+	})
+	st.setBudget(1<<30, 0)
+	const keys = 56
+	least, trims := st.limit, uint64(0)
+	for i := range keys * 4 {
+		size := 64 << 10
+		if i >= keys {
+			size = 256 << 10
+		}
+		if i == 3*keys {
+			trims = st.shrinks
+		}
+		putValue(t, st, l, fmt.Sprintf("/k/%02d", i%keys), strings.Repeat("v", size+i%7))
+		if i >= 3*keys {
+			least = min(least, st.slab.used)
+		}
+	}
+	trims = st.shrinks - trims
+	t.Logf("in the last pass of the keys, the slab held at least %d KiB of records, against a limit of %d KiB, in %d trims", least>>10, st.limit>>10, trims)
+	if least < st.limit/2 || trims != 0 {
+		t.Fatalf("in the last pass of the keys, the slab held as little as %d KiB of records, against a limit of %d KiB, and was trimmed %d times", least>>10, st.limit>>10, trims)
+	}
+}

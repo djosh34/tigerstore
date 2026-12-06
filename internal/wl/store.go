@@ -173,6 +173,9 @@ type store struct {
 	// bad is the first value read back that did not match its checksum:
 	// the loop stops on it, and no read serves it (#708).
 	bad error
+	// dropLeft is what the slab may still give back on this turn of the
+	// loop (keepWithin, newTurn).
+	dropLeft int
 
 	// The budget: the slab's records may take limit bytes; past it, the
 	// end of an apply lets go of records by a clock hand, and a read of a
@@ -230,6 +233,8 @@ func newStore() (*store, error) {
 		seed:   maphash.MakeSeed(),
 		nhist:  1,
 		leases: map[int64]*lease{},
+		// A store's first turn, before the loop starts its turns.
+		dropLeft: slabDropStep,
 	}
 	var err error
 	if st.keys, err = mmapSlice[keyEnt](maxKeys); err != nil {
@@ -652,9 +657,12 @@ func (st *store) setBudget(budget, mapped int64) {
 // that room (slabSlack) out of what the budget leaves the slab, so that
 // the top stays within the budget (the manager's ruling (a)+(b) on
 // #1036; without it, as Go's need grew, the store held more than its
-// budget, TestTheSlabsTopStaysWithinTheBudget).
+// budget, TestTheSlabsTopStaysWithinTheBudget). It leaves out the slab's
+// whole resident extent, the pages a trim left to give back or the system
+// refused with it: a record placed in them costs no memory more, and
+// letting one go frees none (#962's re-check).
 func (st *store) relimit() {
-	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.top))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
+	st.limit = min(st.budget-st.goNeed()-(st.outside()-int64(st.slab.resident()))-slabSlack(st.budget), int64(len(st.slab.mem))/2)
 	if st.slabCap > 0 {
 		st.limit = min(st.limit, st.slabCap)
 	}
@@ -684,7 +692,7 @@ func (st *store) goNeed() int64 { return max(goShare(st.budget), st.goLive+st.go
 // slab up to the highest slot handed out.
 func (st *store) outside() int64 {
 	return st.mapped + int64(st.nkeys)*int64(unsafe.Sizeof(keyEnt{})) + st.histResident()*int64(unsafe.Sizeof(histEnt{})) +
-		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.top)
+		int64(len(st.hash))*8 + int64(st.kmem.resident()) + int64(st.slab.resident())
 }
 
 // goLimit is the memory limit Go's runtime gets: what the budget leaves
@@ -696,15 +704,18 @@ func (st *store) goLimit() int64 {
 }
 
 // shrinkSlab gives the slab's memory past its limit back to the system,
-// once its top grew past the limit by a 32nd of the budget. A freed slot
-// stays mapped and resident, so the slab kept the most it ever held while
-// the tables, which grow with the keys, lowered its limit: a node with a
-// 560 MiB budget, past-ram's, reached 658 MB and its cgroup killed it.
-// The records whose slots end past the page the limit falls in are let
-// go, as fit lets records go, and built again from the log when read; the
-// slab's top comes down to that page, and the pages past it go back.
+// once its top grew past topMax: the limit and a 32nd of the budget. A
+// freed slot stays mapped and resident, so the slab kept the most it ever
+// held while the tables, which grow with the keys, lowered its limit: a
+// node with a 560 MiB budget, past-ram's, reached 658 MB and its cgroup
+// killed it. The records whose slots end past the page the limit falls
+// in are let go, as fit lets records go, and built again from the log
+// when read; the slab's top comes down to that page, and the pages past
+// it go back, or to the slab's bottom once it holds no record (slab.shrink).
 func (st *store) shrinkSlab() {
-	if st.budget == 0 || int64(st.slab.top) <= st.topMax() {
+	// An emptied slab, its top at its bottom, has nothing to give back,
+	// though topMax went below it under the heap's need (#962's review).
+	if st.budget == 0 || int64(st.slab.top) <= st.topMax() || st.slab.top == minClass && st.slab.used == 0 {
 		return
 	}
 	to := (max(int(st.limit), minClass) + pageSize - 1) &^ (pageSize - 1)
@@ -930,8 +941,12 @@ func (st *store) idleTrim() bool {
 		st.compactArena()
 		st.compactHist()
 	}
-	return st.trimming || st.amove != nil || st.histDue
+	return st.trimming || st.amove != nil || st.histDue || st.slab.giving()
 }
+
+// newTurn starts a turn of the loop: the slab may give back slabDropStep
+// of its pages again (keepWithin).
+func (st *store) newTurn() { st.dropLeft = slabDropStep }
 
 // keepWithin lets go of records past the slab's limit and gives back the
 // memory past it. An apply ends with it, and so does each turn of the
@@ -942,6 +957,12 @@ func (st *store) keepWithin() {
 	if st.budget == 0 {
 		return
 	}
+	// The pages a trim left past the slab's top go back slabDropStep a
+	// turn of the loop at most, whatever number of applies it ends,
+	// counted until then (giveBack, #962's review and re-check): a trim of
+	// a 32nd of a budget of 8 GiB or less goes back in the turn that made
+	// it.
+	defer func() { st.dropLeft -= st.slab.giveBack(st.dropLeft) }()
 	st.relimit()
 	if st.slab.used <= st.limit && int64(st.slab.top) <= st.topMax() {
 		return
