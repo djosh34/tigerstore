@@ -118,7 +118,7 @@ func hostRoom() string {
 			return fmt.Sprintf("the %s limit cannot be read: %v", r.name, err)
 		}
 		if l.Cur != unix.RLIM_INFINITY {
-			return fmt.Sprintf("a %s limit of %d MiB", r.name, l.Cur>>20)
+			return fmt.Sprintf("the %s limit is set, to %d MiB", r.name, l.Cur>>20)
 		}
 	}
 	b, err := os.ReadFile("/proc/sys/vm/overcommit_memory")
