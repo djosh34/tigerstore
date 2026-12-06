@@ -12,12 +12,13 @@ import (
 )
 
 // walCounts is a node's log counts: its syncs, its idle marks' syncs, the
-// syncs for hard states alone, the commits it skipped the sync of, and the
-// syncs that took those once commitHold passed with no other.
-type walCounts struct{ all, marks, stateOnly, skipped, flushes uint64 }
+// syncs for hard states alone, the commits it skipped the sync of, the
+// syncs that took those once commitHold passed with no other, and the
+// entries it applied.
+type walCounts struct{ all, marks, stateOnly, skipped, flushes, applied uint64 }
 
 func (a walCounts) minus(b walCounts) walCounts {
-	return walCounts{a.all - b.all, a.marks - b.marks, a.stateOnly - b.stateOnly, a.skipped - b.skipped, a.flushes - b.flushes}
+	return walCounts{a.all - b.all, a.marks - b.marks, a.stateOnly - b.stateOnly, a.skipped - b.skipped, a.flushes - b.flushes, a.applied - b.applied}
 }
 
 // walSyncs is node l's log counts.
@@ -26,7 +27,7 @@ func walSyncs(t *testing.T, l *loop) walCounts {
 	got := make(chan walCounts, 1)
 	l.post(func() error {
 		s := l.n.wal.stats
-		got <- walCounts{s.syncs, s.marks, s.stateOnly, s.skipped, s.flushes}
+		got <- walCounts{s.syncs, s.marks, s.stateOnly, s.skipped, s.flushes, l.n.applied}
 		return nil
 	})
 	select {
@@ -86,8 +87,8 @@ func TestSyncsPerWrite(t *testing.T) {
 			if i == lead {
 				role = "leader"
 			}
-			t.Logf("%s, node %d (%s): %.2f syncs per write (%.2f idle marks, %.2f for hard states alone, %.2f taking skipped commits), %.2f commits skipped per write; writes took %v on average, %v at most",
-				name, i+1, role, float64(d.all)/float64(w), float64(d.marks)/float64(w), float64(d.stateOnly)/float64(w), float64(d.flushes)/float64(w), float64(d.skipped)/float64(w), total/time.Duration(writes), worst)
+			t.Logf("%s, node %d (%s): %.2f syncs per write (%.2f idle marks, %.2f for hard states alone, %.2f taking skipped commits), %.2f commits skipped per write, %d entries applied for %d writes; writes took %v on average, %v at most",
+				name, i+1, role, float64(d.all)/float64(w), float64(d.marks)/float64(w), float64(d.stateOnly)/float64(w), float64(d.flushes)/float64(w), float64(d.skipped)/float64(w), d.applied, w, total/time.Duration(writes), worst)
 			entries := d.all - d.marks - d.stateOnly - d.flushes
 			if d.flushes > d.skipped {
 				t.Errorf("%s, node %d: %d syncs taking skipped commits, for %d skipped", name, i+1, d.flushes, d.skipped)
@@ -96,20 +97,37 @@ func TestSyncsPerWrite(t *testing.T) {
 				t.Errorf("%s, node %d: %d syncs for entries in %d writes, want about one a write", name, i+1, entries, w)
 			}
 			if i == lead {
-				// A leader's commit that comes while its own entries' sync
-				// runs owes Raft the ack of those entries, and is held, not
-				// skipped: more often the slower its syncs. Before, each of
-				// its writes took a sync for the commit alone.
-				if d.stateOnly*4 > w {
-					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want a quarter at most", name, d.stateOnly, w)
+				// A leader's commit that only moves the commit owes Raft no
+				// response, and its sync is skipped (#802); one that comes
+				// while its own entries' sync runs is held instead. How many
+				// are skipped depends on the load: 14 of 20 in a coverage
+				// build on a loaded runner (#956). Before #802 each of its
+				// writes took a sync for the commit alone and none was
+				// skipped: that is what tells the two apart at any load, so
+				// the test asks for one skipped, not a share (#985's
+				// review).
+				if d.stateOnly*2 > w {
+					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want half at most", name, d.stateOnly, w)
 				}
-				if d.skipped*4 < 3*w {
-					t.Errorf("%s, the leader: %d commits skipped in %d writes, want three quarters at least", name, d.skipped, w)
+				if d.skipped == 0 {
+					t.Errorf("%s, the leader: no commit's sync skipped in %d writes, want at least one", name, w)
 				}
 				continue
 			}
-			if d.stateOnly > w {
-				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes, want one a write at most", name, i+1, d.stateOnly, w)
+			// A follower's sync for a hard state alone carries a commit,
+			// which applies an entry in the window at least. Counted by
+			// writes alone, both followers took 11 for 10 once, on a loaded
+			// host (#956), not reproduced and with the entries applied not
+			// logged: likely an entry no write made, as the empty entry a
+			// ring's nudge proposes, which both followers apply. So the
+			// bound is one an entry applied, and the entries applied are
+			// bounded as the entries' syncs are, so that it cannot grow
+			// with them (#985's review).
+			if d.applied > w+w/10 {
+				t.Errorf("%s, node %d: %d entries applied for %d writes, want about one a write", name, i+1, d.applied, w)
+			}
+			if d.stateOnly > max(w, d.applied) {
+				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes and %d entries applied, want one an entry at most", name, i+1, d.stateOnly, w, d.applied)
 			}
 		}
 	}
