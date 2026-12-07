@@ -378,6 +378,15 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 // full before they go back, as the records a crash left there lie at
 // offsets the log reaches again (logring.go).
 func (w *wal) reopen(from, end int64) (int64, error) {
+	// The zeros a ring's segments are written over with (zeroFrom) are
+	// reopen's alone: given back as it returns, in every build (#1124's
+	// review).
+	defer func() {
+		if w.zeroBuf != nil {
+			_ = unixMunmap(w.zeroBuf)
+			w.zeroBuf = nil
+		}
+	}()
 	first, last := from/segSize, end/segSize
 	if err := w.letGo(0, first, false); err != nil {
 		return 0, err

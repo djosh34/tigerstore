@@ -322,6 +322,14 @@ func run(ctx context.Context, cfg Config) error {
 		if l != nil && l.sideSelf != nil {
 			_ = l.sideSelf.Close()
 		}
+		// The loop's own descriptors, which its shut closes once it runs:
+		// a start that failed after them left them open.
+		if l != nil && l.epfd >= 0 {
+			_ = sysClose(l.epfd)
+		}
+		if l != nil && l.hoFD >= 0 {
+			_ = sysClose(l.hoFD)
+		}
 	}()
 	n.storage.log = n.wal
 	n.st.log = n.wal
@@ -368,21 +376,24 @@ func run(ctx context.Context, cfg Config) error {
 		logger.Printf("recovered the log: entries to %d, hard state term %d commit %d", n.storage.lastIndex(), n.term, n.commit)
 	}
 
-	l = &loop{n: n, dials: map[uint64]*dialer{}, logger: logger, lastAt: time.Now(), peerTLS: cfg.PeerClientTLS}
+	// Its descriptors are -1 until made: a start that fails before the
+	// loop runs closes those made (#1124's review).
+	l = &loop{n: n, dials: map[uint64]*dialer{}, logger: logger, lastAt: time.Now(), peerTLS: cfg.PeerClientTLS, epfd: -1, hoFD: -1}
 	n.shell = l
 	if testLoops != nil {
 		testLoops(n.id, l)
 	}
-	if testNodes != nil {
-		testNodes.Store(cfg.DataDir, n)
-	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
-	if l.epfd, err = n.sys.epollCreate(); err != nil {
+	epfd, err := n.sys.epollCreate()
+	if err != nil {
 		return err
 	}
-	if l.hoFD, err = n.sys.eventfd(true); err != nil {
+	l.epfd = epfd
+	hoFD, err := n.sys.eventfd(true)
+	if err != nil {
 		return err
 	}
+	l.hoFD = hoFD
 	if err := n.sys.epollCtl(l.epfd, unix.EPOLL_CTL_ADD, l.hoFD, unix.EPOLLIN, evHandoff); err != nil {
 		return err
 	}
@@ -721,11 +732,6 @@ func (l *loop) handOver(h *handoff) {
 
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
-
-// testNodes, set only by tests, keeps each node a start makes by its data
-// directory, for the cluster tests' check of the members' states when
-// they stop (testCluster.stop).
-var testNodes *sync.Map
 
 // testBeforeRelease, set only by tests, reads a node's store as run
 // returns, before release gives it back (checkStates, #1124).

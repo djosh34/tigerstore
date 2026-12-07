@@ -254,11 +254,12 @@ func (tc *testCluster) stop(t testing.TB) {
 }
 
 func init() {
-	testNodes = &sync.Map{}
 	// A stopped node gives its store back as run returns (#1124): its
-	// state is read just before.
+	// state is read just before, of a node whose loop was made, as the
+	// harness read it before, and whose store is open: an install that
+	// closed the old one and failed to make the new leaves it closed.
 	testBeforeRelease = func(dataDir string, n *node) {
-		if n.applied > 0 {
+		if n.applied > 0 && n.shell != nil && n.st != nil && !n.st.closed {
 			testStates.Store(dataDir, stoppedState{applied: n.applied, hash: n.st.stateHash(), rev: n.st.rev})
 		}
 	}
@@ -293,7 +294,6 @@ func (tc *testCluster) checkStates(t testing.TB) {
 	}
 	at := map[uint64]state{}
 	for i := range tc.ids {
-		testNodes.Delete(tc.dataDir(i))
 		v, ok := testStates.LoadAndDelete(tc.dataDir(i))
 		if !ok {
 			continue
