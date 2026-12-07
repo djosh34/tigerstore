@@ -249,6 +249,18 @@ func run(ctx context.Context, cfg Config) error {
 	if n.st, err = newStoreFor(cfg.MemoryBudget, cfg.MemoryMlock); err != nil {
 		return err
 	}
+	// What the node mapped goes back when run returns, stopped or
+	// failed: deferred first, it runs last, after the loop's shut ended
+	// every goroutine that reads it, or after a failed start's cleanup.
+	// Before, a process that ran a node again kept the last one's store,
+	// some 15 GiB of address space and more, its rings and its log's
+	// stage (#1124). A test reads the node's store first.
+	defer func() {
+		if f := testBeforeRelease; f != nil {
+			f(cfg.DataDir, n)
+		}
+		n.releaseAtReturn(n.sys.hooked())
+	}()
 	// Through the config's logger: the node has no shell to log through
 	// yet.
 	logSlab(logger.Printf, n.st, cfg.MemoryBudget)
@@ -714,6 +726,10 @@ var testLoops func(id uint64, l *loop)
 // directory, for the cluster tests' check of the members' states when
 // they stop (testCluster.stop).
 var testNodes *sync.Map
+
+// testBeforeRelease, set only by tests, reads a node's store as run
+// returns, before release gives it back (checkStates, #1124).
+var testBeforeRelease func(dataDir string, n *node)
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
 // Run's context (stop) is done and, if it leads, it has no one to hand the
@@ -1798,4 +1814,31 @@ func (l *loop) logStats() {
 			r.meta.index, time.Since(r.started).Round(time.Second), r.phase, r.next, r.end, r.at>>20, r.taken>>20, r.leftInLog>>20,
 			ms(c.ckptEncode-pc.ckptEncode), r.w.readBytes.Load()>>20, ms(c.ckptRead-pc.ckptRead), r.w.writeBytes.Load()>>20, ms(c.ckptWrite-pc.ckptWrite))
 	}
+}
+
+// releaseAtReturn gives back what the node mapped as run returns
+// (release), unless hooked, the simulator's hooks watching it
+// (sysEnv.hooked). The simulator reads a process's store
+// (TurnState.State) in its end's checks until it handles the process's
+// exit, which comes after run returns; under the simio build's real mmap,
+// a release here would unmap the store under such a read. Its builds keep
+// the mappings, as before #1124, until a hook before the release lets the
+// simulator let go of the process first (#1130).
+func (n *node) releaseAtReturn(hooked bool) {
+	if hooked {
+		return
+	}
+	n.release()
+}
+
+// release gives back what the node mapped: its store and its rings. The
+// log's stage goes with the log (wal.shut). Each is let go once, and one
+// a failed start never made is skipped.
+func (n *node) release() {
+	if n.st != nil {
+		_ = n.st.close()
+	}
+	n.ring.close()
+	n.rx.close()
+	n.side.close()
 }

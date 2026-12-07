@@ -318,6 +318,7 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 	}
 	wake, err := sys.eventfd(true)
 	if err != nil {
+		_ = sysClose(kick)
 		return nil, err
 	}
 	w := &wal{
@@ -325,6 +326,16 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 		stop: make(chan struct{}), madeDone: make(chan struct{}), helperDone: make(chan struct{}),
 		formatted: formatted, hole: -1, fsyncs: sys.syncsWrites(),
 	}
+	// An opening that fails from here gives back what it took: its
+	// eventfds, its stage and the segments reopen opened. Before, each
+	// failed open left them (#1124).
+	opened := false
+	defer func() {
+		if !opened {
+			w.closeFiles()
+			w.releaseStage()
+		}
+	}()
 	if w.stage, err = mmapBytes(stage); err != nil {
 		return nil, err
 	}
@@ -347,6 +358,7 @@ func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run u
 		// sync, up to two stages past it, where a start checks one.
 		w.reserveMark()
 	}
+	opened = true
 	go w.makeSegments(next)
 	go w.helper(end)
 	return w, nil
@@ -799,11 +811,32 @@ func (w *wal) shut() {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.closeFiles()
+	// The stage goes with the node's other mappings (releaseAtReturn),
+	// which the simulator's builds keep (#1130).
+	if !w.sys.hooked() {
+		w.releaseStage()
+	}
+}
+
+// closeFiles closes the log's files and descriptors: once its goroutines
+// ended (shut), or before they started, when its opening failed
+// (openWALRun). The caller holds w.mu or is alone with w.
+func (w *wal) closeFiles() {
 	for _, fd := range slices.Concat(w.rfds, w.unused, w.wfds) {
 		_ = sysClose(fd)
 	}
+	w.rfds, w.unused, w.wfds = nil, nil, nil
 	_ = sysClose(w.kickFD)
 	_ = sysClose(w.wakeFD)
+}
+
+// releaseStage gives back the log's stage, once.
+func (w *wal) releaseStage() {
+	if w.stage != nil {
+		_ = unixMunmap(w.stage)
+		w.stage = nil
+	}
 }
 
 // allocFree is the room a disk must have left for a segment's space to be
