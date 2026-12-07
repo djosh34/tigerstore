@@ -168,7 +168,9 @@ func (s *Sim) convergedWL() ([]*node, error) {
 	defer s.mu.Unlock()
 	live := s.live()
 	for _, n := range live {
-		if n.proc == nil {
+		// A process whose run is returning is as down: it gives back its
+		// store (wlHooks.Stopping, #1130).
+		if n.proc == nil || n.proc.wl.stopping {
 			return nil, fmt.Errorf("node %d is down at the end", n.id)
 		}
 	}

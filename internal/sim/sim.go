@@ -698,11 +698,14 @@ type Sim struct {
 	cfg Config
 	// mu guards everything below and every simulated disk. Nothing holds
 	// it while it waits or calls into a node.
-	mu    sync.Mutex
-	rng   *rand.Rand
-	t0    time.Time
-	nodes []*node
-	links [][]link
+	mu sync.Mutex
+	// stores counts the stores the wl processes made and gave back, a
+	// cold restart's with the run's (wlHooks.Stopping, Released).
+	stores *storeCounts
+	rng    *rand.Rand
+	t0     time.Time
+	nodes  []*node
+	links  [][]link
 	// clientLinks are the links between the clients' host and each node:
 	// to the node, and back.
 	clientLinks [][2]link
@@ -946,9 +949,6 @@ type Stats struct {
 	// running node, and RotStops stops of a node that read such a value
 	// back.
 	Checkpoints, Snapshots, ServeFailures, SnapshotFlips, FetchCrashes, SlowFetches, StepCrashes, Rots, RotStops int
-	// KeptStores counts the wl processes whose run returned without
-	// giving back its store and rings (wl.Hooks.Released, #1130).
-	KeptStores int
 	// OlderCheckpoints counts installed snapshots whose checkpoint is
 	// older than the source's newest durable root, CheckpointsDuringInstall
 	// checkpoints finished while an install was on its way to disk
@@ -1029,6 +1029,9 @@ type Stats struct {
 
 // Result is the outcome of a run.
 type Result struct {
+	// stores counts the wl processes' stores, read once the run shut
+	// down (#1130).
+	stores  *storeCounts
 	History []*Record
 	// Log is every committed write in commit order, and revs the
 	// revision right after each.
@@ -1207,6 +1210,7 @@ func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
 		err = fmt.Errorf("decoding the history: %w", herr)
 	}
 	res.History, res.Stats, res.Silences = history, s.stats, s.silences
+	res.stores = s.stores
 	res.Stats.Uncached = int(s.uncached.Load())
 	res.HeldAppendAt, res.SteppedDownAt = s.heldAppendAt, s.steppedDownAt
 	res.grayNode, res.grayHealedAt, res.halfOpens = s.lastGray, s.grayHealedAt, s.halfOpens
@@ -1336,6 +1340,12 @@ func newSimFrom(cfg Config, from *Sim) (*Sim, error) {
 		stopAt:             cfg.Duration + cfg.Heal,
 		os:                 wlOS,
 		membership:         membershipWork{voters: cfg.voters()},
+		stores:             &storeCounts{},
+	}
+	if from != nil && from.stores != nil {
+		// A cold restart's processes count with the run's. A fork's
+		// source, an image's (aged.go), counts none.
+		s.stores = from.stores
 	}
 	s.setUncached()
 	var err error
@@ -2413,9 +2423,6 @@ func (s *Sim) exitedLocked(p *proc, err error) {
 	// run never got that far is let go of here.
 	if p.wl != nil {
 		p.wl.turn.State = nil
-		if !p.wl.released {
-			s.stats.KeptStores++
-		}
 	}
 	n := p.n
 	if n.proc != p {
@@ -3161,4 +3168,13 @@ type slowReads struct {
 	n       *node
 	held    atomic.Int64
 	release chan struct{}
+}
+
+// storeCounts counts the wl processes' stores: stopped, those whose run
+// returned once it had made one (wlHooks.Stopping), and released, those
+// it then gave back, closed with every ring unmapped (wlHooks.Released).
+// A run and its cold restarts share them, each under its own lock, so
+// they are atomic (#1130).
+type storeCounts struct {
+	stopped, released atomic.Int64
 }

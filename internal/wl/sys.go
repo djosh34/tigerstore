@@ -144,7 +144,8 @@ type Hooks interface {
 	Stopping()
 	// Released is the node's run giving back what it mapped, its store
 	// and its rings, as it returns (release): nothing reads them after.
-	Released()
+	// closed is whether the store is closed and every ring unmapped.
+	Released(closed bool)
 }
 
 // TurnState is what a node shows at the end of a turn of its loop.

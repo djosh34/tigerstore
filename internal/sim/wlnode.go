@@ -57,9 +57,8 @@ type wlProc struct {
 	// hooks, or the snapshot it installed; 0 until its start applies one.
 	applied uint64
 	// stopping is set once the node's run returns, before it gives back
-	// its store: the end's checks skip the process (wlHooks.Stopping);
-	// released once it gave back its store and rings (wlHooks.Released).
-	stopping, released bool
+	// its store: the end's checks skip the process (wlHooks.Stopping).
+	stopping bool
 }
 
 // wlMembers are the members a wl cluster of voters starts with.
@@ -798,18 +797,28 @@ func (h *wlHooks) SnapshotCut(to uint64) { h.s.crashSource(h.p, to, h.p.ctx.Done
 // (sameStates). Under simio's real mmap, a read after the release faults
 // (#1130).
 func (h *wlHooks) Stopping() {
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	h.p.wl.turn.State = nil
-	h.p.wl.stopping = true
+	s, p := h.s, h.p
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The run made its store before it can stop: counted here, and again
+	// once it gave it back (Released).
+	s.stores.stopped.Add(1)
+	if p.n.proc != p {
+		// No longer its node's: the end's checks do not count it.
+		return
+	}
+	p.wl.turn.State = nil
+	p.wl.stopping = true
 }
 
-// Released notes that the node's run gave back its store and rings
-// (#1130).
-func (h *wlHooks) Released() {
+// Released notes that the node's run gave back its store and rings, if
+// closed says they are (#1130).
+func (h *wlHooks) Released(closed bool) {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
-	h.p.wl.released = true
+	if closed {
+		h.s.stores.released.Add(1)
+	}
 }
 
 // Deliver drops a peer's append to or from the gray node, as main's

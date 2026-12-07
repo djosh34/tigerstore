@@ -17,7 +17,9 @@ if ! [[ $shard =~ ^[0-9]+$ && $shards =~ ^[1-9][0-9]*$ ]] || [ "$shard" -ge "$sh
 	exit 2
 fi
 here=$(cd "$(dirname "$0")/.." && pwd)
-listed=$(cd "$here" && go test -list '.*' ./internal/sim)
+# Listed as race-sim builds them, -race and simio: a test built only
+# so is listed only so (#1130's review).
+listed=$(cd "$here" && go test -race -tags simio -list '.*' ./internal/sim)
 # go test -run matches tests, fuzz targets and examples alike.
 tests=$(grep -E '^(Test|Fuzz|Example)' <<<"$listed" | sort || true)
 if [ -z "$tests" ]; then

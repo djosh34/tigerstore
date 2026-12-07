@@ -237,7 +237,7 @@ func (*recovered) Installing(uint64)                            {}
 func (*recovered) Installed(uint64)                             {}
 func (*recovered) Expired(int64)                                {}
 func (*recovered) Stopping()                                    {}
-func (*recovered) Released()                                    {}
+func (*recovered) Released(bool)                                {}
 
 // A write of the log that fails leaves its bytes in the page cache, where
 // a start after a kill reads them back. The start makes what it recovered
