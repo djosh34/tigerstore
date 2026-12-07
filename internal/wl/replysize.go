@@ -94,7 +94,10 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		defer func() {
 			clear(loaded)
 			n.selKeys = loaded[:0]
-			if cap(loaded) > selKeep {
+			// Kept between Txns only while no sorted Range is planned:
+			// outside the room the sorts share, it would sit beside
+			// theirs (#1021's re-check).
+			if cap(loaded) > selKeep || n.sortBytes > 0 {
 				n.selKeys = nil
 			}
 		}()
@@ -238,21 +241,25 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		return true
 	})
 	// What the sorted Ranges sent in pieces hold counts too (#981).
-	if room, limited := n.sortRoom(); limited && held*selKeySize > room {
+	room, limited := n.sortRoom()
+	if limited && held*selKeySize > room {
 		t.big, t.selFull, t.selRoom = true, true, room
 		return 0, false, nil
 	}
 	keys := n.selKeys[:0]
-	if int64(cap(keys)) < held {
-		// The scratch it outgrows goes first, not held beside the new
-		// one (#980's review).
+	if int64(cap(keys)) < held || limited && int64(cap(keys))*selKeySize > room {
+		// The scratch it outgrows, or one past the room left, goes
+		// first, not held beside the new one (#980's review, #1021's
+		// re-check).
 		n.selKeys = nil
 		keys = make([]sortedKey, 0, held)
 	}
 	defer func() {
 		clear(keys)
 		n.selKeys = keys[:0]
-		if cap(keys) > selKeep {
+		// Kept between Txns only while no sorted Range is planned
+		// (#1021's re-check).
+		if cap(keys) > selKeep || n.sortBytes > 0 {
 			n.selKeys = nil
 		}
 	}()
@@ -353,7 +360,12 @@ func (n *node) sortHeld(r *rangeReq, end []byte, rev, room int64, limited bool) 
 // applied (sortRoom; #1021's review).
 func (n *node) refuseSortFull(c *client, s *stream, room int64) {
 	room = max(room, 0)
-	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget and the sorted ranges it sends now: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+	// The whole room, on arrival, owes nothing to the other sorts.
+	others := " and the sorted ranges it sends now"
+	if room == n.selRoom() {
+		others = ""
+	}
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget%s: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, others, selKeySize, room))
 }
 
 // delRecsSize is the size of the record fields a DeleteRange with

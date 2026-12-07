@@ -150,7 +150,7 @@ func (n *node) bigReady() bool {
 // mayPlan reports whether b, not planned yet, may start: one large reply
 // at a time on a connection, a planned one queued after b too (#980's
 // review). A sorted one plans with what the others left of selRoom
-// (sortsHeld): it waits behind none, as a client that stops reading held
+// (sortBytes): it waits behind none, as a client that stops reading held
 // every other sorted Range for good (#981).
 func (n *node) mayPlan(b *bigRange) bool {
 	for _, o := range n.bigs {
@@ -164,19 +164,15 @@ func (n *node) mayPlan(b *bigRange) bool {
 	return true
 }
 
-// sortsHeld is what the planned sorted Ranges hold of selRoom: the keys
-// each sends.
-func (n *node) sortsHeld() int64 { return n.sortBytes }
-
 // sortRoom is what a sort may hold now, selRoom less what the planned
-// sorted Ranges hold, and limited, false only for a node of a test that
-// sets no sizes, which holds any. A room below 0 holds nothing.
+// sorted Ranges hold, at least 0, and limited, false only for a node of a
+// test that sets no sizes, which holds any.
 func (n *node) sortRoom() (room int64, limited bool) {
 	sel := n.selRoom()
 	if sel == 0 {
 		return 0, false
 	}
-	return sel - n.sortBytes, true
+	return max(sel-n.sortBytes, 0), true
 }
 
 // endBigs lets go of every large reply, as the node stops: what each

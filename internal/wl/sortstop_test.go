@@ -31,7 +31,7 @@ func TestAStoppedNodeGivesItsSortsRoomBack(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = unix.Close(fds[1]) }) // the side that never reads
 	held := make(chan int64, 1)
-	l.post(func() error {
+	l.postOr(func() error {
 		n := l.n
 		idx := l.slot()
 		n.clients++
@@ -49,8 +49,17 @@ func TestAStoppedNodeGivesItsSortsRoomBack(t *testing.T) {
 		n.startBig(cl, s, appendVarintField(m, 8, 1))
 		held <- n.sortBytes
 		return nil
+	}, func() {
+		// The loop stopped before it ran the post: the client side
+		// is the test's to close.
+		_ = unix.Close(fds[0])
+		held <- -1
 	})
-	if got := <-held; got != 50*selKeySize {
+	got := <-held
+	if got < 0 {
+		t.Fatal("the node stopped before the sorted Range could be planned")
+	}
+	if got != 50*selKeySize {
 		t.Fatalf("the sorted Range planned holds %d bytes of the sort room, want %d", got, 50*selKeySize)
 	}
 	tc.stopNode(t, 0)

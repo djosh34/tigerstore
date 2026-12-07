@@ -220,8 +220,8 @@ func TestASortedRangeQueuedOnItsConnectionPlansWithWhatTheOthersLeave(t *testing
 		}
 		n.pumpBig()
 	}
-	if msg := trailerMessage(t, a); len(n.bigs) != 1 || n.bigs[0].c != b || n.sortsHeld() > n.selRoom() || !strings.Contains(msg, "refused past") {
-		t.Fatalf("once a's unsorted Range ended: %d ranges queued, the planned sorts hold %d bytes of %d, a answered %q; want b's alone, within the room, a's refused past what it leaves", len(n.bigs), n.sortsHeld(), n.selRoom(), msg)
+	if msg := trailerMessage(t, a); len(n.bigs) != 1 || n.bigs[0].c != b || heldBySorts(n) > n.selRoom() || !strings.Contains(msg, "refused past") {
+		t.Fatalf("once a's unsorted Range ended: %d ranges queued, the planned sorts hold %d bytes of %d, a answered %q; want b's alone, within the room, a's refused past what it leaves", len(n.bigs), heldBySorts(n), n.selRoom(), msg)
 	}
 	b.windowUpdate(1, 1<<30)
 	drain(t, n, b)

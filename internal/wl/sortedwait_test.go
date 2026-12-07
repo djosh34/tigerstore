@@ -3,10 +3,8 @@ package wl
 import (
 	"bytes"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
-	"weak"
 )
 
 // A sorted Range sent in pieces is answered at once while another sorted
@@ -169,12 +167,7 @@ func TestASortedRangeCountsTheOthersOnceWhileTheyMove(t *testing.T) {
 				}
 				n.pumpBig()
 			}
-			held := int64(0)
-			for _, g := range n.bigs {
-				if g.planned {
-					held += int64(cap(g.sorted)) * selKeySize
-				}
-			}
+			held := heldBySorts(n)
 			msg := trailerMessage(t, a)
 			aPlanned := len(n.bigs) == 2 && n.bigs[1].c == a && n.bigs[1].planned
 			if aPlanned != c.planned || held > n.selRoom() {
@@ -246,7 +239,7 @@ func TestASortedRangeRefusedOnArrivalNamesTheWholeRoom(t *testing.T) {
 	}
 	n.serveRange(a, sa, &req, msg)
 	room := n.selRoom()
-	want := fmt.Sprintf("refused past %d keys at this node's memory budget and the sorted ranges it sends now: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room)
+	want := fmt.Sprintf("refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room)
 	if got := trailerMessage(t, a); !strings.Contains(got, want) {
 		t.Fatalf("a's sort over %d keys answered %q; want %q", fit+1, got, want)
 	}
@@ -279,7 +272,6 @@ func TestASortedRangeLetsGoOfATxnsIdleScratch(t *testing.T) {
 	if _, _, err := n.txnRange(&txnRun{reply: true}, &r); err != nil || cap(n.selKeys) != selKeep {
 		t.Fatalf("a Txn's sort over %d keys: scratch of %d keys kept, %v; want %d", selKeep, cap(n.selKeys), err, selKeep)
 	}
-	old := weak.Make(&n.selKeys[:1][0])
 	c := newClient(&handoff{fd: -1, plain: true}, n)
 	c.takeBufs()
 	c.idx, c.gen = 0, 1
@@ -296,12 +288,9 @@ func TestASortedRangeLetsGoOfATxnsIdleScratch(t *testing.T) {
 	if len(n.bigs) != 1 || !n.bigs[0].planned {
 		t.Fatalf("the sorted Range: %d ranges queued; want it planned", len(n.bigs))
 	}
-	runtime.GC()
-	runtime.GC()
-	if old.Value() != nil {
-		t.Fatalf("with a sorted Range planned, the Txn's idle scratch of %d keys is still held", selKeep)
+	if n.selKeys != nil {
+		t.Fatalf("with a sorted Range planned, the Txn's idle scratch of %d keys is still held", cap(n.selKeys))
 	}
-	runtime.KeepAlive(n) // the node holds its scratch until here
 }
 
 // With the room wholly held, by client b's sort over every key, a sort of
@@ -485,4 +474,109 @@ func TestASortedRangeGivesItsRoomBackHoweverItEnds(t *testing.T) {
 		n.pumpBig()
 		ended(t, n, "the store replaced")
 	})
+}
+
+// A Txn keeps no scratch between Txns while a sorted Range is planned
+// (#1021's re-check): that scratch is outside the room the sorts share,
+// and with a Range's sort holding all but one slot of it, a Txn's sort by
+// value over two cold records left 2 keys beside it, 32 bytes past the
+// room, which a later sort of one candidate reused; over 3000 cold
+// records, up to selKeep keys past it, 64 KiB, for as long as the Range
+// lived.
+func TestATxnKeepsNoScratchBesideAPlannedSort(t *testing.T) {
+	n, _ := testNode(t)
+	st, l := newTestStore(t)
+	t.Cleanup(func() { _ = st.close() })
+	n.st = st
+	st.setBudget(1, 0)
+	n.sizes = sizeFor(83 << 20)
+	fit := int(n.selRoom() / selKeySize)
+	put := func(key string) {
+		t.Helper()
+		id, err := st.intern([]byte(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, []byte("v"), 0, st.rev, l.add("v"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range fit - 1 {
+		put(fmt.Sprintf("/k/%07d", i))
+	}
+	for i := range selKeep {
+		put(fmt.Sprintf("/v/%04d", i))
+	}
+	st.endApply()
+	n.connOut = n.sizes.connOut(1)
+	c := newClient(&handoff{fd: -1, plain: true}, n)
+	c.takeBufs()
+	c.idx, c.gen = 0, 1
+	c.flow.conn = 1 << 30
+	n.socks, n.gens = append(n.socks, c), append(n.gens, 1)
+	n.clients = 1
+	s := c.newStream(1, kRange)
+	s.win = 8
+	m := appendBytesField(appendBytesField(nil, 1, []byte("/k/")), 2, []byte("/l"))
+	m = appendVarintField(m, 3, uint64(fit-1))
+	m = appendVarintField(m, 5, 2) // descending
+	m = appendVarintField(m, 6, 3) // by mod revision
+	n.startBig(c, s, appendVarintField(m, 8, 1))
+	if left := n.selRoom() - n.sortBytes; len(n.bigs) != 1 || left != selKeySize {
+		t.Fatalf("a Range's sort of all but one slot: %d ranges queued, %d bytes left; want it planned, %d left", len(n.bigs), left, selKeySize)
+	}
+	within := func(what string) {
+		t.Helper()
+		if held := n.sortBytes + int64(cap(n.selKeys))*selKeySize; held > n.selRoom() {
+			t.Errorf("%s: the planned sort holds %d bytes and the Txn's scratch %d, %d of a room of %d", what, n.sortBytes, int64(cap(n.selKeys))*selKeySize, held, n.selRoom())
+		}
+	}
+	byValue := func(end string) rangeReq {
+		return rangeReq{key: []byte("/v/"), end: []byte(end), limit: 1, sortTarget: sortByValue, sortOrder: sortAscend}
+	}
+	dropRecords(st)
+	two := byValue("/v/0002")
+	if _, _, err := n.txnRange(&txnRun{reply: true}, &two); err != nil {
+		t.Fatal(err)
+	}
+	within("a Txn's sort by value over two cold records")
+	one := rangeReq{key: []byte("/v/"), end: []byte("/v/0001"), limit: 1, keysOnly: true, sortTarget: sortByMod, sortOrder: sortDescend}
+	if tr := (txnRun{reply: true}); true {
+		if _, _, err := n.txnRange(&tr, &one); err != nil || tr.selFull {
+			t.Fatalf("a Txn's sort of one candidate, one slot left: refused %v, %v; want it answered", tr.selFull, err)
+		}
+	}
+	within("then a Txn's sort of one candidate")
+	dropRecords(st)
+	// Over 3000, its scratch grows to at most selKeep, which it keeps.
+	many := byValue("/v/3000")
+	if _, _, err := n.txnRange(&txnRun{reply: true}, &many); err != nil {
+		t.Fatal(err)
+	}
+	within("a Txn's sort by value over 3000 cold records")
+	// A scratch of selKeep keys beside the planned sort, by hand, as none
+	// is kept now: a Txn's sort of one candidate, one slot left, does not
+	// reuse it, past the room left, and lets it go before it reads.
+	n.selKeys = make([]sortedKey, 0, selKeep)
+	dropRecords(st)
+	kept := true
+	st.log = hookedLog{l, func() { kept = n.selKeys != nil }}
+	oneValue := rangeReq{key: []byte("/v/"), end: []byte("/v/0001"), limit: 1, sortTarget: sortByMod, sortOrder: sortDescend}
+	if _, _, err := n.txnRange(&txnRun{reply: true}, &oneValue); err != nil || kept {
+		t.Fatalf("a Txn's sort of one candidate, one slot left, a scratch of %d keys beside: kept it while it read %v, %v; want it let go", selKeep, kept, err)
+	}
+	st.log = l
+}
+
+// heldBySorts is what the planned sorted Ranges hold, from their sorts
+// themselves, not from the node's count of it (sortBytes).
+func heldBySorts(n *node) int64 {
+	var held int64
+	for _, g := range n.bigs {
+		if g.planned {
+			held += int64(cap(g.sorted)) * selKeySize
+		}
+	}
+	return held
 }
