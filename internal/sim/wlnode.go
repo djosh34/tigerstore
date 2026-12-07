@@ -634,7 +634,21 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 	}
 	if s.rotDue == n {
 		s.rotDue = nil
-		s.rotWL(n, values)
+		vs := values
+		if s.cfg.rotAfterStop {
+			// Only the bulk load's values, which nothing writes again:
+			// the end's reads read each (#1127).
+			vs = func() []wl.LogValue {
+				var bulk []wl.LogValue
+				for _, v := range values() {
+					if v.Len >= bulkValue {
+						bulk = append(bulk, v)
+					}
+				}
+				return bulk
+			}
+		}
+		s.rotWL(n, vs)
 	}
 	n.leaderKnown(s.now(), st.Lead, st.Term)
 	role := "follower"

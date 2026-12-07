@@ -422,6 +422,48 @@ func TestWLRefusesARottedValue(t *testing.T) {
 	}, nil)
 }
 
+// A wl node whose disk rots a value after the clients stopped meets it
+// first in the end's reads, which read every key: it stops there, as
+// rotWL wants, and the end's reads leave it out, as the checks leave out
+// a node that stopped on rot before them. Before, the read's EOF failed
+// the run (#1127). The value rotted is one of the bulk load's, which
+// nothing writes again, so the end reads it; one client keeps the run's
+// liveness check fed.
+func TestARotStopInTheFinalReadsLeavesTheNodeOut(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := CalmConfig(seed)
+		cfg.Clients, cfg.V3Clients = 1, 0
+		cfg.BulkBytes = 8 * bulkValue
+		cfg.Faults.DiskBudget = 16 << 20
+		cfg.Faults.DiskCapacity = int(2 * cfg.Faults.DiskBudget)
+		cfg.rotAfterStop = true
+		res := run(t, cfg)
+		st := res.Stats
+		// The stop comes in the end's reads, after Stats was taken: the
+		// node's own count and the trace show it.
+		stops := 0
+		for _, n := range res.nodes {
+			stops += n.rotStops
+		}
+		var left []string
+		for _, l := range res.Trace {
+			if strings.Contains(l, "left out of the final reads") {
+				left = append(left, strings.TrimSpace(l))
+			}
+		}
+		t.Logf("rots %d, stops on one %d; log %d writes to revision %d; %q", st.Rots, stops, len(res.Log), res.FinalRev, left)
+		// Under gosim the seed decides the run, and the end's reads read
+		// the rotted value back, every time. Natively under -race the
+		// schedule is not seeded, and they may not reach it: each stop
+		// must still leave its node out.
+		if st.Rots != 1 || stops != len(left) || simrun.InGosim && stops != 1 {
+			t.Fatalf("rots %d, stops on one %d, nodes left out of the final reads %d: want one rot, a node left out for each stop, and under gosim one stop", st.Rots, stops, len(left))
+		}
+		checkers(t, res)
+		return st
+	}, nil)
+}
+
 // TestWLRotCleanupKeepsOtherDamage exercises the bookkeeping, not wl's
 // checksums: the tiny disk has a checkpoint pointer past a rotted value,
 // and a checkpoint on which damageWL can lose a write. Recovered is called

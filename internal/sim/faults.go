@@ -21,6 +21,19 @@ import (
 // scheduleDiskFaults starts the disk faults of the run. The lock is held.
 func (s *Sim) scheduleDiskFaults() {
 	f := s.cfg.Faults
+	if s.cfg.rotAfterStop {
+		s.at(s.stopAt+Second, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			// The node starts again, its values left in its log, and its
+			// first turn rots one: the next read of it reads it back, as
+			// a node rotted after its start did (#1127).
+			if n := s.upNode(); n != nil {
+				s.restartAfterExit(n)
+				s.rotDue = n
+			}
+		})
+	}
 	if f.DiskErrorEvery > 0 {
 		s.every(f.DiskErrorEvery, s.injectDiskFault)
 		// One more fault, due early in the faults and armed on the next

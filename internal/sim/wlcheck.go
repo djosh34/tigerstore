@@ -237,13 +237,23 @@ func sameStates(nodes []*node) error {
 // the replayed record ends at, and its hash there, and checks that they
 // are want and the same on every node. A frozen node answers no call:
 // the nodes run while they are read, and the reads name the revision.
+//
+// A node the run rotted stops when a read reaches the rotted value, as
+// rotWL wants, and these reads, which read every key, may be the first
+// to: one rotted after its start, whose values are read back from its
+// log, met it here and failed the run on the read's EOF (#1127). A node
+// whose read fails leaves the reads only if it then stops on the rot
+// (rotStop), within rotStopWait: the checks leave out a node that did so
+// before them (live). An EOF alone, any other error, or no such stop in
+// time fails the run, and at least one node must answer.
 func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error {
 	s.thaw()
 	defer func() { _ = s.freeze() }()
 	var hash uint32
-	for i, n := range live {
+	var first *node
+	for _, n := range live {
 		s.mu.Lock()
-		p := n.proc
+		p, stops := n.proc, n.rotStops
 		s.mu.Unlock()
 		if p == nil {
 			return fmt.Errorf("node %d went down at the end", n.id)
@@ -259,17 +269,48 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		}
 		cancel()
 		if err != nil {
+			if why, ok := s.rotStoppedSince(n, stops); ok {
+				s.mu.Lock()
+				s.tracef("node %d: left out of the final reads at revision %d: %s", n.id, rev, why)
+				s.mu.Unlock()
+				continue
+			}
 			return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
 		}
 		if !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
 			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
 		}
-		if i > 0 && h.Hash != hash {
-			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, live[0].id, rev)
+		if first == nil {
+			first, hash = n, h.Hash
+		} else if h.Hash != hash {
+			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, first.id, rev)
 		}
-		hash = h.Hash
+	}
+	if first == nil {
+		return fmt.Errorf("no node finished the final reads at revision %d", rev)
 	}
 	return nil
+}
+
+// rotStopWait is how long the end's reads wait for a node whose read
+// failed to stop on the rotted value (finalReads).
+const rotStopWait = 10 * time.Second
+
+// rotStoppedSince reports whether n, which the run rotted, stopped on the
+// rotted value (rotStop) since it had stopped so stops times, waiting up
+// to rotStopWait, and why it stopped.
+func (s *Sim) rotStoppedSince(n *node, stops int) (string, bool) {
+	for deadline := time.Now().Add(rotStopWait); ; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		stopped, why := n.rotted && n.rotStops > stops, n.why
+		s.mu.Unlock()
+		if stopped {
+			return why, true
+		}
+		if time.Now().After(deadline) {
+			return "", false
+		}
+	}
 }
 
 // aliveLeases are the leases the committed log leaves alive: granted, or
