@@ -88,6 +88,9 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		// next key.
 		cand, past, read, taken := int64(0), false, r.readLimit(), int64(0)
 		loaded := n.selKeys[:0] // the candidates whose records it loads
+		// The scratch is loaded's alone until it ends, so an array it
+		// outgrows goes, not held beside the new one (#980's review).
+		n.selKeys = nil
 		defer func() {
 			clear(loaded)
 			n.selKeys = loaded[:0]

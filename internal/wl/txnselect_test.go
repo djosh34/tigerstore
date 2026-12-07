@@ -106,6 +106,53 @@ func TestATxnsSortLetsGoOfTheScratchItOutgrows(t *testing.T) {
 	}
 }
 
+// A Txn's range sorted by value lets go of the scratch an earlier Txn
+// left once its candidates outgrow it (#980's review): with the scratch
+// warm, at selKeep keys, a sort by value over more candidates to load
+// held the old scratch while it read their values.
+func TestATxnsSortByValueLetsGoOfTheScratchItOutgrows(t *testing.T) {
+	st, l := newTestStore(t)
+	defer func() { _ = st.close() }()
+	n := &node{st: st, sizes: sizeFor(83 << 20)}
+	n.connOut = n.sizes.connOut(1)
+	const keys = 2 * selKeep
+	for i := range keys {
+		id, err := st.intern(fmt.Appendf(nil, "/k/%07d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, []byte("v"), 0, st.rev, l.add("v"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.endApply()
+	r := rangeReq{key: []byte("/k/"), end: fmt.Appendf(nil, "/k/%07d", selKeep), limit: 1, sortTarget: sortByMod, sortOrder: sortDescend}
+	if _, _, err := n.txnRange(&txnRun{reply: true}, &r); err != nil || cap(n.selKeys) != selKeep {
+		t.Fatalf("over %d keys: scratch of %d keys kept, %v; want %d", selKeep, cap(n.selKeys), err, selKeep)
+	}
+	old := weak.Make(&n.selKeys[:1][0])
+	// Sorted by value over them all, with every record let go: it loads
+	// them all, past the old scratch, and reads their values.
+	dropRecords(st)
+	held, reads := true, 0
+	st.log = hookedLog{l, func() {
+		if reads++; reads == 1 {
+			runtime.GC()
+			runtime.GC()
+			held = old.Value() != nil
+		}
+	}}
+	byValue := rangeReq{key: []byte("/k/"), end: []byte("/l"), limit: 1, sortTarget: sortByValue, sortOrder: sortAscend}
+	tr := txnRun{reply: true}
+	if count, _, err := n.txnRange(&tr, &byValue); err != nil || count != keys || len(tr.kvs) != 1 || tr.big {
+		t.Fatalf("sorted by value over %d keys: %d records, count %d, refused %v, %v; want one", keys, len(tr.kvs), count, tr.big, err)
+	}
+	if reads == 0 || held {
+		t.Fatalf("sorted by value over %d keys: %d values read, the old scratch of %d keys held while reading %v; want it let go", keys, reads, selKeep, held)
+	}
+}
+
 // hookedLog is a memLog that calls on before each read.
 type hookedLog struct {
 	*memLog
