@@ -21,6 +21,29 @@ import (
 // scheduleDiskFaults starts the disk faults of the run. The lock is held.
 func (s *Sim) scheduleDiskFaults() {
 	f := s.cfg.Faults
+	if s.cfg.rotAfterStop {
+		var rot func()
+		rot = func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			// Once the last call a client may start has ended, as
+			// holdBack waits: the restart would cut one, which the
+			// liveness rule does not excuse. The clients' stop may have
+			// moved since (extendLiveness) (#1129's review).
+			if at := s.stopAt + s.cfg.ClientTimeout + 100*Millisecond; s.now() < at {
+				s.at(at, rot)
+				return
+			}
+			// The node starts again, its values left in its log, and its
+			// first turn rots one: the next read of it reads it back, as
+			// a node rotted after its start did (#1127).
+			if n := s.upNode(); n != nil {
+				s.restartAfterExit(n)
+				s.rotDue = n
+			}
+		}
+		s.at(s.stopAt+s.cfg.ClientTimeout+100*Millisecond, rot)
+	}
 	if f.DiskErrorEvery > 0 {
 		s.every(f.DiskErrorEvery, s.injectDiskFault)
 		// One more fault, due early in the faults and armed on the next

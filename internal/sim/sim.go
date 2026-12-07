@@ -194,6 +194,11 @@ type Config struct {
 	// restartRotted restarts a wl node soon after its disk rotted a
 	// value, while its store still names the value (rotWL).
 	restartRotted bool
+	// rotAfterStop restarts a wl node once the clients' last calls ended
+	// and rots one of the bulk load's values (BulkBytes) at its first
+	// turn (rotWL), so that the end's reads, not a client's, read it back
+	// (#1127).
+	rotAfterStop bool
 	// scenario, if set, drives the cluster once its nodes started and
 	// before the clients start, and noCheckpoints keeps the nodes from
 	// writing checkpoints as their log grows, so that no checkpoint or
@@ -602,6 +607,9 @@ type node struct {
 	// rotStopped is set when it stopped on the rotted value too late for
 	// its restart to come before the end; it stays down (#265).
 	rotStopped bool
+	// rotStops counts its stops on the rotted value (rotStop), which the
+	// end's reads wait for (finalReads, #1127).
+	rotStops int
 	// diskLog holds the node's last disk calls (diskCall), and
 	// crashImage its files right after its last crash, for a failure's
 	// report (#274).
@@ -2417,6 +2425,7 @@ func (s *Sim) exitedLocked(p *proc, err error) {
 		// end, it stays down, as an operator would replace its disk, and
 		// the checks at the end leave it out.
 		s.stats.RotStops++
+		n.rotStops++
 		s.damageStopped(n)
 		if d := s.restartDelay(); s.ended || s.now()+d >= s.endAt {
 			n.rotStopped = true
