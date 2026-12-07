@@ -253,7 +253,29 @@ func (tc *testCluster) stop(t testing.TB) {
 	tc.checkStates(t)
 }
 
-func init() { testNodes = &sync.Map{} }
+func init() {
+	// A stopped node gives its store back as run returns (#1124): its
+	// state is read just before, of a node whose loop was made, as the
+	// harness read it before, and whose store is open: an install that
+	// closed the old one and failed to make the new leaves it closed.
+	testBeforeRelease = func(dataDir string, n *node) {
+		if n.applied > 0 && n.shell != nil && n.st != nil && !n.st.closed {
+			testStates.Store(dataDir, stoppedState{applied: n.applied, hash: n.st.stateHash(), rev: n.st.rev})
+		}
+	}
+}
+
+// testStates holds each stopped node's state by its data dir, as it was
+// when its run returned (testBeforeRelease).
+var testStates sync.Map
+
+// stoppedState is a stopped node's applied index and its store's state
+// then.
+type stoppedState struct {
+	applied uint64
+	hash    uint64
+	rev     int64
+}
 
 // checkStates fails t if two members, stopped, applied the log to the same
 // index and hold different states (store.stateHash): the same log gives
@@ -272,20 +294,15 @@ func (tc *testCluster) checkStates(t testing.TB) {
 	}
 	at := map[uint64]state{}
 	for i := range tc.ids {
-		v, ok := testNodes.Load(tc.dataDir(i))
+		v, ok := testStates.LoadAndDelete(tc.dataDir(i))
 		if !ok {
 			continue
 		}
-		testNodes.Delete(tc.dataDir(i))
-		n := v.(*node)
-		if n.applied == 0 {
-			continue
-		}
-		h := n.st.stateHash()
-		if s, ok := at[n.applied]; !ok {
-			at[n.applied] = state{i, h, n.st.rev}
-		} else if s.hash != h {
-			t.Errorf("members %d and %d applied the log to index %d and hold different states: revisions %d and %d", s.member+1, i+1, n.applied, s.rev, n.st.rev)
+		st := v.(stoppedState)
+		if s, ok := at[st.applied]; !ok {
+			at[st.applied] = state{i, st.hash, st.rev}
+		} else if s.hash != st.hash {
+			t.Errorf("members %d and %d applied the log to index %d and hold different states: revisions %d and %d", s.member+1, i+1, st.applied, s.rev, st.rev)
 		}
 	}
 }

@@ -249,6 +249,18 @@ func run(ctx context.Context, cfg Config) error {
 	if n.st, err = newStoreFor(cfg.MemoryBudget, cfg.MemoryMlock); err != nil {
 		return err
 	}
+	// What the node mapped goes back when run returns, stopped or
+	// failed: deferred first, it runs last, after the loop's shut ended
+	// every goroutine that reads it, or after a failed start's cleanup.
+	// Before, a process that ran a node again kept the last one's store,
+	// some 15 GiB of address space and more, its rings and its log's
+	// stage (#1124). A test reads the node's store first.
+	defer func() {
+		if f := testBeforeRelease; f != nil {
+			f(cfg.DataDir, n)
+		}
+		n.releaseAtReturn(n.sys.hooked())
+	}()
 	// Through the config's logger: the node has no shell to log through
 	// yet.
 	logSlab(logger.Printf, n.st, cfg.MemoryBudget)
@@ -310,6 +322,14 @@ func run(ctx context.Context, cfg Config) error {
 		if l != nil && l.sideSelf != nil {
 			_ = l.sideSelf.Close()
 		}
+		// The loop's own descriptors, which its shut closes once it runs:
+		// a start that failed after them left them open.
+		if l != nil && l.epfd >= 0 {
+			_ = sysClose(l.epfd)
+		}
+		if l != nil && l.hoFD >= 0 {
+			_ = sysClose(l.hoFD)
+		}
 	}()
 	n.storage.log = n.wal
 	n.st.log = n.wal
@@ -356,21 +376,24 @@ func run(ctx context.Context, cfg Config) error {
 		logger.Printf("recovered the log: entries to %d, hard state term %d commit %d", n.storage.lastIndex(), n.term, n.commit)
 	}
 
-	l = &loop{n: n, dials: map[uint64]*dialer{}, logger: logger, lastAt: time.Now(), peerTLS: cfg.PeerClientTLS}
+	// Its descriptors are -1 until made: a start that fails before the
+	// loop runs closes those made (#1124's review).
+	l = &loop{n: n, dials: map[uint64]*dialer{}, logger: logger, lastAt: time.Now(), peerTLS: cfg.PeerClientTLS, epfd: -1, hoFD: -1}
 	n.shell = l
 	if testLoops != nil {
 		testLoops(n.id, l)
 	}
-	if testNodes != nil {
-		testNodes.Store(cfg.DataDir, n)
-	}
 	n.rm = newRemover(n.sys, l.wakeLoop)
-	if l.epfd, err = n.sys.epollCreate(); err != nil {
+	epfd, err := n.sys.epollCreate()
+	if err != nil {
 		return err
 	}
-	if l.hoFD, err = n.sys.eventfd(true); err != nil {
+	l.epfd = epfd
+	hoFD, err := n.sys.eventfd(true)
+	if err != nil {
 		return err
 	}
+	l.hoFD = hoFD
 	if err := n.sys.epollCtl(l.epfd, unix.EPOLL_CTL_ADD, l.hoFD, unix.EPOLLIN, evHandoff); err != nil {
 		return err
 	}
@@ -710,10 +733,9 @@ func (l *loop) handOver(h *handoff) {
 // testLoops, set only by tests, is told of each loop a node starts.
 var testLoops func(id uint64, l *loop)
 
-// testNodes, set only by tests, keeps each node a start makes by its data
-// directory, for the cluster tests' check of the members' states when
-// they stop (testCluster.stop).
-var testNodes *sync.Map
+// testBeforeRelease, set only by tests, reads a node's store as run
+// returns, before release gives it back (checkStates, #1124).
+var testBeforeRelease func(dataDir string, n *node)
 
 // wakeStops reads the loop's wake, and reports whether the loop must stop:
 // Run's context (stop) is done and, if it leads, it has no one to hand the
@@ -1798,4 +1820,31 @@ func (l *loop) logStats() {
 			r.meta.index, time.Since(r.started).Round(time.Second), r.phase, r.next, r.end, r.at>>20, r.taken>>20, r.leftInLog>>20,
 			ms(c.ckptEncode-pc.ckptEncode), r.w.readBytes.Load()>>20, ms(c.ckptRead-pc.ckptRead), r.w.writeBytes.Load()>>20, ms(c.ckptWrite-pc.ckptWrite))
 	}
+}
+
+// releaseAtReturn gives back what the node mapped as run returns
+// (release), unless hooked, the simulator's hooks watching it
+// (sysEnv.hooked). The simulator reads a process's store
+// (TurnState.State) in its end's checks until it handles the process's
+// exit, which comes after run returns; under the simio build's real mmap,
+// a release here would unmap the store under such a read. Its builds keep
+// the mappings, as before #1124, until a hook before the release lets the
+// simulator let go of the process first (#1130).
+func (n *node) releaseAtReturn(hooked bool) {
+	if hooked {
+		return
+	}
+	n.release()
+}
+
+// release gives back what the node mapped: its store and its rings. The
+// log's stage goes with the log (wal.shut). Each is let go once, and one
+// a failed start never made is skipped.
+func (n *node) release() {
+	if n.st != nil {
+		_ = n.st.close()
+	}
+	n.ring.close()
+	n.rx.close()
+	n.side.close()
 }

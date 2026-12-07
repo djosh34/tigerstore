@@ -172,6 +172,8 @@ func formatRing(sys sysEnv, dir string, segs int64) error {
 	if err != nil {
 		return err
 	}
+	// Given back once the ring is formatted, or its format failed (#1124).
+	defer func() { _ = unixMunmap(zeros) }()
 	for i := range segs {
 		if err := writeZeros(sys, sparePath(dir, i), 0, zeros, true); err != nil {
 			return err
