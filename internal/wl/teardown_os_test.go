@@ -161,23 +161,15 @@ func TestARingsFormatLeavesNothingMapped(t *testing.T) {
 	}
 }
 
-// Without the simulator's hooks, run's return gives back the node's store
-// and rings; with them, it keeps them (releaseAtReturn, #1124, #1130).
-// The hooks exist only in the simulator's builds, whose build of these
-// tests is broken (#1131): the decision is tested through its input.
-func TestARunsReturnReleasesItsStoreAndRingsUnlessHooked(t *testing.T) {
-	for _, hooked := range []bool{false, true} {
-		n := mappedNode(t, sysEnv{})
-		n.releaseAtReturn(hooked)
-		released := n.st.closed && n.ring.mem == nil && n.rx.mem == nil && n.side.mem == nil
-		kept := !n.st.closed && n.ring.mem != nil && n.rx.mem != nil && n.side.mem != nil
-		t.Logf("hooked %v: store closed %v; rings mapped %v, %v, %v", hooked, n.st.closed, n.ring.mem != nil, n.rx.mem != nil, n.side.mem != nil)
-		if !hooked && !released {
-			t.Errorf("without hooks, run's return kept the store or a ring")
-		}
-		if hooked && !kept {
-			t.Errorf("with hooks, run's return released the store or a ring")
-		}
+// Run's return gives back the node's store and rings (release, #1124),
+// in every build: the simulator's let go of the process first (Stopping,
+// #1130), whose hooks its own tests cover (TestAStoppedWLNodeGivesBackItsStore).
+func TestARunsReturnReleasesItsStoreAndRings(t *testing.T) {
+	n := mappedNode(t, sysEnv{})
+	n.release()
+	t.Logf("store closed %v; rings mapped %v, %v, %v", n.st.closed, n.ring.mem != nil, n.rx.mem != nil, n.side.mem != nil)
+	if !n.st.closed || n.ring.mem != nil || n.rx.mem != nil || n.side.mem != nil {
+		t.Errorf("run's return kept the store or a ring")
 	}
 }
 

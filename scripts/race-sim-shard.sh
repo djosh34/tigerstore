@@ -2,7 +2,7 @@
 # Prints the -run pattern of the simulator's tests that race-sim's shard
 # SHARD of SHARDS runs:
 #
-#   go test -race -run "$(scripts/race-sim-shard.sh 0 4)" ./internal/sim
+#   go test -race -tags simio -run "$(scripts/race-sim-shard.sh 0 4)" ./internal/sim
 #
 # Every test goes to exactly one shard. The tests are dealt out longest
 # first, each to the shard with the least time so far, by the times
@@ -17,7 +17,9 @@ if ! [[ $shard =~ ^[0-9]+$ && $shards =~ ^[1-9][0-9]*$ ]] || [ "$shard" -ge "$sh
 	exit 2
 fi
 here=$(cd "$(dirname "$0")/.." && pwd)
-listed=$(cd "$here" && go test -list '.*' ./internal/sim)
+# Listed as race-sim builds them, -race and simio: a test built only
+# so is listed only so (#1130's review).
+listed=$(cd "$here" && go test -race -tags simio -list '.*' ./internal/sim)
 # go test -run matches tests, fuzz targets and examples alike.
 tests=$(grep -E '^(Test|Fuzz|Example)' <<<"$listed" | sort || true)
 if [ -z "$tests" ]; then

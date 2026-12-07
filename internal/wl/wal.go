@@ -821,8 +821,10 @@ func (w *wal) shut() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closeFiles()
-	// The stage goes with the node's other mappings (releaseAtReturn),
-	// which the simulator's builds keep (#1130).
+	// The node's store and rings go as its run returns in every build
+	// (release, #1130); the stage alone the simulator's builds still keep,
+	// as they kept every mapping before #1130, until #1143 finds whether
+	// the simulator reads it after the run returns.
 	if !w.sys.hooked() {
 		w.releaseStage()
 	}

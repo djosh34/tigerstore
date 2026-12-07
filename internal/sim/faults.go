@@ -1195,8 +1195,14 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 		return fmt.Errorf("cold restart did not converge: node %d applied %d, members %v, removed %v; node %d applied %d, members %v, removed %v; checkpoint applied %d, inactive %v",
 			a.id, a.proc.applied(), ma, ra, b.id, b.proc.applied(), mb, rb, c.applied, c.inactive)
 	}
-	if err := sameStates(r.nodes); err != nil {
-		return fmt.Errorf("cold restart: %w", err)
+	// Under the restart's own lock, which its processes' Stopping takes
+	// to let go of a state before the process gives back the store it
+	// reads (#1130).
+	r.mu.Lock()
+	sameErr := sameStates(r.nodes)
+	r.mu.Unlock()
+	if sameErr != nil {
+		return fmt.Errorf("cold restart: %w", sameErr)
 	}
 	for _, n := range r.nodes {
 		if n.out() || n.proc == nil {

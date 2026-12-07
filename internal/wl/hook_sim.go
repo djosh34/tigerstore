@@ -234,3 +234,17 @@ func (n *node) simDeliver(m *pb.Message) bool {
 	}
 	return true
 }
+
+func (n *node) simStopping() {
+	if h := n.sys.h; h != nil {
+		h.Stopping()
+	}
+}
+
+func (n *node) simReleased() {
+	if h := n.sys.h; h != nil {
+		closed := (n.st == nil || n.st.closed) && (n.ring == nil || n.ring.mem == nil) &&
+			(n.rx == nil || n.rx.mem == nil) && (n.side == nil || n.side.mem == nil)
+		h.Released(closed)
+	}
+}

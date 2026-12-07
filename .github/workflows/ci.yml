@@ -718,7 +718,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SIM_OUT: ${{ runner.temp }}/sim-out
       - if: failure()
-        run: scripts/replay.sh "$RUNNER_TEMP/race-sim.log" -race
+        run: scripts/replay.sh "$RUNNER_TEMP/race-sim.log" -race -tags simio
       - if: failure()
         uses: actions/upload-artifact@v6
         with:

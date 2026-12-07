@@ -168,7 +168,9 @@ func (s *Sim) convergedWL() ([]*node, error) {
 	defer s.mu.Unlock()
 	live := s.live()
 	for _, n := range live {
-		if n.proc == nil {
+		// A process whose run is returning is as down: it gives back its
+		// store (wlHooks.Stopping, #1130).
+		if n.proc == nil || n.proc.wl.stopping {
 			return nil, fmt.Errorf("node %d is down at the end", n.id)
 		}
 	}
@@ -193,21 +195,33 @@ func (s *Sim) convergedWL() ([]*node, error) {
 	return live, nil
 }
 
+// countedStates is the nodes whose states sameStates compares: those
+// running, but for a process whose run is returning, which gives back the
+// store its state reads (wlHooks.Stopping, #1130). The lock is held.
+func countedStates(nodes []*node) []*node {
+	var running []*node
+	for _, n := range nodes {
+		if n.out() || n.proc == nil || n.proc.wl.stopping {
+			continue
+		}
+		running = append(running, n)
+	}
+	return running
+}
+
 // sameStates checks that the running nodes, frozen, that applied the log
-// to the same index hold the same state (wl.TurnState.State). A running
+// to the same index hold the same state (wl.TurnState.State). Its callers
+// hold the lock, which Stopping takes to let go of a process's state
+// before its run gives back the store (#1130). A running
 // node that applied an entry publishes its store at every turn's end,
 // one a snapshot installed included, so one with none is an error, not a
 // node to skip.
 func sameStates(nodes []*node) error {
-	var running []*node
-	for _, n := range nodes {
-		if n.out() || n.proc == nil {
-			continue
-		}
+	running := countedStates(nodes)
+	for _, n := range running {
 		if t := n.proc.wl.turn; t.Applied > 0 && t.State == nil {
 			return fmt.Errorf("node %d applied %d entries and published no state", n.id, t.Applied)
 		}
-		running = append(running, n)
 	}
 	var err error
 	// Aside: the state hash ranges over the store's maps, which in gosim

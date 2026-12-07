@@ -565,11 +565,23 @@ func replayCommand(name string, seed uint64) string {
 		return simrun.Replay("./internal/sim", pattern, env)
 	}
 	cmd := strings.Join(append(env, "go test -race -v"), " ")
+	// The replay builds as this run did: a test built only with simio,
+	// as race-sim builds them, matches nothing without it (#1142).
+	var tags []string
+	if simioBuild {
+		tags = append(tags, "simio")
+	}
 	if activePlanted != "" {
-		cmd += " -tags planted"
+		tags = append(tags, "planted")
+	}
+	if len(tags) > 0 {
+		cmd += " -tags " + strings.Join(tags, ",")
 	}
 	return cmd + fmt.Sprintf(" -count=1 ./internal/sim/ -run '%s'", pattern)
 }
+
+// simioBuild is whether the tests are built with simio (simio_test.go).
+var simioBuild bool
 
 // TestSeeds runs every seed on wl nodes (Config.wl) with the checkers,
 // and every fault main's runs (wlFaultsConfig); 7 seeds in 8 form their
