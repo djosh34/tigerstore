@@ -63,9 +63,10 @@ func ReadIdentity(sys Sys, dataDir string) (Identity, bool, error) {
 }
 
 // SaveIdentity writes dataDir's identity file durably: a temporary file,
-// synced, renamed over it, and the directory synced.
-func SaveIdentity(sys Sys, dataDir string, id Identity) error {
-	env, err := newSysEnv(&Config{Sys: sys})
+// synced, renamed over it, and the directory synced; with unsafeNoFsync,
+// the node's --unsafe-no-fsync, it syncs neither (#1108).
+func SaveIdentity(sys Sys, dataDir string, id Identity, unsafeNoFsync bool) error {
+	env, err := newSysEnv(&Config{Sys: sys, UnsafeNoFsync: unsafeNoFsync})
 	if err != nil {
 		return err
 	}

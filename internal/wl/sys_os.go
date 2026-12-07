@@ -5,13 +5,17 @@ package wl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,7 +30,12 @@ import (
 // no state, and every function here is a call to unix.
 
 // sysEnv is a node's handle on the system: nothing in the real binary.
-type sysEnv struct{}
+type sysEnv struct {
+	// noSync is Config.UnsafeNoFsync, --unsafe-no-fsync: openDirect opens
+	// the log's segments without O_DSYNC, and sync, which every explicit
+	// sync goes through, skips it. Nothing else reads it (#1108).
+	noSync bool
+}
 
 var errSimInRealBuild = errors.New("Config.Sys or Config.Hooks is set, but this binary was built without the simulator's seam (tags sim or simio)")
 
@@ -35,11 +44,15 @@ func newSysEnv(cfg *Config) (sysEnv, error) {
 	if cfg.Sys != nil || cfg.Hooks != nil {
 		return sysEnv{}, errSimInRealBuild
 	}
-	return sysEnv{}, nil
+	return sysEnv{noSync: cfg.UnsafeNoFsync}, nil
 }
 
 // envOf is the system for sys, which the real binary leaves nil.
 func envOf(Sys) sysEnv { return sysEnv{} }
+
+// hooked reports whether the simulator's hooks watch the node: never in
+// this build (releaseAtReturn).
+func (sysEnv) hooked() bool { return false }
 
 // RestoreSys is Restore of the snapshot of size bytes in snap, its files
 // written through sys, the simulator's seam: this build has none, so it
@@ -149,13 +162,48 @@ func (sysEnv) open(path string, flags int, mode uint32) (int, error) {
 }
 
 // openDirect opens a segment for O_DIRECT|O_DSYNC writes, or for O_DSYNC
-// ones on a file system without O_DIRECT, such as tmpfs.
-func (sysEnv) openDirect(path string) (int, error) {
-	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_DIRECT|unix.O_DSYNC|unix.O_CLOEXEC, 0)
+// ones on a file system without O_DIRECT, such as tmpfs. With
+// --unsafe-no-fsync (noSync) it leaves out O_DSYNC: a write returns once
+// the device or the page cache has it, as etcd's WAL writes without its
+// fdatasync (#1108).
+func (e sysEnv) openDirect(path string) (int, error) {
+	dsync := unix.O_DSYNC
+	if e.noSync {
+		dsync = 0
+	}
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_DIRECT|dsync|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.EINVAL) {
-		fd, err = unix.Open(path, unix.O_WRONLY|unix.O_DSYNC|unix.O_CLOEXEC, 0)
+		fd, err = unix.Open(path, unix.O_WRONLY|dsync|unix.O_CLOEXEC, 0)
 	}
 	return fd, err
+}
+
+// sync syncs f, a file or a descriptor (fdFile): every explicit sync of
+// the node goes through it. With --unsafe-no-fsync (noSync) it skips it,
+// as etcd skips its syncs (#1108). syncsMade counts the syncs it makes.
+func (e sysEnv) sync(f syncer) error {
+	if e.noSync {
+		return nil
+	}
+	syncsMade.Add(1)
+	return f.Sync()
+}
+
+// syncsMade is how many syncs sysEnv.sync made in the process. It counts
+// every node's, so a test reads it only while no other node can sync.
+var syncsMade atomic.Int64
+
+// syncsWrites reports whether the log's writes are synced as they are
+// made (O_DSYNC): not with --unsafe-no-fsync, whose write times are no
+// fsync's, as etcd observes no WAL fsync with it (#1108).
+func (e sysEnv) syncsWrites() bool { return !e.noSync }
+
+// warnUnsafe logs, with --unsafe-no-fsync, that the node syncs nothing
+// (#1108).
+func (e sysEnv) warnUnsafe(l *log.Logger) {
+	if e.noSync {
+		l.Printf("fsync disabled (--unsafe-no-fsync): unsafe, a power loss can lose acknowledged writes and leave the data directory unreadable; for tests only, as etcd's (#1108)")
+	}
 }
 
 // allocate allocates fd's space up to size and keeps its size.
@@ -266,6 +314,7 @@ func sysPreadNoWait(fd int, p []byte, off int64) (int, error) {
 func sysPwrite(fd int, p []byte, off int64) (int, error) { return unix.Pwrite(fd, p, off) }
 func sysFsync(fd int) error                              { return unix.Fsync(fd) }
 func sysClose(fd int) error                              { return unix.Close(fd) }
+func sysShutdown(fd int) error                           { return unix.Shutdown(fd, unix.SHUT_RDWR) }
 
 // sysCPU is the CPU time, user and system, of the process and of the
 // calling thread, in nanoseconds; 0 where it cannot be read.
@@ -316,3 +365,72 @@ const (
 	keyArena  = 4 << 30
 	slabBytes = 48 << 30
 )
+
+// slabFor is the room the store's slab reserves for a node of budget
+// bytes, and why (slabSize): doubled past 24 GiB only where its pages are
+// not locked and nothing limits the room (slabLimit), which is read only
+// for a budget that could double.
+func slabFor(budget int64, locked bool) (int, string) {
+	limit := ""
+	if budget > slabBytes/2 && !locked {
+		limit = slabLimit()
+	}
+	return slabSize(budget, locked, limit)
+}
+
+// logSlab logs the slab a node's store reserves, and why (slabLine), at
+// its start and at an install.
+func logSlab(logf func(string, ...any), st *store, budget int64) {
+	logf("%s", slabLine(st, budget))
+}
+
+// readAddressLimit, readDataLimit and readOvercommit read the process's
+// address-space and data-size limits and the system's overcommit mode: a
+// test gives its own.
+var (
+	readAddressLimit = func() (unix.Rlimit, error) { return getrlimit(unix.RLIMIT_AS) }
+	readDataLimit    = func() (unix.Rlimit, error) { return getrlimit(unix.RLIMIT_DATA) }
+	readOvercommit   = func() ([]byte, error) { return os.ReadFile("/proc/sys/vm/overcommit_memory") }
+)
+
+func getrlimit(resource int) (unix.Rlimit, error) {
+	var l unix.Rlimit
+	err := unix.Getrlimit(resource, &l)
+	return l, err
+}
+
+// slabLimit is why a limit counts a doubled slab against it, "" if none
+// does. The slab doubles only where the address-space limit (RLIMIT_AS,
+// ulimit -v) and the data-size limit (RLIMIT_DATA, ulimit -d), which
+// counts every private writable mapping since Linux 4.7, even with
+// MAP_NORESERVE, are known unlimited, and the overcommit mode
+// (vm.overcommit_memory) reads 0 or 1: strict overcommit, 2, counts every
+// reservation against the commit limit (#1121's review). What cannot be
+// read, or reads otherwise, counts as limited.
+func slabLimit() string {
+	for _, r := range []struct {
+		read      func() (unix.Rlimit, error)
+		set, name string
+	}{
+		{readAddressLimit, "an address-space limit (RLIMIT_AS, ulimit -v)", "the address-space limit (RLIMIT_AS, ulimit -v)"},
+		{readDataLimit, "a data-size limit (RLIMIT_DATA, ulimit -d)", "the data-size limit (RLIMIT_DATA, ulimit -d)"},
+	} {
+		l, err := r.read()
+		switch {
+		case err != nil:
+			return fmt.Sprintf("%s cannot be read: %v", r.name, err)
+		case l.Cur != unix.RLIM_INFINITY:
+			return fmt.Sprintf("%s of %d MiB is set", r.set, l.Cur>>20)
+		}
+	}
+	b, err := readOvercommit()
+	switch mode := strings.TrimSpace(string(b)); {
+	case err != nil:
+		return fmt.Sprintf("the overcommit mode (vm.overcommit_memory) cannot be read: %v", err)
+	case mode == "2":
+		return "strict overcommit (vm.overcommit_memory=2) counts every reservation against the commit limit"
+	case mode != "0" && mode != "1":
+		return fmt.Sprintf("the overcommit mode (vm.overcommit_memory) reads %q", mode)
+	}
+	return ""
+}

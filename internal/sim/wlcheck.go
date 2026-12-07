@@ -13,8 +13,11 @@ import (
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	raftpb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
 
@@ -152,9 +155,14 @@ func wlOps(data []byte) ([]proto.Message, error) {
 }
 
 // convergedWL checks that every live node is up and applied the same
-// entries, which record checked entry by entry, and returns them. A
-// cluster that lost its quorum cannot bring a node that is behind up to
-// date: it returns every live node, whatever it applied.
+// entries, which record checked entry by entry, to the same state, and
+// returns them. record compares each entry's bytes and the key changes it
+// made, and the whole state only where another node took a checkpoint: a
+// lease or a compaction applied otherwise between two went unseen, and so
+// did one past the last (#1042's review). So the frozen nodes that applied
+// the log to the same index must hold the same state (sameStates), with or
+// without a quorum. A cluster that lost its quorum cannot bring a node that
+// is behind up to date: it returns every live node, whatever it applied.
 func (s *Sim) convergedWL() ([]*node, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,6 +171,9 @@ func (s *Sim) convergedWL() ([]*node, error) {
 		if n.proc == nil {
 			return nil, fmt.Errorf("node %d is down at the end", n.id)
 		}
+	}
+	if err := sameStates(live); err != nil {
+		return nil, err
 	}
 	if s.quorumLostAt > 0 {
 		return live, nil
@@ -182,17 +193,69 @@ func (s *Sim) convergedWL() ([]*node, error) {
 	return live, nil
 }
 
+// sameStates checks that the running nodes, frozen, that applied the log
+// to the same index hold the same state (wl.TurnState.State). A running
+// node that applied an entry publishes its store at every turn's end,
+// one a snapshot installed included, so one with none is an error, not a
+// node to skip.
+func sameStates(nodes []*node) error {
+	var running []*node
+	for _, n := range nodes {
+		if n.out() || n.proc == nil {
+			continue
+		}
+		if t := n.proc.wl.turn; t.Applied > 0 && t.State == nil {
+			return fmt.Errorf("node %d applied %d entries and published no state", n.id, t.Applied)
+		}
+		running = append(running, n)
+	}
+	var err error
+	// Aside: the state hash ranges over the store's maps, which in gosim
+	// draw from the run's random stream; drawn here, every later choice of
+	// the run, and its trace, would change.
+	simrun.Aside(func() {
+		for i, a := range running {
+			ta := a.proc.wl.turn
+			if ta.Applied == 0 {
+				continue
+			}
+			for _, b := range running[:i] {
+				if tb := b.proc.wl.turn; tb.Applied == ta.Applied {
+					if ta.State() != tb.State() {
+						err = fmt.Errorf("node %d and node %d applied the log to index %d and hold different states", a.id, b.id, ta.Applied)
+					}
+					break
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	return err
+}
+
 // finalReads reads every key of each live node at revision rev, which
 // the replayed record ends at, and its hash there, and checks that they
 // are want and the same on every node. A frozen node answers no call:
 // the nodes run while they are read, and the reads name the revision.
+//
+// A node the run rotted stops when a read reaches the rotted value, as
+// rotWL wants, and these reads, which read every key, may be the first
+// to: one rotted after its start, whose values are read back from its
+// log, met it here and failed the run on the read's EOF (#1127). A node
+// whose read fails leaves the reads only if it then stops on the rot
+// (rotStop), within rotStopWait: the checks leave out a node that did so
+// before them (live). An EOF alone, any other error, or no such stop in
+// time fails the run, and at least one node must answer.
 func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error {
 	s.thaw()
 	defer func() { _ = s.freeze() }()
 	var hash uint32
-	for i, n := range live {
+	var first *node
+	for _, n := range live {
 		s.mu.Lock()
-		p := n.proc
+		p, stops := n.proc, n.rotStops
 		s.mu.Unlock()
 		if p == nil {
 			return fmt.Errorf("node %d went down at the end", n.id)
@@ -202,23 +265,72 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		// larger than gRPC's default 4 MiB a message (seeds 1 to 3 of
 		// TestKubernetesLoadLong: 8 MB); etcd's server sends it whole.
 		got, err := pb.NewKVClient(p.wl.conn).Range(ctx, &pb.RangeRequest{Key: []byte{0}, RangeEnd: []byte{0}, Revision: rev, Serializable: true}, grpc.MaxCallRecvMsgSize(math.MaxInt32))
+		// An answer is checked as it comes: a node that stops on rot at
+		// its hash after a wrong answer is not left out (#1129's review).
+		if err == nil && !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
+			cancel()
+			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+		}
 		var h *pb.HashKVResponse
 		if err == nil {
 			h, err = pb.NewMaintenanceClient(p.wl.conn).HashKV(ctx, &pb.HashKVRequest{Revision: rev})
 		}
 		cancel()
 		if err != nil {
+			// Only the connection's loss can be the stop: a definite
+			// answer, an OutOfRange of the hash say, is the node's, and a
+			// stop on rot that a background read found meanwhile does not
+			// excuse it (#1129's re-check).
+			if status.Code(err) != codes.Unavailable {
+				return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
+			}
+			if why, ok := s.rotStoppedSince(n, stops); ok {
+				s.mu.Lock()
+				s.tracef("node %d: left out of the final reads at revision %d: %s", n.id, rev, why)
+				s.mu.Unlock()
+				continue
+			}
 			return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
 		}
-		if !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
-			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+		if first == nil {
+			first, hash = n, h.Hash
+		} else if h.Hash != hash {
+			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, first.id, rev)
 		}
-		if i > 0 && h.Hash != hash {
-			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, live[0].id, rev)
-		}
-		hash = h.Hash
+	}
+	if first == nil {
+		return fmt.Errorf("no node finished the final reads at revision %d", rev)
 	}
 	return nil
+}
+
+// rotStopWait is how long the end's reads wait for a node whose read
+// failed to stop on the rotted value (finalReads).
+const rotStopWait = 10 * time.Second
+
+// rotStoppedSince reports whether n, which the run rotted, stopped on the
+// rotted value (rotStop) since it had stopped so stops times, waiting up
+// to rotStopWait, and why it stopped.
+func (s *Sim) rotStoppedSince(n *node, stops int) (string, bool) {
+	s.mu.Lock()
+	rotted := n.rotted
+	s.mu.Unlock()
+	if !rotted {
+		// A node the run never rotted never stops on rot: its error is
+		// its own, at once.
+		return "", false
+	}
+	for deadline := time.Now().Add(rotStopWait); ; time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		stopped, why := n.rotted && n.rotStops > stops, n.why
+		s.mu.Unlock()
+		if stopped {
+			return why, true
+		}
+		if time.Now().After(deadline) {
+			return "", false
+		}
+	}
 }
 
 // aliveLeases are the leases the committed log leaves alive: granted, or

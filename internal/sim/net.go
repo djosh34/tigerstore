@@ -39,6 +39,10 @@ type network struct {
 	// connection's state.
 	listeners map[string]*listener
 	conns     map[*conn]bool
+	// held are the connections whose writes waited for room before
+	// healing, in order, for healing to wake (growWindows): a slice, as a
+	// gosim map's iteration draws from the run's random stream.
+	held []*conn
 }
 
 // hosts are the names the nodes listen on: the first three voters', the
@@ -337,6 +341,58 @@ func (s *Sim) sendBuffer() int {
 	return sendBuffer * int(max(s.cfg.LinkDelay/Millisecond, 1))
 }
 
+// clientWindow is a connection's buffer each way once the run healed,
+// what Linux's autotuned TCP buffers hold (tcp_wmem's 4 MiB). A link of
+// sendBuffer moved 2 KiB per link delay: a reply of 160 MB took about 5 s
+// after healing, past the client's timeout of 3 s (TestAgedBulk seed 1,
+// #925), and a peer streamed a snapshot of a few MB for seconds, so that a
+// follower that fell behind after healing installed snapshot after
+// snapshot (#866). With it a healed link moves its bytes in one link
+// delay, faster than any real network: the healed network is not a model
+// of one, it only stops being the bottleneck.
+const clientWindow = 4 << 20
+
+// window is c's buffer each way: clientWindow once the run healed, else
+// sendBuffer. Until healing every link keeps sendBuffer, which its faults
+// are built on: a stalled link blocks its writer, a slow one holds back
+// its queue, a delayed one is slow too. A client's link of 4 MiB before
+// healing let a slow one queue replies that drained for seconds after it
+// (#1004's review). Those faults end by healing.
+func (c *conn) window() int {
+	if c.s.healed {
+		return max(clientWindow, c.s.sendBuffer())
+	}
+	return c.s.sendBuffer()
+}
+
+// heldForRoom notes, before healing, that c's write waited for room, so
+// that healing wakes it when the window grows (growWindows). The lock is
+// held.
+func (c *conn) heldForRoom() {
+	if !c.s.healed && !c.held {
+		c.held = true
+		c.s.net.held = append(c.s.net.held, c)
+	}
+}
+
+// growWindows wakes, as healing grows every link's window, the writers
+// the old window held, and tells the watchers of their connections that a
+// write that would wait may not any more (#1004's Astra review). It
+// returns the writers' wakes, for the caller to close after the lock
+// (take). The lock is held.
+func (s *Sim) growWindows() []chan struct{} {
+	var wakes []chan struct{}
+	for _, c := range s.net.held {
+		c.held = false
+		if w := take(&c.out.roomWake); w != nil {
+			wakes = append(wakes, w)
+		}
+		c.changed()
+	}
+	s.net.held = nil
+	return wakes
+}
+
 // pipe is one direction of a connection: the bytes written, each write
 // with the time it arrives.
 type pipe struct {
@@ -475,6 +531,8 @@ type conn struct {
 	// bytes on their way arrive or a pause or stall ends.
 	notify   func()
 	notifyAt *time.Timer
+	// held is set while c is in the network's held (heldForRoom).
+	held bool
 }
 
 // errWouldWait is readNow's and writeNow's answer when the call would
@@ -599,7 +657,7 @@ func (c *conn) Write(b []byte) (int, error) {
 			s.mu.Unlock()
 			return len(b), nil
 		}
-		if room := c.s.sendBuffer() - c.out.size; room > 0 {
+		if room := c.window() - c.out.size; room > 0 {
 			k := min(room, len(b)-n)
 			reader := c.send(b[n : n+k])
 			if n += k; n == len(b) {
@@ -617,6 +675,7 @@ func (c *conn) Write(b []byte) (int, error) {
 			blocked = true
 			s.stats.BlockedWrites++
 		}
+		c.heldForRoom()
 		wait := int64(math.MaxInt64)
 		if !c.writeDeadline.IsZero() {
 			wait = max(int64(time.Until(c.writeDeadline)), 1)

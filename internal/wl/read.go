@@ -147,6 +147,10 @@ func (n *node) serveReads() {
 				case kMemberList:
 					n.replyMembers(c, s)
 					continue
+				case kDowngrade:
+					// A CANCEL past the limit (downgradeRequest).
+					n.replyDowngrade(c, s, n.clusterVersion())
+					continue
 				case kLeaseTTL:
 					if err := n.leaseTimeToLive(c, s, msg); err != nil {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")
@@ -217,6 +221,32 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		n.gs.rangesN++
 		n.replyError(c, s.id, codeOutOfRange, msgFuture)
 		return
+	}
+	if r.sortsOther() && r.sortTarget != sortByValue && len(r.end) > 0 && !r.countOnly {
+		// A sort past the whole of selRoom on arrival is refused from
+		// its keys' states, before any value is read (#980's review). It
+		// is a range planBig refuses: its records pass oneShot at every
+		// budget, so it always goes in pieces, where planBig refused it
+		// only after reading (TestASortPastItsRoomGoesInPieces). One
+		// within selRoom reads its values, and if it is past what the
+		// sorted Ranges being sent leave of it (#981), or grows past that
+		// while it waits behind its connection's large reply, planBig
+		// refuses it then (#1136).
+		end := r.end
+		if len(end) == 1 && end[0] == 0 {
+			end = nil
+		}
+		rev := st.rev
+		if r.rev > 0 {
+			rev = r.rev
+		}
+		if room := n.selRoom(); room > 0 {
+			if _, full := n.sortHeld(r, end, rev, room); full {
+				n.gs.rangesN++
+				n.refuseSortFull(c, s)
+				return
+			}
+		}
 	}
 	st.noWait = true
 	kvs, count, more, err := n.rangeKVs(r, n.kvs[:0], n.oneShot())
@@ -336,7 +366,7 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		for _, kv := range chunk {
 			size += sizeBytesField(2, len(kv))
 		}
-		limit = nextChunk(limit, size, maxRequestBytes)
+		limit = nextChunk(limit, size, n.requestBytes())
 		limit = min(limit, total-sent)
 	}
 	n.stats.replies++

@@ -68,7 +68,7 @@ func snapshotCommand(args []string, logger *log.Logger) error {
 		logger.Print("the snapshot is of tigerstore's previous engine, never compacted: the restore keeps its whole history")
 	}
 	// The node starts from this identity whatever its cluster flags say.
-	if err := saveIdentity(*dataDir, clusterIdentity(clusterSpec{members: members, self: self, token: *token, key: *cluster})); err != nil {
+	if err := saveIdentity(*dataDir, clusterIdentity(clusterSpec{members: members, self: self, token: *token, key: *cluster}), false); err != nil {
 		return err
 	}
 	logger.Printf("restored the snapshot of revision %d (index %d, term %d) into %s", info.Revision, info.Index, info.Term, *dataDir)

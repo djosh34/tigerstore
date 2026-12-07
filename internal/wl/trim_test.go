@@ -223,7 +223,7 @@ func TestAFollowerTrimsDropsOrPassesAnAppend(t *testing.T) {
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
 	const segs = 32
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, segs*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, segs*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +321,7 @@ func TestAFollowerCountsTheEntriesAConflictRewrites(t *testing.T) {
 			name = "waiting for the stage"
 		}
 		t.Run(name, func(t *testing.T) {
-			w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 32*(16<<10), 0, 0, nil)
+			w, err := openWALRing(t.TempDir(), 64<<10, 32*(16<<10), 0, 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -368,7 +368,7 @@ func TestNudgeRingProposesOneAtATime(t *testing.T) {
 	was := segSize
 	segSize = 16 << 10
 	t.Cleanup(func() { segSize = was })
-	w, err := openWALRing(sysEnv{}, t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
+	w, err := openWALRing(t.TempDir(), 64<<10, 8*(16<<10), 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

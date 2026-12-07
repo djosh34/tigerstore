@@ -40,7 +40,7 @@ func (m *heldModel) nested() {
 		m.fail("marshal nested: %v", err)
 		return
 	}
-	if err := checkRequest(kTxn, wire, 0, maxRequestBytes); err != nil {
+	if err := checkRequest(kTxn, wire, 0, maxRequestBytes, maxTxnOps); err != nil {
 		m.fail("validate nested: %v", err)
 		return
 	}
@@ -110,7 +110,7 @@ func (m *heldModel) install(step int) {
 		return
 	}
 	if n.wal == nil {
-		n.wal, err = openWAL(sysEnv{}, filepath.Join(n.ckptDir, "wal"), sizeFor(0).stage, 0, 0, nil)
+		n.wal, err = openWAL(filepath.Join(n.ckptDir, "wal"), sizeFor(0).stage, 0, 0, nil)
 		if err != nil {
 			m.fail("snapshot wal: %v", err)
 			return

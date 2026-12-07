@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -45,6 +46,17 @@ func newSysEnv(cfg *Config) (sysEnv, error) {
 	fdSys.CompareAndSwap(nil, &cfg.Sys)
 	return sysEnv{s: cfg.Sys, h: cfg.Hooks, sim: &simState{}}, nil
 }
+
+// sync syncs f, a file or a descriptor (fdFile). The simulator's build
+// never runs with --unsafe-no-fsync: it always syncs, so its durability
+// model holds (#1108).
+func (sysEnv) sync(f syncer) error { return f.Sync() }
+
+// syncsWrites: the simulator's log is always synced.
+func (sysEnv) syncsWrites() bool { return true }
+
+// warnUnsafe: the simulator never runs with --unsafe-no-fsync.
+func (sysEnv) warnUnsafe(*log.Logger) {}
 
 // envOf is the system for sys, a node's on the simulator's descriptors.
 func envOf(sys Sys) sysEnv { return sysEnv{s: sys} }
@@ -91,6 +103,11 @@ func (e sysEnv) epollWait(ep int, events []unix.EpollEvent, ms int) (int, error)
 	return e.s.EpollWait(ep, events, ms)
 }
 
+// hooked reports whether the simulator's hooks watch the node
+// (Config.Hooks): it then reads the node's store until it handles the
+// node's exit (releaseAtReturn).
+func (e sysEnv) hooked() bool { return e.h != nil }
+
 func (e sysEnv) eventfd(nonblock bool) (int, error) { return e.s.Eventfd(nonblock) }
 
 func (e sysEnv) open(path string, flags int, mode uint32) (int, error) {
@@ -131,6 +148,7 @@ func sysPreadNoWait(fd int, p []byte, off int64) (int, error) {
 func sysPwrite(fd int, p []byte, off int64) (int, error) { return fds().Pwrite(fd, p, off) }
 func sysFsync(fd int) error                              { return fds().Fsync(fd) }
 func sysClose(fd int) error                              { return fds().Close(fd) }
+func sysShutdown(fd int) error                           { return fds().Shutdown(fd) }
 
 // sysCPU is 0 in the simulator, whose clock is virtual.
 func sysCPU() (process, thread int64) { return 0, 0 }
@@ -251,6 +269,17 @@ const (
 	keyArena  = 16 << 20
 	slabBytes = 64 << 20
 )
+
+// slabFor is the room the store's slab reserves: the simulator's fixed
+// slabBytes, whatever the budget.
+func slabFor(int64, bool) (int, string) {
+	return slabBytes, "the simulator's fixed slab"
+}
+
+// logSlab logs nothing: the simulator's slab is fixed whatever the
+// budget, and a line at each start moved its runs' traces (#1121's
+// re-check).
+func logSlab(func(string, ...any), *store, int64) {}
 
 // SimFootprint is what a node of the simulator makes at its start with
 // budget bytes: its rings and stage, and the room its store's tables

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 )
 
@@ -146,13 +145,14 @@ func (n *node) bigReady() bool {
 }
 
 // mayPlan reports whether b, not planned yet, may start: one large reply
-// at a time on a connection. A sorted one plans with what the others
-// left of selRoom (sortsHeld): it waits behind none, as a client that
-// stops reading held every other sorted Range for good (#981).
+// at a time on a connection, a planned one queued after b too (#980's
+// review). A sorted one plans with what the others left of selRoom
+// (sortsHeld): it waits behind none, as a client that stops reading held
+// every other sorted Range for good (#981).
 func (n *node) mayPlan(b *bigRange) bool {
 	for _, o := range n.bigs {
 		if o == b {
-			return true
+			continue
 		}
 		if o.planned && o.c == b.c {
 			return false
@@ -171,6 +171,17 @@ func (n *node) sortsHeld() int64 {
 		}
 	}
 	return held
+}
+
+// sortRoom is what a sort may hold now: selRoom less what the planned
+// sorted Ranges hold, or -1, any, for a node of a test that sets no
+// sizes.
+func (n *node) sortRoom() int64 {
+	room := n.selRoom()
+	if room == 0 {
+		return -1
+	}
+	return room - n.sortsHeld()
 }
 
 // stepBig moves b on. It reports false once b is done, or failed.
@@ -325,31 +336,22 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	var matched, taken int64
 	read := r.readLimit()
 	recs := 0 // the size of the records' fields
+	var tail []sortedKey
 	if b.sorts {
 		// Its sort holds a sortedKey for each candidate at once. They are
 		// counted first, and held only within selRoom, allocated once at
 		// their number, so append never grows past it (#970, #980's
-		// review).
-		var held, taken int64
-		st.tree.scan(r.key, end, func(id uint32) bool {
-			ks, ok := st.stateAt(id, b.rev)
-			if !ok {
-				return true
-			}
-			if taken >= read {
-				return false
-			}
-			taken++
-			if r.passes(&ks) {
-				held++
-			}
-			return true
-		})
-		if room := n.selRoom(); room > 0 && held*selKeySize > room-n.sortsHeld() {
+		// review). They are held in two parts: head, as many as it
+		// sends, which stays for the send, and tail, the rest, which
+		// goes once they are sorted, so nothing is copied beside them
+		// (#980's review).
+		held, full := n.sortHeld(r, end, b.rev, n.sortRoom())
+		if full {
 			n.refuseSortFull(c, s)
 			return false
 		}
-		b.sorted = make([]sortedKey, 0, held)
+		b.sorted = make([]sortedKey, 0, min(held, limit))
+		tail = make([]sortedKey, 0, held-int64(cap(b.sorted)))
 	}
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		ks, ok := st.stateAt(id, b.rev)
@@ -376,23 +378,22 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 			case sortByMod:
 				v = ks.mod
 			}
-			b.sorted = append(b.sorted, sortedKey{id: id, v: v})
+			if len(b.sorted) < cap(b.sorted) {
+				b.sorted = append(b.sorted, sortedKey{id: id, v: v})
+			} else {
+				tail = append(tail, sortedKey{id: id, v: v})
+			}
 		case matched <= limit:
 			recs += sizeBytesField(2, b.recSize(id, &ks))
 		}
 		return true
 	})
 	if b.sorts {
-		var x sort.Interface = sortedKeys{b.sorted, st, r.sortTarget}
+		var x sort.Interface = splitKeys{b.sorted, tail, st, r.sortTarget}
 		if r.order() == sortDescend {
 			x = sort.Reverse(x)
 		}
 		sort.Sort(x)
-		// What it sends stays for the send; the rest of the sort's
-		// candidates go now (#980's review).
-		if k := min(int64(len(b.sorted)), limit); k < int64(len(b.sorted)) {
-			b.sorted = slices.Clone(b.sorted[:k])
-		}
 		for _, k := range b.sorted {
 			ks, _ := st.stateAt(k.id, b.rev)
 			recs += sizeBytesField(2, b.recSize(k.id, &ks))
@@ -456,12 +457,40 @@ type sortedKeys struct {
 func (s sortedKeys) Len() int      { return len(s.ks) }
 func (s sortedKeys) Swap(i, j int) { s.ks[i], s.ks[j] = s.ks[j], s.ks[i] }
 
-func (s sortedKeys) Less(i, j int) bool {
-	if s.target == sortByKey {
-		return bytes.Compare(s.st.key(s.ks[i].id), s.st.key(s.ks[j].id)) < 0
+func (s sortedKeys) Less(i, j int) bool { return keyLess(s.st, s.target, s.ks[i], s.ks[j]) }
+
+// keyLess reports whether a sorts before b by target in store st.
+func keyLess(st *store, target uint64, a, b sortedKey) bool {
+	if target == sortByKey {
+		return bytes.Compare(st.key(a.id), st.key(b.id)) < 0
 	}
-	return s.ks[i].v-s.ks[j].v < 0
+	return a.v-b.v < 0
 }
+
+// splitKeys sorts the keys of head then tail as sortedKeys sorts them
+// in one slice, the same comparisons and swaps on the same indexes, so
+// head ends with the first of them and tail with the rest.
+type splitKeys struct {
+	head, tail []sortedKey
+	st         *store
+	target     uint64
+}
+
+func (s splitKeys) at(i int) *sortedKey {
+	if i < len(s.head) {
+		return &s.head[i]
+	}
+	return &s.tail[i-len(s.head)]
+}
+
+func (s splitKeys) Len() int { return len(s.head) + len(s.tail) }
+
+func (s splitKeys) Swap(i, j int) {
+	a, b := s.at(i), s.at(j)
+	*a, *b = *b, *a
+}
+
+func (s splitKeys) Less(i, j int) bool { return keyLess(s.st, s.target, *s.at(i), *s.at(j)) }
 
 // walk calls f with the records b sends next, from where it is, in
 // order, until f returns false or none is left.
@@ -682,7 +711,7 @@ func (n *node) beginChunk(b *bigRange, s *stream) {
 	if !last {
 		// The size of the RangeResponse etcd's chunk range returned (streamRange).
 		sz := sizeBytesField(1, sizeVarintField(3, uint64(b.hdrRev))) + 2 + sizeVarintField(4, uint64(min(rest, b.chunk+1))) + recs
-		b.chunk = min(nextChunk(b.chunk, sz, maxRequestBytes), b.total-(b.taken+take))
+		b.chunk = min(nextChunk(b.chunk, sz, n.requestBytes()), b.total-(b.taken+take))
 	}
 	if take == 0 {
 		// A chunk of no record: its closing follows at once.

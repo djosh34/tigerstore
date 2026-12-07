@@ -15,7 +15,11 @@ var errBulkEnded = errors.New("sim: the run ended during its bulk load")
 const bulkClient = 1 << 20
 
 // bulkValue is the size of each value a bulk load puts, and bulkPerTxn
-// how many a Txn puts: 1 MiB a Txn, within etcd's request limit.
+// how many a Txn puts: 1 MiB a Txn, within etcd's request limit. The run's
+// nodes take a request limit of the ring (Sim.requestLimit): a Txn passes
+// on a ring of about 2.03 MiB or more, and etcd's whole 1.5 MiB from about
+// 3.03 MiB. The load ends on a Txn past the nodes' limit, refused as too
+// large.
 const (
 	bulkValue  = 256 << 10
 	bulkPerTxn = 4
@@ -74,8 +78,9 @@ func (s *Sim) bulkLoad() error {
 			if err == nil {
 				break
 			}
-			if errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) {
-				// Refused for good: no attempt of it is ever taken.
+			if errors.Is(err, rpctypes.ErrGRPCRequestTooLarge) || messageTooLarge(err) {
+				// Refused for good, as too large for the node or for its
+				// gRPC message limit: no attempt of it is ever taken.
 				return fmt.Errorf("bulk load: a Txn of %d values of %d bytes: %w", min(bulkPerTxn, n-i), bulkValue, err)
 			}
 			if !s.sleep(100 * Millisecond) {

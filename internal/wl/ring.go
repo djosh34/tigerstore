@@ -77,6 +77,16 @@ func newRing(size int) (*ring, error) {
 	return &ring{mem: mem}, nil
 }
 
+// close gives back the ring's mapping, once; a nil ring has none. Nothing
+// reads the ring after (#1124).
+func (r *ring) close() {
+	if r == nil || r.mem == nil {
+		return
+	}
+	_ = unixMunmap(r.mem)
+	r.mem = nil
+}
+
 // limit is the absolute position the ring may write up to: the oldest
 // held span's start, a lap later.
 func (r *ring) limit() int64 {
@@ -211,7 +221,7 @@ func (n *node) sweepRings(now time.Time) {
 	n.ring.sweep(free)
 	n.rx.sweep(free)
 	n.side.sweep(free)
-	n.storage.trim(n.applied, n.wal.stable)
+	n.storage.trim(n.applied, n.wal.stable, now)
 }
 
 func (n *node) spanFree(s *span, now time.Time) bool {

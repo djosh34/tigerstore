@@ -103,6 +103,13 @@ func run(args []string) int {
 	return 0
 }
 
+// mlockFlags lock the node's pages, as --memory-mlock asks, each as it
+// is first touched (MCL_ONFAULT): the store's reservations, tens of GiB of
+// address space, were filled and locked at once as they were mapped
+// (#962's review). The kernel still counts each locked mapping whole
+// against the limit on locked memory (RLIMIT_MEMLOCK).
+const mlockFlags = unix.MCL_CURRENT | unix.MCL_FUTURE | unix.MCL_ONFAULT
+
 // start runs the node until a signal or an error stops it.
 func start(c *config, lg *zap.Logger) error {
 	ec := &c.ec
@@ -117,8 +124,8 @@ func start(c *config, lg *zap.Logger) error {
 	}
 	if ec.MemoryMlock {
 		// etcd locks its database's pages in memory; tigerstore's index
-		// and buffers are in its heap.
-		if err := unix.Mlockall(unix.MCL_CURRENT | unix.MCL_FUTURE); err != nil {
+		// and buffers are in its heap, and its tables in reservations.
+		if err := unix.Mlockall(mlockFlags); err != nil {
 			return fmt.Errorf("--memory-mlock: %w", err)
 		}
 	}
