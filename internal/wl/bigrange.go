@@ -146,11 +146,12 @@ func (n *node) bigReady() bool {
 
 // mayPlan reports whether b, not planned yet, may start: one large reply
 // at a time on a connection, and one sorted one at a time on the node,
-// whose sorted keys take memory with the range's keys.
+// whose sorted keys take memory with the range's keys. A planned one
+// queued after b holds it too (#980's review).
 func (n *node) mayPlan(b *bigRange) bool {
 	for _, o := range n.bigs {
 		if o == b {
-			return true
+			continue
 		}
 		if o.planned && (o.c == b.c || o.sorts && b.req.sortsOther()) {
 			return false
@@ -248,7 +249,7 @@ func (n *node) abortBig(c *client, s *stream) {
 
 // recount counts what b holds in its client's pool.
 func (b *bigRange) recount() {
-	now := cap(b.buf) + cap(b.sorted)*12 + cap(b.after) + cap(b.scan) + cap(b.piece)*4
+	now := cap(b.buf) + cap(b.sorted)*int(selKeySize) + cap(b.after) + cap(b.scan) + cap(b.piece)*4
 	b.c.growOut(now - b.counted)
 	b.counted = now
 }
@@ -311,6 +312,23 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	var matched, taken int64
 	read := r.readLimit()
 	recs := 0 // the size of the records' fields
+	var tail []sortedKey
+	if b.sorts {
+		// Its sort holds a sortedKey for each candidate at once. They are
+		// counted first, and held only within selRoom, allocated once at
+		// their number, so append never grows past it (#970, #980's
+		// review). They are held in two parts: head, as many as it
+		// sends, which stays for the send, and tail, the rest, which
+		// goes once they are sorted, so nothing is copied beside them
+		// (#980's review).
+		held, full := n.sortHeld(r, end, b.rev)
+		if full {
+			n.refuseSortFull(c, s)
+			return false
+		}
+		b.sorted = make([]sortedKey, 0, min(held, limit))
+		tail = make([]sortedKey, 0, held-int64(cap(b.sorted)))
+	}
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		ks, ok := st.stateAt(id, b.rev)
 		if !ok {
@@ -336,19 +354,22 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 			case sortByMod:
 				v = ks.mod
 			}
-			b.sorted = append(b.sorted, sortedKey{id: id, v: v})
+			if len(b.sorted) < cap(b.sorted) {
+				b.sorted = append(b.sorted, sortedKey{id: id, v: v})
+			} else {
+				tail = append(tail, sortedKey{id: id, v: v})
+			}
 		case matched <= limit:
 			recs += sizeBytesField(2, b.recSize(id, &ks))
 		}
 		return true
 	})
 	if b.sorts {
-		var x sort.Interface = sortedKeys{b.sorted, st, r.sortTarget}
+		var x sort.Interface = splitKeys{b.sorted, tail, st, r.sortTarget}
 		if r.order() == sortDescend {
 			x = sort.Reverse(x)
 		}
 		sort.Sort(x)
-		b.sorted = b.sorted[:min(int64(len(b.sorted)), limit)]
 		for _, k := range b.sorted {
 			ks, _ := st.stateAt(k.id, b.rev)
 			recs += sizeBytesField(2, b.recSize(k.id, &ks))
@@ -412,12 +433,40 @@ type sortedKeys struct {
 func (s sortedKeys) Len() int      { return len(s.ks) }
 func (s sortedKeys) Swap(i, j int) { s.ks[i], s.ks[j] = s.ks[j], s.ks[i] }
 
-func (s sortedKeys) Less(i, j int) bool {
-	if s.target == sortByKey {
-		return bytes.Compare(s.st.key(s.ks[i].id), s.st.key(s.ks[j].id)) < 0
+func (s sortedKeys) Less(i, j int) bool { return keyLess(s.st, s.target, s.ks[i], s.ks[j]) }
+
+// keyLess reports whether a sorts before b by target in store st.
+func keyLess(st *store, target uint64, a, b sortedKey) bool {
+	if target == sortByKey {
+		return bytes.Compare(st.key(a.id), st.key(b.id)) < 0
 	}
-	return s.ks[i].v-s.ks[j].v < 0
+	return a.v-b.v < 0
 }
+
+// splitKeys sorts the keys of head then tail as sortedKeys sorts them
+// in one slice, the same comparisons and swaps on the same indexes, so
+// head ends with the first of them and tail with the rest.
+type splitKeys struct {
+	head, tail []sortedKey
+	st         *store
+	target     uint64
+}
+
+func (s splitKeys) at(i int) *sortedKey {
+	if i < len(s.head) {
+		return &s.head[i]
+	}
+	return &s.tail[i-len(s.head)]
+}
+
+func (s splitKeys) Len() int { return len(s.head) + len(s.tail) }
+
+func (s splitKeys) Swap(i, j int) {
+	a, b := s.at(i), s.at(j)
+	*a, *b = *b, *a
+}
+
+func (s splitKeys) Less(i, j int) bool { return keyLess(s.st, s.target, *s.at(i), *s.at(j)) }
 
 // walk calls f with the records b sends next, from where it is, in
 // order, until f returns false or none is left.

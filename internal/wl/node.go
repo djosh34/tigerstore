@@ -164,6 +164,9 @@ type node struct {
 	bigs []*bigRange
 	// selKeys is txnRange's scratch (replysize.go).
 	selKeys []sortedKey
+	// testTxnScanned, set only by tests and nil otherwise, is called for
+	// each key txnRange's scans visit (#980's re-check).
+	testTxnScanned func()
 	// reserved is what the clients hold of the reserve; roomWait are
 	// the ranges whose replies wait for room in it, served again once
 	// roomFreed (reserve.go).
