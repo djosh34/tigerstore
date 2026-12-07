@@ -183,3 +183,52 @@ func allocated(f func()) int64 {
 	runtime.ReadMemStats(&after)
 	return int64(after.TotalAlloc - before.TotalAlloc)
 }
+
+// A Txn's range that does not sort scans its keys once to size its
+// reply, and reads only what it returns after (#980's re-check): with a
+// limit, it stops once it read them, and counting only, it reads none.
+// Before, it scanned them all twice, where main scanned once.
+func TestATxnsUnsortedRangeScansItsKeysOnce(t *testing.T) {
+	st, l := newTestStore(t)
+	defer func() { _ = st.close() }()
+	const keys = 1000
+	for i := range keys {
+		id, err := st.intern(fmt.Appendf(nil, "/k/%04d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, []byte("v"), 0, st.rev, l.add("v"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.endApply()
+	for _, c := range []struct {
+		what    string
+		r       rangeReq
+		records int
+		most    int // keys visited
+	}{
+		{"limited", rangeReq{key: []byte("/k/"), end: []byte("/l"), limit: 1}, 1, keys + 1},
+		{"counting only", rangeReq{key: []byte("/k/"), end: []byte("/l"), countOnly: true}, 0, keys},
+		{"all", rangeReq{key: []byte("/k/"), end: []byte("/l")}, keys, 2 * keys},
+	} {
+		for _, hooked := range []bool{false, true} {
+			// A node as it runs, with no hook, answers the same.
+			n := &node{st: st, sizes: sizeFor(83 << 20)}
+			n.connOut = n.sizes.connOut(1)
+			visited := 0
+			if hooked {
+				n.testTxnScanned = func() { visited++ }
+			}
+			tr := txnRun{reply: true}
+			count, _, err := n.txnRange(&tr, &c.r)
+			if err != nil || count != keys || len(tr.kvs) != c.records || tr.big {
+				t.Fatalf("%s, hooked %v: %d records, count %d, refused %v, %v; want %d, count %d", c.what, hooked, len(tr.kvs), count, tr.big, err, c.records, keys)
+			}
+			if hooked && visited > c.most {
+				t.Fatalf("%s: its scans visited %d keys of %d, past %d", c.what, visited, keys, c.most)
+			}
+		}
+	}
+}

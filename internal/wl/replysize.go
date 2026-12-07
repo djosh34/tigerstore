@@ -166,11 +166,14 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	sorts := r.sortsOther()
 	read := r.readLimit()
 	// scan hands keep each candidate the range returns or sorts, in key
-	// order, as rangeKVs reads them, and counts the keys it covers and
-	// those that matched.
-	scan := func(keep func(id uint32, s *ckptState)) (count, matched int64) {
+	// order, as rangeKVs reads them, until keep returns false, and counts
+	// the keys it covers and those that matched up to there.
+	scan := func(keep func(id uint32, s *ckptState) bool) (count, matched int64) {
 		var taken int64
 		st.tree.scan(r.key, end, func(id uint32) bool {
+			if f := n.testTxnScanned; f != nil {
+				f()
+			}
 			s, ok := st.stateAt(id, rev)
 			if !ok {
 				return true
@@ -186,34 +189,39 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			if matched++; !sorts && matched > limit {
 				return true // past its limit, it only counts
 			}
-			keep(id, &s)
-			return true
+			return keep(id, &s)
 		})
 		return count, matched
 	}
 	var matched int64
 	if !sorts {
-		// In key order already: sized first, then read, with no
-		// selection held.
+		// In key order already: sized and counted first, then read, with
+		// no selection held. The read stops at the last record it
+		// returns, and counting only, it returns none (#980's re-check).
 		size := 0
-		scan(func(id uint32, s *ckptState) { size += n.recSize(r, id, s) })
+		count, matched = scan(func(id uint32, s *ckptState) bool {
+			size += n.recSize(r, id, s)
+			return true
+		})
 		if !t.sized(size) {
 			return 0, false, nil
 		}
-		count, matched = scan(func(id uint32, s *ckptState) {
-			if err != nil {
-				return
-			}
-			var rec []byte
-			if r.keysOnly {
-				rec = st.keyAt(id, rev)
-			} else {
-				rec, err = st.at(id, rev)
-			}
-			if rec != nil {
-				t.kvs = append(t.kvs, rec)
-			}
-		})
+		if want := min(matched, limit); want > 0 && !r.countOnly {
+			got := int64(0)
+			scan(func(id uint32, _ *ckptState) bool {
+				var rec []byte
+				if r.keysOnly {
+					rec = st.keyAt(id, rev)
+				} else if rec, err = st.at(id, rev); err != nil {
+					return false
+				}
+				if rec != nil {
+					t.kvs = append(t.kvs, rec)
+				}
+				got++
+				return got < want
+			})
+		}
 		if err != nil {
 			return 0, false, err
 		}
@@ -223,7 +231,10 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	// are counted first, and held only within selRoom, allocated once at
 	// their number, so append never grows past it (#967, #980's review).
 	var held int64
-	scan(func(uint32, *ckptState) { held++ })
+	scan(func(uint32, *ckptState) bool {
+		held++
+		return true
+	})
 	if room := n.selRoom(); room > 0 && held*selKeySize > room {
 		t.big, t.selFull = true, true
 		return 0, false, nil
@@ -242,7 +253,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			n.selKeys = nil
 		}
 	}()
-	count, matched = scan(func(id uint32, s *ckptState) {
+	count, matched = scan(func(id uint32, s *ckptState) bool {
 		v := int64(0)
 		switch r.sortTarget {
 		case sortByVersion:
@@ -253,6 +264,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			v = s.mod
 		}
 		keys = append(keys, sortedKey{id: id, v: v})
+		return true
 	})
 	// As shapeKVs sorts the records, so ties come out the same.
 	var x sort.Interface = sortedKeys{keys, st, r.sortTarget}
