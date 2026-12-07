@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,21 +29,29 @@ func floodClients() int {
 	return 4096
 }
 
-// starveAfter is how long a flood's client may go with no write taken
-// and none refused NOSPACE, through refusals as too many requests,
-// timeouts and elections, before it counts as starved: a refusal that
-// never clears fails the test, not waits it out. Once the alarm is up,
-// every client is told NOSPACE at its next write (refuseBusy).
-const starveAfter = 30 * time.Second
+// starveTries is how many writes in a row a flood's client may have
+// refused as too many requests, each sent after its own member refused
+// a client NOSPACE, before it counts as starved: a refusal that never
+// clears fails the test, not waits it out. A member that refused NOSPACE
+// has the alarm applied, and from then on refuses every write NOSPACE
+// (refuseBusy), as too many requests only when a connection's buffers
+// are full; refused as busy under the alarm, clients learned NOSPACE
+// only as doomed writes went through (#1039's review). Counted in writes,
+// not time: counted as 30 s with nothing taken, a slow runner starved 18
+// of 512 clients that their next write would have served (#1138).
+const starveTries = 10
 
 // flood is what a slow flood's clients saw.
 type flood struct {
 	taken, refused, busy, timeouts, leaderless, starved atomic.Int64
+	// mostStalled is the most writes in a row a client had refused as
+	// too many requests after its member refused NOSPACE (starveTries).
+	mostStalled atomic.Int64
 }
 
 func (f *flood) String() string {
-	return fmt.Sprintf("%d updates taken, %d clients refused NOSPACE, %d refusals as too many requests, %d timeouts, %d answers of no leader or a leader changed, %d clients starved",
-		f.taken.Load(), f.refused.Load(), f.busy.Load(), f.timeouts.Load(), f.leaderless.Load(), f.starved.Load())
+	return fmt.Sprintf("%d updates taken, %d clients refused NOSPACE, %d refusals as too many requests, %d timeouts, %d answers of no leader or a leader changed, %d clients starved, at most %d writes in a row refused as busy under the alarm",
+		f.taken.Load(), f.refused.Load(), f.busy.Load(), f.timeouts.Load(), f.leaderless.Load(), f.starved.Load(), f.mostStalled.Load())
 }
 
 // floodOps is how many updates each Txn of a slow flood holds: etcd's
@@ -52,21 +61,26 @@ const floodOps = 128
 // slowFlood has clients, spread over clis, each keep a Txn of floodOps updates
 // of the short keys, with empty values, in flight until each is refused
 // NOSPACE. A refusal as too many requests, a write timed out and an
-// answer of no leader are waited out, but a client that goes starveAfter
-// with nothing taken and no NOSPACE is starved, and stops. With cas, each
+// answer of no leader are waited out, but a client refused as too many
+// requests starveTries writes in a row after its member refused NOSPACE
+// is starved, and stops, as is one the context ends first. With cas, each
 // Txn holds a compare too, one that always holds, as the compare-and-swap
 // writes Kubernetes sends.
 func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clients int, cas bool) *flood {
 	t.Helper()
 	f := &flood{}
+	// alarmed[j]: clis[j]'s member refused a client NOSPACE, so has the
+	// alarm applied. Each of clis writes through one member.
+	alarmed := make([]atomic.Bool, len(clis))
 	var wg sync.WaitGroup
 	for g := range clients {
-		cli := clis[g%len(clis)]
+		j := g % len(clis)
+		cli := clis[j]
 		wg.Go(func() {
-			progress := time.Now()
-			for i := 0; ctx.Err() == nil; i++ {
-				if time.Since(progress) > starveAfter {
-					f.starved.Add(1)
+			stalled := 0 // its writes in a row refused busy under the alarm
+			for i := 0; ; i++ {
+				if ctx.Err() != nil {
+					f.starved.Add(1) // the flood ended first
 					return
 				}
 				from := g*floodOps + i*7
@@ -78,16 +92,29 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				if cas {
 					txn = txn.If(clientv3.Compare(clientv3.CreateRevision("/never-made"), "=", 0))
 				}
+				// Read before it is sent: its member has the alarm when
+				// it takes this write.
+				underAlarm := alarmed[j].Load()
 				_, err := txn.Then(puts...).Commit()
 				switch {
 				case err == nil:
 					f.taken.Add(floodOps)
-					progress = time.Now()
+					stalled = 0
 				case refusedNoSpace(err):
 					f.refused.Add(1)
+					alarmed[j].Store(true)
 					return
 				case errors.Is(err, rpctypes.ErrTooManyRequests):
 					f.busy.Add(1)
+					if underAlarm {
+						stalled++
+						for most := f.mostStalled.Load(); int64(stalled) > most && !f.mostStalled.CompareAndSwap(most, int64(stalled)); most = f.mostStalled.Load() {
+						}
+						if stalled >= starveTries {
+							f.starved.Add(1)
+							return
+						}
+					}
 					time.Sleep(10 * time.Millisecond)
 				case errors.Is(err, rpctypes.ErrTimeout):
 					// Admitted and not applied in time: it may still
@@ -96,6 +123,8 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				case errors.Is(err, rpctypes.ErrNoLeader), errors.Is(err, rpctypes.ErrLeaderChanged):
 					f.leaderless.Add(1)
 					time.Sleep(50 * time.Millisecond)
+				case ctx.Err() != nil:
+					// The flood ended: counted as starved at the top.
 				default:
 					t.Errorf("client %d's Txn %d: %v", g, i, err)
 					return
@@ -164,6 +193,7 @@ func slowQuorum(t *testing.T, ctx context.Context, unannounced bool) (*testClust
 	t.Helper()
 	testLogWriteDelay.Store(int64(20 * time.Millisecond))
 	t.Cleanup(func() { testLogWriteDelay.Store(0) })
+	slowLoops(t)
 	nodes := []*atomic.Pointer[node]{{}, {}, {}}
 	testLoops = func(id uint64, l *loop) { nodes[id-1].Store(l.n) }
 	t.Cleanup(func() { testLoops = nil })
@@ -559,4 +589,23 @@ func bulkLoadAtTheStart(t *testing.T, delay time.Duration) {
 		t.Fatalf("a bulk load at the start, far from the line: %d of %d puts refused as too many requests (the nodes counted %d by the share in flight, %d by the lag), %d taken", busy.Load(), keys, share, lag, taken.Load())
 	}
 	t.Logf("%d puts taken, none refused; %d writes admitted before every budget was announced", taken.Load(), inWindow.Load())
+}
+
+// slowLoops slows every wake of every node's loop by
+// TIGERSTORE_TEST_SLOW_LOOP (a duration, as "5ms"), if set: a run as on
+// a runner that much slower, on purpose (#1138's fail-first).
+func slowLoops(t *testing.T) {
+	t.Helper()
+	v := os.Getenv("TIGERSTORE_TEST_SLOW_LOOP")
+	if v == "" {
+		return
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		t.Fatalf("TIGERSTORE_TEST_SLOW_LOOP=%q: %v", v, err)
+	}
+	slow := func(*loop) { time.Sleep(d) }
+	testAfterStopCheck.Store(&slow)
+	t.Cleanup(func() { testAfterStopCheck.Store(nil) })
+	t.Logf("every wake of every loop slowed by %v", d)
 }
