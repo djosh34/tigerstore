@@ -13,6 +13,8 @@ import (
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	raftpb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
@@ -275,6 +277,13 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		}
 		cancel()
 		if err != nil {
+			// Only the connection's loss can be the stop: a definite
+			// answer, an OutOfRange of the hash say, is the node's, and a
+			// stop on rot that a background read found meanwhile does not
+			// excuse it (#1129's re-check).
+			if status.Code(err) != codes.Unavailable {
+				return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
+			}
 			if why, ok := s.rotStoppedSince(n, stops); ok {
 				s.mu.Lock()
 				s.tracef("node %d: left out of the final reads at revision %d: %s", n.id, rev, why)
@@ -303,6 +312,14 @@ const rotStopWait = 10 * time.Second
 // rotted value (rotStop) since it had stopped so stops times, waiting up
 // to rotStopWait, and why it stopped.
 func (s *Sim) rotStoppedSince(n *node, stops int) (string, bool) {
+	s.mu.Lock()
+	rotted := n.rotted
+	s.mu.Unlock()
+	if !rotted {
+		// A node the run never rotted never stops on rot: its error is
+		// its own, at once.
+		return "", false
+	}
 	for deadline := time.Now().Add(rotStopWait); ; time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		stopped, why := n.rotted && n.rotStops > stops, n.why
