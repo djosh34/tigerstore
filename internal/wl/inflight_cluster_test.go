@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,17 +30,27 @@ func floodClients() int {
 	return 4096
 }
 
+// busyPause is how long a flood's client first waits after a refusal as
+// too many requests before it writes again; each refusal in a row
+// doubles it, up to busyPauseMax, and a write taken sets it back.
+const (
+	busyPause    = 10 * time.Millisecond
+	busyPauseMax = time.Second
+)
+
 // starveTries is how many answers in a row a flood's client may have
 // with no write taken, as refusals as too many requests, timeouts and
 // answers of no leader, before or after the alarm, before it counts as
 // starved: a refusal that never clears fails the test, not waits it
-// out. Counted in answers, not time: counted as 30 s with nothing
-// taken, a slow runner starved 18 of 512 clients that went on to be
-// refused NOSPACE (#1138). Healthy, the most measured over the five
-// floods was 12 (TestTheLogAheadOfTheTablesAlarmWithASlowQuorum), and 9
-// with every loop's turn slowed 3 ms: this is over ten times that. The
-// refusals that #1039's bug gave, as too many requests under the alarm,
-// are caught at the node, each one (busyLog).
+// out. Counted in answers, not time: counted as 30 s with nothing taken,
+// a slow runner starved 18 of 512 clients while every margin held
+// (#1138). A refusal of the share clears within requestTimeout (7 s),
+// once the batches it waits on end (tooManyInFlight); 150 refusals in a
+// row wait at least 10+20+40+80+160+320+640 ms and then 143 s at
+// busyPauseMax, some 144 s, over twenty times that, however fast the
+// node answers. Healthy, the most measured is in #1139's table, and this
+// is over ten times it. The refusals that #1039's bug gave, as too many
+// requests under the alarm, are caught at the node, each one (busyLog).
 const starveTries = 150
 
 // flood is what a slow flood's clients saw.
@@ -48,7 +59,7 @@ type flood struct {
 	// mostStalled is the most answers in a row a client had with no
 	// write taken (starveTries).
 	mostStalled atomic.Int64
-	// busy is every refusal as too many requests the nodes gave.
+	// refusals is every refusal as too many requests the nodes gave.
 	refusals *busyLog
 }
 
@@ -78,6 +89,7 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 		cli := clis[g%len(clis)]
 		wg.Go(func() {
 			stalled := 0 // its answers in a row with no write taken
+			pause := busyPause
 			for i := 0; ; i++ {
 				if ctx.Err() != nil {
 					f.starved.Add(1) // the flood ended first
@@ -96,14 +108,15 @@ func slowFlood(ctx context.Context, t *testing.T, clis []*clientv3.Client, clien
 				switch {
 				case err == nil:
 					f.taken.Add(floodOps)
-					stalled = 0
+					stalled, pause = 0, busyPause
 					continue
 				case refusedNoSpace(err):
 					f.refused.Add(1)
 					return
 				case errors.Is(err, rpctypes.ErrTooManyRequests):
 					f.busy.Add(1)
-					time.Sleep(10 * time.Millisecond)
+					time.Sleep(pause)
+					pause = min(2*pause, busyPauseMax)
 				case errors.Is(err, rpctypes.ErrTimeout):
 					// Admitted and not applied in time: it may still
 					// apply, which the tables measured count.
@@ -242,7 +255,7 @@ func checkFlood(t *testing.T, f *flood, clients int, members []*node) {
 	if f.refused.Load() != int64(clients) || f.starved.Load() != 0 {
 		t.Fatalf("%d clients: %s", clients, f)
 	}
-	f.refusals.check(t)
+	f.refusals.check(t, f.busy.Load())
 	share := 0
 	for _, n := range members {
 		share += n.stats.shareRefusals
@@ -612,39 +625,62 @@ func slowLoops(t *testing.T) {
 
 // busyLog is every refusal as too many requests the nodes gave, by path
 // (testBusy), and those an alarm the node applied forbade: its error was
-// the answer due, as #1039's bug did not give it (refuseBusy).
+// the answer due, as #1039's bug did not give it (refuseBusy). On the
+// forwarded path, forbidden as of the write's admission (refused).
 type busyLog struct {
 	mu          sync.Mutex
 	seen, blind map[string]int
 }
 
-// watchBusy installs a busyLog as testBusy.
+// checkedPaths are the paths that look at the alarm before they refuse a
+// write as too many requests; the client buffers' do not.
+var checkedPaths = []string{busyLag, busyShare, busyRing, busyForward}
+
+// watchBusy installs a busyLog as testBusy. The first refusal on a
+// checked path that an alarm forbade fails t at once; what the log saw
+// is logged as t ends, however it ends.
 func watchBusy(t *testing.T) *busyLog {
 	b := &busyLog{seen: map[string]int{}, blind: map[string]int{}}
 	hook := func(_ *node, path string, forbidden bool) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.seen[path]++
-		if forbidden {
-			b.blind[path]++
+		if !forbidden {
+			return
+		}
+		if b.blind[path]++; b.blind[path] == 1 && slices.Contains(checkedPaths, path) {
+			t.Errorf("a write refused as too many requests on the %s path under an alarm that forbade it, want its error", path)
 		}
 	}
 	testBusy.Store(&hook)
-	t.Cleanup(func() { testBusy.Store(nil) })
+	t.Cleanup(func() {
+		testBusy.Store(nil)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		t.Logf("refused as too many requests, by path: %v; of them under an alarm that forbade the write: %v", b.seen, b.blind)
+	})
 	return b
 }
 
-// check fails t if a refusal on the lag, share, ring or forwarded path
-// was one an alarm the node applied forbade; those of the client
-// buffers, which do not look at the alarm, are only logged.
-func (b *busyLog) check(t *testing.T) {
+// check fails t if a refusal on a checked path was one an alarm the node
+// applied forbade (watchBusy failed it already), or if the nodes told
+// the log of fewer refusals than the clients got, busy, as a refusal
+// that does not tell testBusy hides from the check; with busy below 0,
+// other clients wrote too, and that is not checked.
+func (b *busyLog) check(t *testing.T, busy int64) {
 	t.Helper()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t.Logf("refused as too many requests, by path: %v; of them under an alarm that forbade the write: %v", b.seen, b.blind)
-	for _, path := range []string{busyLag, busyShare, busyRing, busyForward} {
+	seen := 0
+	for _, path := range checkedPaths {
 		if b.blind[path] != 0 {
 			t.Errorf("%d writes refused as too many requests on the %s path under an alarm that forbade them, want its error", b.blind[path], path)
 		}
+	}
+	for _, k := range b.seen {
+		seen += k
+	}
+	if busy >= 0 && int64(seen) < busy {
+		t.Errorf("the nodes told of %d refusals as too many requests, the clients got %d: a refusal does not tell testBusy", seen, busy)
 	}
 }
