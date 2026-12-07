@@ -263,6 +263,12 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		// larger than gRPC's default 4 MiB a message (seeds 1 to 3 of
 		// TestKubernetesLoadLong: 8 MB); etcd's server sends it whole.
 		got, err := pb.NewKVClient(p.wl.conn).Range(ctx, &pb.RangeRequest{Key: []byte{0}, RangeEnd: []byte{0}, Revision: rev, Serializable: true}, grpc.MaxCallRecvMsgSize(math.MaxInt32))
+		// An answer is checked as it comes: a node that stops on rot at
+		// its hash after a wrong answer is not left out (#1129's review).
+		if err == nil && !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
+			cancel()
+			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+		}
 		var h *pb.HashKVResponse
 		if err == nil {
 			h, err = pb.NewMaintenanceClient(p.wl.conn).HashKV(ctx, &pb.HashKVRequest{Revision: rev})
@@ -276,9 +282,6 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 				continue
 			}
 			return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
-		}
-		if !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
-			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
 		}
 		if first == nil {
 			first, hash = n, h.Hash
