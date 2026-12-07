@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,7 +69,9 @@ type testCluster struct {
 	members []Member
 	ids     []uint64
 	joins   []bool
-	// logRing is each node's Config.LogRing, 0 for no ring.
+	// logRing is each node's Config.LogRing, 0 for no ring; a test that
+	// gives some nodes larger rings keeps it the smallest, which sizes the
+	// cluster's request limit.
 	logRing int64
 	// budget is each node's MemoryBudget, 0 for none.
 	budget int64
@@ -96,7 +99,8 @@ func newTestClusterWith(t testing.TB, before func(tc *testCluster)) *testCluster
 
 // newTestClusterOf starts a cluster of nodes as newTestClusterWith does.
 // A cluster of one keeps a budget below three's least (leastBudget), as
-// the tests of the client buffers' bounds at 96 MiB need (#760).
+// the tests of the client buffers' bounds at one member's least need
+// (#760).
 func newTestClusterOf(t testing.TB, nodes int, before func(tc *testCluster)) *testCluster {
 	t.Helper()
 	tc := &testCluster{dir: t.TempDir()}
@@ -175,6 +179,15 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 		// No ring but where a test asks for one: tests never format the
 		// quota's 2 GiB (#602's ruling).
 		LogRing: cmp.Or(tc.logRing, -1),
+		// The tests' clients are known by their certificates' names, as
+		// with --client-cert-auth, unless a test turns it off.
+		ClientCertAuth: true,
+	}
+	if tc.logRing > 0 {
+		// One request limit for the cluster, the largest its smallest
+		// ring, tc.logRing as wl formats it, takes (RingRequestLimit,
+		// #949).
+		cfg.MaxRequestBytes = min(MaxRequestBytes, RingRequestLimit(ringSegs(tc.logRing)*segSize))
 	}
 	cfg.Members = tc.members
 	var err error
@@ -230,11 +243,67 @@ func loadTLS(cert, key, ca string, server bool) (*tls.Config, error) {
 func (tc *testCluster) dataDir(i int) string { return filepath.Join(tc.dir, fmt.Sprintf("n%d", i+1)) }
 
 // stop stops the nodes and waits for them; a node that failed on its own
-// fails the test.
+// fails the test, and so do members that applied the log to the same
+// index and hold different states (checkStates).
 func (tc *testCluster) stop(t testing.TB) {
 	t.Helper()
 	for i := range tc.cancels {
 		tc.stopNode(t, i)
+	}
+	tc.checkStates(t)
+}
+
+func init() {
+	// A stopped node gives its store back as run returns (#1124): its
+	// state is read just before, of a node whose loop was made, as the
+	// harness read it before, and whose store is open: an install that
+	// closed the old one and failed to make the new leaves it closed.
+	testBeforeRelease = func(dataDir string, n *node) {
+		if n.applied > 0 && n.shell != nil && n.st != nil && !n.st.closed {
+			testStates.Store(dataDir, stoppedState{applied: n.applied, hash: n.st.stateHash(), rev: n.st.rev})
+		}
+	}
+}
+
+// testStates holds each stopped node's state by its data dir, as it was
+// when its run returned (testBeforeRelease).
+var testStates sync.Map
+
+// stoppedState is a stopped node's applied index and its store's state
+// then.
+type stoppedState struct {
+	applied uint64
+	hash    uint64
+	rev     int64
+}
+
+// checkStates fails t if two members, stopped, applied the log to the same
+// index and hold different states (store.stateHash): the same log gives
+// every member the same store, its keys and their history, its leases
+// and its compaction. A test hook held a member's applies as they were,
+// the ring wrote over them, and the member skipped them as no batch: 876
+// Txns fewer than its peers at the same applied index, which no check saw
+// (#1042). The simulator's runs check the same at their end
+// (Sim.convergedWL).
+func (tc *testCluster) checkStates(t testing.TB) {
+	t.Helper()
+	type state struct {
+		member int
+		hash   uint64
+		rev    int64
+	}
+	at := map[uint64]state{}
+	for i := range tc.ids {
+		v, ok := testStates.LoadAndDelete(tc.dataDir(i))
+		if !ok {
+			continue
+		}
+		st := v.(stoppedState)
+		if s, ok := at[st.applied]; !ok {
+			at[st.applied] = state{i, st.hash, st.rev}
+		} else if s.hash != st.hash {
+			t.Errorf("members %d and %d applied the log to index %d and hold different states: revisions %d and %d", s.member+1, i+1, st.applied, s.rev, st.rev)
+		}
 	}
 }
 

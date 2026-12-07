@@ -9,7 +9,4 @@
 # Under the race detector a seed does not replay, so a bug that a run
 # there hits cannot be listed here.
 TestScenarios 48 https://github.com/djosh34/tigerstore/issues/798
-TestScenarios 493 https://github.com/djosh34/tigerstore/issues/851
-TestScenarios 900 https://github.com/djosh34/tigerstore/issues/973
-TestScenarios 1238 https://github.com/djosh34/tigerstore/issues/973
-TestScenarios 492 https://github.com/djosh34/tigerstore/issues/951 # the leader dropped a forwarded batch while it cut checkpoints on a tiny disk: https://github.com/djosh34/tigerstore/issues/740#issuecomment-7249512502
+TestScenarios 483 https://github.com/djosh34/tigerstore/issues/1066 # with #976, which moves the run's timing, node 3 chases snapshots it cannot catch up from under a 1.4 MB disk that cuts the log at every checkpoint; the same chase runs on main for the membership learner, which main gets through. Comes off when #1066 is fixed

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/server/v3/embed"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/rafthttp"
@@ -22,8 +24,9 @@ import (
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/djosh34/tigerstore/internal/core"
+	"github.com/djosh34/tigerstore/internal/peer"
 	"github.com/djosh34/tigerstore/internal/testcert"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // parseArgs parses a command line as run does.
@@ -31,6 +34,42 @@ func parseArgs(t *testing.T, args ...string) (*config, error) {
 	t.Helper()
 	c := newConfig(io.Discard)
 	return c, c.parse(args, io.Discard)
+}
+
+// --unsafe-no-fsync reaches wl, which honours it, as etcd does; it is
+// off by default (#1108).
+func TestUnsafeNoFsyncReachesWL(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--unsafe-no-fsync"}, true}} {
+		c, err := parseArgs(t, tc.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, nil, 0, 0, 0).UnsafeNoFsync; got != tc.want {
+			t.Errorf("%v: wl's UnsafeNoFsync %v; want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
+// --memory-mlock reaches wl, whose store's slab keeps the fixed 48 GiB
+// on a locked node (#778, #1118): dropped, a locked node mapped a slab
+// doubled from its budget, which the limit on locked memory counts whole
+// (#1121's review).
+func TestMemoryMlockReachesWL(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{{nil, false}, {[]string{"--memory-mlock"}, true}} {
+		c, err := parseArgs(t, tc.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, nil, 0, 0, 0).MemoryMlock; got != tc.want {
+			t.Errorf("%v: wl's MemoryMlock %v; want %v", tc.args, got, tc.want)
+		}
+	}
 }
 
 func TestPeerCertAllowedFlags(t *testing.T) {
@@ -257,6 +296,24 @@ func TestTLSFlags(t *testing.T) {
 		"--peer-cert-file", f("node.pem"), "--peer-key-file", f("node-key.pem"), "--peer-trusted-ca-file", f("ca.pem"),
 		"--listen-peer-urls", "https://127.0.0.1:0",
 	}
+	// #1088: --trusted-ca-file verifies a client's certificate; only
+	// --client-cert-auth makes it name the client's user.
+	for _, flags := range []struct {
+		args []string
+		want bool
+	}{{certs, false}, {append(slices.Clone(certs), "--client-cert-auth"), true}} {
+		c, err := parseArgs(t, flags.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := clientTLS(&c.ec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := wlConfig(&c.ec, identity{}, peer.Config{}, cfg, 0, 0, 0).ClientCertAuth; got != flags.want || cfg.ClientAuth != tls.RequireAndVerifyClientCert {
+			t.Errorf("--client-cert-auth %v: wl's ClientCertAuth %v, client auth %v; want %v, verified", flags.want, got, cfg.ClientAuth, flags.want)
+		}
+	}
 	c, err := parseArgs(t, append(certs, "--cipher-suites", "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "--tls-max-version", "TLS1.2")...)
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +391,7 @@ func TestIdentityKeepsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := clusterIdentity(clusterSpec{members: ms, self: 1, token: "tok", key: "k"})
-	if err := saveIdentity(dir, want); err != nil {
+	if err := saveIdentity(dir, want, false); err != nil {
 		t.Fatal(err)
 	}
 	got, started, err := readIdentity(dir)
@@ -347,6 +404,49 @@ func TestIdentityKeepsMembers(t *testing.T) {
 	for i, m := range got.members {
 		if !proto.Equal(m, want.members[i]) {
 			t.Errorf("member %d: %v, want %v", i, m, want.members[i])
+		}
+	}
+}
+
+// A fresh member saves its identity with the node's --unsafe-no-fsync,
+// whether it bootstraps a new cluster or joins one, so it syncs neither
+// the file nor the directory when it is set (#1113's review: Astra 1,
+// Opus 1, and the re-check's join case).
+func TestANewMembersIdentityTakesUnsafeNoFsync(t *testing.T) {
+	saved, asked := wlSaveIdentity, askMembers
+	t.Cleanup(func() { wlSaveIdentity, askMembers = saved, asked })
+	ms, err := parseCluster("a=https://h1:2380,b=https://h2:2380")
+	if err != nil {
+		t.Fatal(err)
+	}
+	askMembers = func(context.Context, peer.Config, []string) ([]*pb.Member, uint64, error) {
+		return []*pb.Member{{ID: 1, Name: "a", PeerURLs: []string{"https://h1:2380"}}, {ID: 2, Name: "b", PeerURLs: []string{"https://h2:2380"}}}, 7, nil
+	}
+	for _, state := range []string{"new", "existing"} {
+		for _, flag := range []bool{false, true} {
+			args := []string{"--data-dir", t.TempDir(), "--initial-cluster-state", state}
+			if flag {
+				args = append(args, "--unsafe-no-fsync")
+			}
+			c, err := parseArgs(t, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []bool
+			wlSaveIdentity = func(sys wl.Sys, dataDir string, id wl.Identity, unsafeNoFsync bool) error {
+				got = append(got, unsafeNoFsync)
+				return saved(sys, dataDir, id, unsafeNoFsync)
+			}
+			id, err := newIdentity(&c.ec, clusterSpec{members: ms, self: 1, token: "tok", key: "k"}, peer.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id.first != (state == "new") {
+				t.Fatalf("--initial-cluster-state %s: the identity's first %v", state, id.first)
+			}
+			if len(got) != 1 || got[0] != flag {
+				t.Errorf("--initial-cluster-state %s, --unsafe-no-fsync %v: the identity was saved with %v; want once, with %v", state, flag, got, flag)
+			}
 		}
 	}
 }
@@ -365,7 +465,7 @@ func TestJoinComesFromIdentity(t *testing.T) {
 	joiner := identity{id: 9, cluster: first.cluster, members: first.members}
 	for name, want := range map[string]identity{"first member": first, "joiner": joiner} {
 		dir := t.TempDir()
-		if err := saveIdentity(dir, want); err != nil {
+		if err := saveIdentity(dir, want, false); err != nil {
 			t.Fatal(err)
 		}
 		got, _, err := readIdentity(dir)
@@ -379,15 +479,14 @@ func TestJoinComesFromIdentity(t *testing.T) {
 	}
 }
 
-// TestMaxRequestBytesCeiling checks that a --max-request-bytes whose
-// requests would not fit in a peer frame and a log record with their
-// encoding is refused, on the command line and in a configuration file,
-// and that the ceiling itself is taken.
+// TestMaxRequestBytesCeiling checks that a --max-request-bytes above what
+// wl takes, etcd's default, is refused, on the command line and in a
+// configuration file, and that the default itself is taken (#947).
 func TestMaxRequestBytesCeiling(t *testing.T) {
-	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(core.MaxRequestBytesCeiling)); err != nil {
+	if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(wl.MaxRequestBytes)); err != nil {
 		t.Fatalf("--max-request-bytes at the ceiling: %v", err)
 	}
-	for _, n := range []int{core.MaxRequestBytesCeiling + 1, 64 << 20} {
+	for _, n := range []int{wl.MaxRequestBytes + 1, 64 << 20} {
 		if _, err := parseArgs(t, "--max-request-bytes", strconv.Itoa(n)); !errors.Is(err, errMaxRequestBytes) {
 			t.Errorf("--max-request-bytes %d: %v", n, err)
 		}
@@ -398,6 +497,30 @@ func TestMaxRequestBytesCeiling(t *testing.T) {
 	}
 	if _, err := parseArgs(t, "--config-file", path); !errors.Is(err, errMaxRequestBytes) {
 		t.Errorf("max-request-bytes in a configuration file: %v", err)
+	}
+}
+
+// TestMaxTxnOpsCeiling is #968's review: --max-txn-ops above 1024 is
+// refused at start, from the command line or a configuration file, as a
+// Txn of more operations costs the loop time and memory that its paths
+// are not bounded for yet (#1083's place on the pile). At it, the node
+// starts; a value past what a signed int holds is refused, not taken
+// negative.
+func TestMaxTxnOpsCeiling(t *testing.T) {
+	if _, err := parseArgs(t, "--max-txn-ops", strconv.Itoa(wl.MaxTxnOpsCeiling)); err != nil {
+		t.Fatalf("--max-txn-ops at the ceiling: %v", err)
+	}
+	for _, n := range []string{strconv.Itoa(wl.MaxTxnOpsCeiling + 1), "10000", "18446744073709551615"} {
+		if _, err := parseArgs(t, "--max-txn-ops", n); !errors.Is(err, errMaxTxnOps) {
+			t.Errorf("--max-txn-ops %s: %v", n, err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "etcd.yaml")
+	if err := os.WriteFile(path, []byte("max-txn-ops: 2048\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseArgs(t, "--config-file", path); !errors.Is(err, errMaxTxnOps) {
+		t.Errorf("max-txn-ops in a configuration file: %v", err)
 	}
 }
 

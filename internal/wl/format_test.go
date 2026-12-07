@@ -27,7 +27,7 @@ func gateNode(t *testing.T) *node {
 // epoch, at index.
 func announce(t *testing.T, n *node, index, id uint64, format uint8, run, epoch uint64) error {
 	t.Helper()
-	return n.applyMemberAttrs(appendAnnouncement(nil, &member{id: id, format: format, run: run}, epoch), index)
+	return n.applyMemberAttrs(appendAnnouncement(&member{id: id, format: format, run: run}, epoch), index)
 }
 
 // supportAndConfirm has every member announce this binary's newest

@@ -17,6 +17,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/djosh34/tigerstore/internal/core"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // The command line is etcd v3.7.2's (server/etcdmain/config.go): every
@@ -55,9 +56,12 @@ var errRetiredKey = errors.New("a configuration file sets a key tigerstore no lo
 var retiredKeys = []string{"unsafe-window-bytes", "unsafe-checkpoint-bytes"}
 
 // errMaxRequestBytes refuses a --max-request-bytes above
-// core.MaxRequestBytesCeiling: a request that large would not fit, with
-// its encoding, in one of tigerstore's peer frames and log records.
+// wl.MaxRequestBytes, etcd's default: wl's buffers, batches, peer frames
+// and checkpoints are sized for requests of that size at most (#947).
 var errMaxRequestBytes = errors.New("--max-request-bytes is too large")
+
+// errMaxTxnOps refuses a --max-txn-ops above wl.MaxTxnOpsCeiling.
+var errMaxTxnOps = errors.New("--max-txn-ops is too large")
 
 // config is a command line's configuration.
 type config struct {
@@ -103,6 +107,7 @@ func newConfig(stderr io.Writer) *config {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, usage) } //nolint:errcheck // usage goes to the terminal
 	c.ec.AddFlags(fs)
+	fs.Lookup("memory-mlock").Usage = "Enable to lock the node's pages in memory, each as it is first touched. The limit on locked memory (ulimit -l) must cover the process's whole size, every reservation it maps, about 69 GiB at a 3 GiB budget, or the node needs CAP_IPC_LOCK; a locked node's slab keeps 48 GiB, so at most 24 GiB of records stay in memory, whatever --memory-budget-bytes"
 	c.defaultCluster = c.ec.InitialCluster
 	fs.StringVar(&c.configFile, "config-file", "", "Path to the server configuration file. Note that if a configuration file is provided, other command line flags and environment variables will be ignored.")
 	fs.Var(c.fallback, "discovery-fallback", fmt.Sprintf("Valid values include %q", c.fallback.Valids()))
@@ -113,9 +118,9 @@ func newConfig(stderr io.Writer) *config {
 		fs.Var(&flags.IgnoredFlag{Name: name}, name, "")
 	}
 	fs.Int64Var(&c.own.DiskBudget, "disk-budget-bytes", 0, "bytes the data directory may take: the log's ring, formatted when the directory is made, takes half, and the rest is left to the checkpoints; at least 1 GiB, a ring of eight 64 MiB segments (0 means no budget: the ring is the quota's size, at least 512 MiB). A ring the disk's free space cannot hold is refused at start")
-	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 137 MiB for three members, more for more; a member add checks the budget of the node asked alone, so give every member the same")
+	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 161 MiB for a start of three members, more for more; a member add checks the budget of the node asked alone, so give every member the same; past 24 GiB the store's slab reserves twice the budget, at most 64 TiB, so that its records may take what the budget leaves them, only where the address-space (ulimit -v) and data-size (ulimit -d) limits are known unlimited, vm.overcommit_memory reads 0 or 1, and --memory-mlock is off: otherwise it keeps 48 GiB and at most 24 GiB of records")
 	fs.Int64Var(&c.own.UnsafeSegment, "unsafe-segment-bytes", 0, "for tests only: the bytes of a segment of the log, a multiple of 4 KiB, which a data directory keeps from when it is made (0 means 64 MiB)")
-	fs.Int64Var(&c.own.UnsafeLogRing, "unsafe-log-ring-bytes", 0, "for tests only: bytes of the log's ring, formatted when the data directory is made; the node checkpoints at least every quarter of it, and takes requests of at most half of it, so give every member the same (0 means half the disk budget, else the quota)")
+	fs.Int64Var(&c.own.UnsafeLogRing, "unsafe-log-ring-bytes", 0, "for tests only: bytes of the log's ring, formatted when the data directory is made; the node checkpoints at least every quarter of it, and refuses to start on one too small for --max-request-bytes: the ring must hold two requests at the limit with their framing, a segment and a follower's margin, and the refusal names the largest limit it takes; give every member the same --max-request-bytes (0 means half the disk budget, else the quota)")
 	return c
 }
 
@@ -172,9 +177,11 @@ func (c *config) parse(args []string, stdout io.Writer) error {
 	} else {
 		err = c.fromCmdLine()
 	}
-	if err == nil && c.ec.MaxRequestBytes > core.MaxRequestBytesCeiling {
-		err = fmt.Errorf("%w: %d bytes; tigerstore carries a write in one peer frame and one log record of at most 64 MiB, "+
-			"which leaves room for requests of up to %d bytes", errMaxRequestBytes, c.ec.MaxRequestBytes, core.MaxRequestBytesCeiling)
+	if err == nil && c.ec.MaxRequestBytes > wl.MaxRequestBytes {
+		err = fmt.Errorf("%w: %d bytes; tigerstore takes requests of up to %d bytes, etcd's default", errMaxRequestBytes, c.ec.MaxRequestBytes, wl.MaxRequestBytes)
+	}
+	if err == nil && c.ec.MaxTxnOps > wl.MaxTxnOpsCeiling {
+		err = fmt.Errorf("%w: %d operations; tigerstore takes Txns of up to %d operations", errMaxTxnOps, c.ec.MaxTxnOps, wl.MaxTxnOpsCeiling)
 	}
 	c.ec.V2Deprecation = cconfig.V2DeprDefault
 	if c.ec.WarningUnaryRequestDuration == 0 {

@@ -234,7 +234,28 @@ func (f *file) ReadAll() (b []byte, err error) {
 	return b, err
 }
 
+// Size is the file's length, a disk call as ReadAll is, which reads no
+// sector (simfs.Handle.Size).
+func (f *file) Size() (n int64, err error) {
+	err = f.d.call(simfs.OpRead, f.name, func() (err error) {
+		if s, ok := f.f.(interface{ Size() (int64, error) }); ok {
+			n, err = s.Size()
+			return err
+		}
+		b, err := f.f.ReadAll()
+		n = int64(len(b))
+		return err
+	})
+	return n, err
+}
+
 func (f *file) ReadAt(p []byte, off int64) (n int, err error) {
+	if w := f.d.s.slowReads.Load(); w != nil && w.n == f.d.p.n && isSegment(f.name) {
+		// A test's slow disk: the read waits, off the lock, until the test
+		// lets it go (slowReads).
+		w.held.Add(1)
+		<-w.release
+	}
 	err = f.d.call(simfs.OpRead, f.name, func() (err error) {
 		n, err = f.f.ReadAt(p, off)
 		return err

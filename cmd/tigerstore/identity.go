@@ -60,7 +60,7 @@ func newIdentity(ec *embed.Config, cluster clusterSpec, pcfg peer.Config) (ident
 	}
 	if ec.IsNewCluster() {
 		id := clusterIdentity(cluster)
-		return id, saveIdentity(ec.Dir, id)
+		return id, saveIdentity(ec.Dir, id, ec.UnsafeNoFsync)
 	}
 	self := cluster.members[cluster.self]
 	var addrs []string
@@ -78,7 +78,7 @@ func newIdentity(ec *embed.Config, cluster clusterSpec, pcfg peer.Config) (ident
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), joinTimeout)
 	defer cancel()
-	ms, clusterID, err := remoteMembers(ctx, pcfg, addrs)
+	ms, clusterID, err := askMembers(ctx, pcfg, addrs)
 	if err != nil {
 		return identity{}, err
 	}
@@ -100,7 +100,7 @@ func newIdentity(ec *embed.Config, cluster clusterSpec, pcfg peer.Config) (ident
 			return id, fmt.Errorf("the cluster's member %q: %w", m.Name, err)
 		}
 	}
-	return id, saveIdentity(ec.Dir, id)
+	return id, saveIdentity(ec.Dir, id, ec.UnsafeNoFsync)
 }
 
 // clusterIdentity is the identity of the node cluster.self of a new
@@ -111,14 +111,21 @@ func clusterIdentity(cluster clusterSpec) identity {
 	return identity{id: cluster.members[cluster.self].id, cluster: h.Sum64(), members: initialMembers(cluster.members), first: true}
 }
 
-// saveIdentity writes the identity file durably (wl.SaveIdentity).
-func saveIdentity(dataDir string, id identity) error {
+// saveIdentity writes the identity file durably (wl.SaveIdentity), or,
+// with unsafeNoFsync, the node's --unsafe-no-fsync, without syncs (#1108).
+func saveIdentity(dataDir string, id identity, unsafeNoFsync bool) error {
 	w := wl.Identity{ID: id.id, Cluster: id.cluster, First: id.first}
 	for _, m := range id.members {
 		w.Members = append(w.Members, wl.Member{ID: m.ID, Name: m.Name, PeerURLs: m.PeerURLs})
 	}
-	return wl.SaveIdentity(nil, dataDir, w)
+	return wlSaveIdentity(nil, dataDir, w, unsafeNoFsync)
 }
+
+// wlSaveIdentity is wl.SaveIdentity, which a test watches.
+var wlSaveIdentity = wl.SaveIdentity
+
+// askMembers is remoteMembers, which a test answers for a joiner.
+var askMembers = remoteMembers
 
 // initialMembers are the members of --initial-cluster with the Raft IDs
 // of their places.

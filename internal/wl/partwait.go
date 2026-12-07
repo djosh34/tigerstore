@@ -66,7 +66,7 @@ func (c *client) waitsForRoom(n *node, s *stream, p []byte) bool {
 		// It waited requestTimeout: the part is refused (client.data).
 		return false
 	}
-	grow := partTail(s.buf, p) - s.counted
+	grow := partTail(s.buf, p, n.msgLimit()) - s.counted
 	if grow <= 0 || c.partial+grow > n.connIn || n.roomFor(c, grow) {
 		return false
 	}
@@ -80,8 +80,8 @@ func (c *client) waitsForRoom(n *node, s *stream, p []byte) bool {
 
 // partTail is what of a stream's buffer a and DATA b stays in the buffer
 // once the whole gRPC messages in them are taken (client.data): none for
-// a message past the limit, which is refused.
-func partTail(a, b []byte) int64 {
+// a message past limit (msgLimit), which is refused at once.
+func partTail(a, b []byte, limit int) int64 {
 	at := func(i int) byte {
 		if i < len(a) {
 			return a[i]
@@ -91,7 +91,7 @@ func partTail(a, b []byte) int64 {
 	total, off := len(a)+len(b), 0
 	for total-off >= 5 {
 		l := int(at(off+1))<<24 | int(at(off+2))<<16 | int(at(off+3))<<8 | int(at(off+4))
-		if l > maxMsg {
+		if l > limit {
 			return 0
 		}
 		if total-off-5 < l {
