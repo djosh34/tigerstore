@@ -351,6 +351,34 @@ func TestAStartUnderADataLimitKeepsTheFixedSlab(t *testing.T) {
 	limitTest(t, "data", "TestAStartUnderADataLimitKeepsTheFixedSlab", limitChildRun)
 }
 
+// limitHost is why this host refuses a limit child's mappings before the
+// limit the child takes, "" for none: a limit inherited that the child
+// does not set itself, the address-space limit for the data child, which
+// the node also names first (#1121's narrow check), and the data-size
+// limit for the others, or strict overcommit, which counts every mapping
+// against the commit limit, MAP_NORESERVE or not. Under either, a child
+// failed later at a mapping refused, its message naming its own limit or
+// none: a node that served no read for 30 s, or a store refused its slab
+// where the test refuses its history (#1125). Each is read through the
+// node's own seams (slabLimit).
+func limitHost(limit string) string {
+	read, name := readDataLimit, "a data-size limit (RLIMIT_DATA, ulimit -d)"
+	if limit == "data" {
+		read, name = readAddressLimit, "an address-space limit (RLIMIT_AS, ulimit -v)"
+	}
+	l, err := read()
+	switch {
+	case err != nil:
+		return fmt.Sprintf("the %s limit's child cannot read %s: %v", limit, name, err)
+	case l.Cur != unix.RLIM_INFINITY:
+		return fmt.Sprintf("the %s limit's child inherits %s of %d MiB, which refuses the store's mappings before the limit the test sets: the test needs none", limit, name, l.Cur>>20)
+	}
+	if b, err := readOvercommit(); err == nil && strings.TrimSpace(string(b)) == "2" {
+		return fmt.Sprintf("the %s limit's child runs under strict overcommit (vm.overcommit_memory=2), which refuses the store's mappings before the limit the test sets: the test needs heuristic or always overcommit (0 or 1)", limit)
+	}
+	return ""
+}
+
 // limitTest runs test's child, which takes limit in child, and fails t
 // unless it ran, logged a line that contains limit and " limit: ", and
 // passed.
@@ -360,6 +388,9 @@ func limitTest(t *testing.T, limit, test string, child func(*testing.T, string))
 		t.Skip("the race detector's shadow memory takes terabytes of address space, past any such limit")
 	}
 	if os.Getenv(limitChild) == limit {
+		if why := limitHost(limit); why != "" {
+			t.Fatal(why)
+		}
 		child(t, limit)
 		return
 	}
@@ -405,18 +436,6 @@ func limitChildRun(t *testing.T, limit string) {
 	resource, field, reason := unix.RLIMIT_AS, "VmSize", "an address-space limit (RLIMIT_AS, ulimit -v)"
 	if limit == "data" {
 		resource, field, reason = unix.RLIMIT_DATA, "VmData", "a data-size limit (RLIMIT_DATA, ulimit -d)"
-	}
-	// The address-space limit is read first, and names its own reason: an
-	// inherited one fails the data child here, and says so (#1121's narrow
-	// check).
-	if limit == "data" {
-		var as unix.Rlimit
-		if err := unix.Getrlimit(unix.RLIMIT_AS, &as); err != nil {
-			t.Fatal(err)
-		}
-		if as.Cur != unix.RLIM_INFINITY {
-			t.Fatalf("the data limit's child inherits an address-space limit of %d MiB, which the node names first: the test needs none", as.Cur>>20)
-		}
 	}
 	size := procStatus(t, field)
 	var lim unix.Rlimit
@@ -471,5 +490,42 @@ func limitChildRun(t *testing.T, limit string) {
 		t.Errorf("a store of a 1 TiB budget mapped its 2 TiB slab under the %s limit", limit)
 	} else if want := "store: a slab of 2097152 MiB, twice the budget: "; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("a refused doubled slab failed with %q, want it to start %q", err, want)
+	}
+}
+
+// A limit child fails first, naming why, on a host that would refuse the
+// store's mappings before the limit it sets: a data-size limit inherited
+// by the address and store children, an address-space limit inherited by
+// the data child, or strict overcommit for any. The limit a child sets
+// itself, inherited, is no reason: it replaces it (#1125). Through the
+// seams, as strict overcommit takes root to set.
+func TestALimitChildNamesWhatTheHostLimits(t *testing.T) {
+	al, dl, oc := readAddressLimit, readDataLimit, readOvercommit
+	t.Cleanup(func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc })
+	unlimited := unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}
+	limited := unix.Rlimit{Cur: 60 << 30, Max: unix.RLIM_INFINITY}
+	for _, c := range []struct {
+		limit      string
+		as, data   unix.Rlimit
+		overcommit string
+		want       string // "" for none
+	}{
+		{"address", unlimited, unlimited, "0\n", ""},
+		{"address", limited, unlimited, "1\n", ""},
+		{"address", unlimited, limited, "0\n", "the address limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB"},
+		{"store", unlimited, limited, "0\n", "the store limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB"},
+		{"data", unlimited, limited, "0\n", ""},
+		{"data", limited, unlimited, "0\n", "the data limit's child inherits an address-space limit (RLIMIT_AS, ulimit -v) of 61440 MiB"},
+		{"address", unlimited, unlimited, "2\n", "the address limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
+		{"data", unlimited, unlimited, "2\n", "the data limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
+		{"store", unlimited, unlimited, "2\n", "the store limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
+	} {
+		readAddressLimit = func() (unix.Rlimit, error) { return c.as, nil }
+		readDataLimit = func() (unix.Rlimit, error) { return c.data, nil }
+		readOvercommit = func() ([]byte, error) { return []byte(c.overcommit), nil }
+		got := limitHost(c.limit)
+		if c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
+			t.Errorf("%s child, AS %d, data %d, overcommit %q: %q, want it to start %q", c.limit, c.as.Cur, c.data.Cur, c.overcommit, got, c.want)
+		}
 	}
 }
