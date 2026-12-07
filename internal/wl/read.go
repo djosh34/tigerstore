@@ -222,6 +222,26 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		n.replyError(c, s.id, codeOutOfRange, msgFuture)
 		return
 	}
+	if r.sortsOther() && r.sortTarget != sortByValue && len(r.end) > 0 && !r.countOnly {
+		// A sort past its room is refused from its keys' states, before
+		// any value is read (#980's review). It is the range planBig
+		// refuses: its records pass oneShot at every budget, so it always
+		// goes in pieces, where planBig refused it only after reading
+		// (TestASortPastItsRoomGoesInPieces).
+		end := r.end
+		if len(end) == 1 && end[0] == 0 {
+			end = nil
+		}
+		rev := st.rev
+		if r.rev > 0 {
+			rev = r.rev
+		}
+		if _, full := n.sortHeld(r, end, rev); full {
+			n.gs.rangesN++
+			n.refuseSortFull(c, s)
+			return
+		}
+	}
 	st.noWait = true
 	kvs, count, more, err := n.rangeKVs(r, n.kvs[:0], n.oneShot())
 	st.noWait = false

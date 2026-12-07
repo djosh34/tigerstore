@@ -227,6 +227,9 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 	}
 	keys := n.selKeys[:0]
 	if int64(cap(keys)) < held {
+		// The scratch it outgrows goes first, not held beside the new
+		// one (#980's review).
+		n.selKeys = nil
 		keys = make([]sortedKey, 0, held)
 	}
 	defer func() {
@@ -294,6 +297,32 @@ func (n *node) selRoom() int64 {
 		return 0
 	}
 	return n.sizes.clientPool + n.sizes.reserve()
+}
+
+// sortHeld counts the candidates the sort of range r, up to end, holds
+// at revision rev, from their states alone: the keys it reads whose
+// states pass its filters. It reports full, and stops counting, once
+// they pass selRoom.
+func (n *node) sortHeld(r *rangeReq, end []byte, rev int64) (held int64, full bool) {
+	st, room := n.st, n.selRoom()
+	var taken int64
+	read := r.readLimit()
+	st.tree.scan(r.key, end, func(id uint32) bool {
+		ks, ok := st.stateAt(id, rev)
+		if !ok {
+			return true
+		}
+		if taken >= read {
+			return false
+		}
+		taken++
+		if r.passes(&ks) {
+			held++
+			full = room > 0 && held*selKeySize > room
+		}
+		return !full
+	})
+	return held, full
 }
 
 // refuseSortFull refuses the reply of stream s, whose range sorted
