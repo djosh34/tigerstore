@@ -160,8 +160,12 @@ type node struct {
 	// the values fetches read (fetch.go).
 	awayReads []awayRead
 	fetching  map[int64]bool
-	// bigs are the range replies sent in pieces (bigrange.go).
-	bigs []*bigRange
+	// bigs are the range replies sent in pieces (bigrange.go);
+	// sortBytes, what the planned sorted ones hold of selRoom, counted as
+	// each plans and ends, not from bigs, which pumpBig moves (#1021's
+	// review).
+	bigs      []*bigRange
+	sortBytes int64
 	// selKeys is txnRange's scratch (replysize.go).
 	selKeys []sortedKey
 	// testTxnScanned, set only by tests and nil otherwise, is called for

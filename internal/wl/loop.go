@@ -256,6 +256,9 @@ func run(ctx context.Context, cfg Config) error {
 	// some 15 GiB of address space and more, its rings and its log's
 	// stage (#1124). A test reads the node's store first.
 	defer func() {
+		// The large replies still under way end with the node: what they
+		// hold goes, sortBytes back to 0 (#1021's review).
+		n.endBigs()
 		if f := testBeforeRelease; f != nil {
 			f(cfg.DataDir, n)
 		}

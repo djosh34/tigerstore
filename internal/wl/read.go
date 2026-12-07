@@ -241,9 +241,9 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 			rev = r.rev
 		}
 		if room := n.selRoom(); room > 0 {
-			if _, full := n.sortHeld(r, end, rev, room); full {
+			if _, full := n.sortHeld(r, end, rev, room, true); full {
 				n.gs.rangesN++
-				n.refuseSortFull(c, s)
+				n.refuseSortFull(c, s, room)
 				return
 			}
 		}
