@@ -3,12 +3,19 @@
 package wl
 
 import (
+	"errors"
+	"net"
 	"os"
+	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	pb "go.etcd.io/raft/v3/raftpb"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	etcdmetrics "github.com/djosh34/tigerstore/internal/metrics"
 
@@ -53,20 +60,40 @@ func openFDs(t *testing.T) int {
 
 // A log whose opening fails at its second eventfd closes its first.
 // Before, it left it open (#1124). A child takes a descriptor limit that
-// refuses the second, which applies to the whole process; the race build
-// is its only skip (limitTest). A failure past the stage is
-// TestALogThatFailsInItsReopenLeavesNothing's: an address-space limit
-// cannot refuse the 32 MiB stage and leave the runtime room, as its heap
-// grows by 64 MiB arenas (the coverage job's child ran out of memory in
-// the scan, #1132).
+// refuses the second, which applies to the whole process. A descriptor
+// limit needs neither the memory limits' check of the host (limitHost)
+// nor their skip of the race build (#1132's re-check). A failure past the
+// stage is TestALogThatFailsInItsReopenLeavesNothing's: an address-space
+// limit cannot refuse the 32 MiB stage and leave the runtime room, as its
+// heap grows by 64 MiB arenas (the coverage job's child ran out of memory
+// in the scan, #1132).
 func TestALogThatFailsToOpenLeavesNothing(t *testing.T) {
-	limitTest(t, "wal", "TestALogThatFailsToOpenLeavesNothing", failedWALChild)
+	if os.Getenv(fdLimitChild) != "" {
+		failedWALChild(t)
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestALogThatFailsToOpenLeavesNothing$", "-test.v")
+	cmd.Env = append(os.Environ(), fdLimitChild+"=1")
+	out, err := cmd.CombinedOutput()
+	ran := false
+	for l := range strings.SplitSeq(string(out), "\n") {
+		if strings.Contains(l, "descriptor limit: ") {
+			t.Log(strings.TrimSpace(l))
+			ran = true
+		}
+	}
+	if err != nil || !ran {
+		t.Fatalf("the child under the descriptor limit (ran %v): %v\n%s", ran, err, out)
+	}
 }
+
+// fdLimitChild names TestALogThatFailsToOpenLeavesNothing's child.
+const fdLimitChild = "TIGERSTORE_FD_LIMIT_CHILD"
 
 // failedWALChild opens a log under a descriptor limit that refuses its
 // second eventfd, and checks that the failed open leaves the process's
 // descriptors as they were.
-func failedWALChild(t *testing.T, limit string) {
+func failedWALChild(t *testing.T) {
 	dir := t.TempDir()
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &lim); err != nil {
@@ -86,8 +113,8 @@ func failedWALChild(t *testing.T, limit string) {
 		t.Fatal("the log opened under the limit")
 	}
 	after := openFDs(t)
-	t.Logf("%s limit: its second eventfd refused (%v): %d descriptors left", limit, err, after-fds)
-	if after != fds {
+	t.Logf("descriptor limit: its second eventfd refused (%v): %d descriptors left", err, after-fds)
+	if after > fds {
 		t.Errorf("a failed open left %d descriptors open", after-fds)
 	}
 }
@@ -215,6 +242,12 @@ func TestALogThatFailsInItsReopenLeavesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(seg, 0o600) })
+	// Root, or a process with CAP_DAC_OVERRIDE, opens it for writes all
+	// the same: the test fails first, and says so (#1132's re-check).
+	if f, err := os.OpenFile(seg, os.O_WRONLY, 0); err == nil {
+		_ = f.Close()
+		t.Fatal("a write open of the read-only segment went through: the test needs a user that file permissions bind, not root or one with CAP_DAC_OVERRIDE")
+	}
 	stage := int(maxStage())
 	const opens = 32
 	runtime.GC()
@@ -226,12 +259,17 @@ func TestALogThatFailsInItsReopenLeavesNothing(t *testing.T) {
 			w.close()
 			t.Fatalf("open %d: the log opened with its segment read-only", i+1)
 		}
+		// Refused at reopen's write open of the segment, past the stage,
+		// and not before it.
+		if !errors.Is(err, unix.EACCES) {
+			t.Fatalf("open %d failed with %v, want the segment's write open refused (EACCES)", i+1, err)
+		}
 		last = err
 		runtime.GC()
 	}
 	after, sizeAfter := openFDs(t), procStatus(t, "VmSize")
 	t.Logf("%d opens failed (the last: %v): %d descriptors and %d MiB left", opens, last, after-fds, (int64(sizeAfter)-int64(size))>>20)
-	if after != fds {
+	if after > fds {
 		t.Errorf("%d failed opens left %d descriptors open", opens, after-fds)
 	}
 	if sizeAfter > size+512<<20 {
@@ -245,7 +283,10 @@ func TestALogThatFailsInItsReopenLeavesNothing(t *testing.T) {
 // with a metrics set that cannot take its collector, as
 // TestAStartThatFailsStopsWhatItStarted does: the start fails at its
 // metrics, past every mapping and the loop's epoll and handoff
-// descriptors.
+// descriptors. The listeners the harness binds and hands the start stay
+// its own when the start fails (run closes them once it runs,
+// loop.shut): the test closes them, and counts every descriptor (#1132's
+// re-check).
 func TestAFailedStartLeavesNothingMapped(t *testing.T) {
 	taken, err := etcdmetrics.New(nil)
 	if err != nil {
@@ -255,51 +296,42 @@ func TestAFailedStartLeavesNothingMapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail := false
+	var handed []net.Listener
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
 		tc.config = func(c *Config) {
 			if fail {
 				c.Metrics = taken
+				handed = slices.Concat(c.ClientListeners, c.PeerListeners)
 			}
 		}
 	})
 	_ = tc.client(t).Close()
 	tc.stopNode(t, 0)
-	// The listeners the harness binds and hands the start stay its own
-	// when the start fails (run closes them once it runs, loop.shut):
-	// sockets are left out of the count.
-	vm, fds := procStatus(t, "VmSize"), openFilesBut(t, "socket:")
+	vm, fds := procStatus(t, "VmSize"), openFDs(t)
 	fail = true
 	tc.startNode(t, 0)
-	err = <-tc.stopped[0]
+	select {
+	case err = <-tc.stopped[0]:
+	case <-time.After(time.Minute):
+		tc.cancels[0]()
+		err = <-tc.stopped[0]
+		t.Fatalf("node 1's start with a metrics set that cannot take its collector ran a minute, until stopped: %v", err)
+	}
 	tc.cancels[0]()
 	tc.cancels[0] = nil
-	if err == nil {
-		t.Fatal("node 1 started with a metrics set that cannot take its collector")
+	// At its metrics, past every mapping: an earlier failure tests less.
+	if !errors.As(err, new(prometheus.AlreadyRegisteredError)) {
+		t.Fatalf("node 1's start failed with %v, want its collector refused (AlreadyRegisteredError)", err)
 	}
-	vmAfter, fdsAfter := procStatus(t, "VmSize"), openFilesBut(t, "socket:")
-	t.Logf("a start failed (%v): the process grew %d MiB, %d descriptors but sockets", err, (int64(vmAfter)-int64(vm))>>20, fdsAfter-fds)
+	for _, ln := range handed {
+		_ = ln.Close()
+	}
+	vmAfter, fdsAfter := procStatus(t, "VmSize"), openFDs(t)
+	t.Logf("a start failed (%v): the process grew %d MiB, %d descriptors (its %d listeners closed)", err, (int64(vmAfter)-int64(vm))>>20, fdsAfter-fds, len(handed))
 	if vmAfter > vm+1<<30 {
 		t.Errorf("a failed start left the process %d MiB larger", (vmAfter-vm)>>20)
 	}
 	if fdsAfter > fds {
 		t.Errorf("a failed start left %d descriptors open", fdsAfter-fds)
 	}
-}
-
-// openFilesBut is how many descriptors the process holds open, but those
-// whose target starts with but.
-func openFilesBut(t *testing.T, but string) int {
-	t.Helper()
-	ents, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, e := range ents {
-		to, err := os.Readlink("/proc/self/fd/" + e.Name())
-		if err == nil && !strings.HasPrefix(to, but) {
-			n++
-		}
-	}
-	return n
 }
