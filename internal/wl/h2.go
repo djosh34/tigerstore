@@ -1259,6 +1259,7 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 		// the client buffers stayed full for requestTimeout while the
 		// part waited for room (partwait.go): this one is refused, as
 		// etcd refuses too many requests, and the rest of it dropped.
+		n.toldBusy(busyBuffer, s.kind, nil)
 		n.reject(c, s, errTooManyRequests)
 		return nil
 	}

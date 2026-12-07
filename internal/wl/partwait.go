@@ -144,6 +144,7 @@ func (l *loop) endTurn() {
 	if late {
 		c.eachStream(func(s *stream) {
 			if s.counted > 0 {
+				n.toldBusy(busyBuffer, s.kind, nil)
 				n.reject(c, s, errTooManyRequests)
 			}
 		})

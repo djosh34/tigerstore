@@ -134,11 +134,14 @@ func (n *node) refused(f []byte) {
 	}
 	for i, h := range b.handles {
 		if c, s := n.clientOf(h); c != nil {
-			err := errTooManyRequests
+			err, busy := errTooManyRequests, true
 			if i < len(b.flags) {
 				if e := n.alarmErr(b.flags[i]); e != nil {
-					err = e
+					err, busy = e, false
 				}
+			}
+			if f := testBusy.Load(); f != nil && busy {
+				(*f)(n, busyForward, i < len(b.flags) && n.alarmErr(b.flags[i]) != nil)
 			}
 			n.reject(c, s, err)
 		}

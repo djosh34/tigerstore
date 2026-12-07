@@ -519,6 +519,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 	if c.holdsTooMuch() && s.kind != kWatch {
 		// etcd refuses no watch message so; a watch's events wait as a
 		// slow watcher's do.
+		n.toldBusy(busyBuffer, s.kind, msg)
 		n.reject(c, s, errTooManyRequests)
 		return nil
 	}

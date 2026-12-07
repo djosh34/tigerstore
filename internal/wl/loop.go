@@ -167,6 +167,10 @@ var errStopped = errors.New("the node was stopped")
 // stop on a wake (TestACancelRightAfterTheLoopLookedWakesItAgain).
 var testAfterStopCheck atomic.Pointer[func(l *loop)]
 
+// testTurn, set only by tests and nil otherwise, runs on a loop at each
+// of its turns, right after its wait for events (slowLoops, #1138).
+var testTurn atomic.Pointer[func(l *loop)]
+
 // Run runs a node until it fails, or until ctx is done, when it returns
 // nil.
 func Run(ctx context.Context, cfg Config) error {
@@ -1248,6 +1252,9 @@ func (l *loop) run() error {
 		idle = k == 0
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			return err
+		}
+		if f := testTurn.Load(); f != nil {
+			(*f)(l)
 		}
 		n.now = time.Now()
 		n.st.newTurn()
