@@ -5,6 +5,7 @@ package wl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -351,30 +352,32 @@ func TestAStartUnderADataLimitKeepsTheFixedSlab(t *testing.T) {
 	limitTest(t, "data", "TestAStartUnderADataLimitKeepsTheFixedSlab", limitChildRun)
 }
 
-// limitHost is why this host refuses a limit child's mappings before the
-// limit the child takes, "" for none: a limit inherited that the child
-// does not set itself, the address-space limit for the data child, which
-// the node also names first (#1121's narrow check), and the data-size
-// limit for the others, or strict overcommit, which counts every mapping
-// against the commit limit, MAP_NORESERVE or not. Under either, a child
-// failed later at a mapping refused, its message naming its own limit or
-// none: a node that served no read for 30 s, or a store refused its slab
-// where the test refuses its history (#1125). Each is read through the
-// node's own seams (slabLimit).
+// limitHost is what this host has that a limit child needs it not to,
+// "" for none: a limit inherited that the child does not set itself, the
+// address-space limit for the data child, which the node names first
+// (#1121's narrow check), and the data-size limit for the others, or
+// strict overcommit, which counts every mapping against the commit limit,
+// MAP_NORESERVE or not. The only limit the store meets must be the one
+// the child sets. With either, a child failed later, its message naming
+// its own limit or none: a node that served no read for 30 s, or a store
+// refused its slab where the test refuses its history (#1125). Any such
+// limit fails, however large: what is large enough moves with the
+// store's mappings (#1128's review). Each is read through the node's own
+// seams (slabLimit).
 func limitHost(limit string) string {
-	read, name := readDataLimit, "a data-size limit (RLIMIT_DATA, ulimit -d)"
+	read, name, why := readDataLimit, "a data-size limit (RLIMIT_DATA, ulimit -d)", ""
 	if limit == "data" {
-		read, name = readAddressLimit, "an address-space limit (RLIMIT_AS, ulimit -v)"
+		read, name, why = readAddressLimit, "an address-space limit (RLIMIT_AS, ulimit -v)", ", which the node names first"
 	}
 	l, err := read()
 	switch {
 	case err != nil:
 		return fmt.Sprintf("the %s limit's child cannot read %s: %v", limit, name, err)
 	case l.Cur != unix.RLIM_INFINITY:
-		return fmt.Sprintf("the %s limit's child inherits %s of %d MiB, which refuses the store's mappings before the limit the test sets: the test needs none", limit, name, l.Cur>>20)
+		return fmt.Sprintf("the %s limit's child inherits %s of %d MiB%s: the test needs none, as the only limit the store meets must be the one it sets", limit, name, l.Cur>>20, why)
 	}
 	if b, err := readOvercommit(); err == nil && strings.TrimSpace(string(b)) == "2" {
-		return fmt.Sprintf("the %s limit's child runs under strict overcommit (vm.overcommit_memory=2), which refuses the store's mappings before the limit the test sets: the test needs heuristic or always overcommit (0 or 1)", limit)
+		return fmt.Sprintf("the %s limit's child runs under strict overcommit (vm.overcommit_memory=2): the test needs heuristic or always overcommit (0 or 1), as the only limit the store meets must be the one it sets", limit)
 	}
 	return ""
 }
@@ -504,25 +507,38 @@ func TestALimitChildNamesWhatTheHostLimits(t *testing.T) {
 	t.Cleanup(func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc })
 	unlimited := unix.Rlimit{Cur: unix.RLIM_INFINITY, Max: unix.RLIM_INFINITY}
 	limited := unix.Rlimit{Cur: 60 << 30, Max: unix.RLIM_INFINITY}
+	boom := errors.New("boom")
 	for _, c := range []struct {
-		limit      string
-		as, data   unix.Rlimit
-		overcommit string
-		want       string // "" for none
+		limit          string
+		as, data       unix.Rlimit
+		overcommit     string
+		asErr, dataErr error
+		ocErr          error
+		want           string // "" for none
 	}{
-		{"address", unlimited, unlimited, "0\n", ""},
-		{"address", limited, unlimited, "1\n", ""},
-		{"address", unlimited, limited, "0\n", "the address limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB"},
-		{"store", unlimited, limited, "0\n", "the store limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB"},
-		{"data", unlimited, limited, "0\n", ""},
-		{"data", limited, unlimited, "0\n", "the data limit's child inherits an address-space limit (RLIMIT_AS, ulimit -v) of 61440 MiB"},
-		{"address", unlimited, unlimited, "2\n", "the address limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
-		{"data", unlimited, unlimited, "2\n", "the data limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
-		{"store", unlimited, unlimited, "2\n", "the store limit's child runs under strict overcommit (vm.overcommit_memory=2)"},
+		{limit: "address", as: unlimited, data: unlimited, overcommit: "0\n"},
+		{limit: "address", as: limited, data: unlimited, overcommit: "1\n"},
+		{limit: "address", as: unlimited, data: limited, overcommit: "0\n", want: "the address limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB: the test needs none"},
+		{limit: "store", as: unlimited, data: limited, overcommit: "0\n", want: "the store limit's child inherits a data-size limit (RLIMIT_DATA, ulimit -d) of 61440 MiB: the test needs none"},
+		// The store child's own address-space check is in the child.
+		{limit: "store", as: limited, data: unlimited, overcommit: "0\n"},
+		{limit: "data", as: unlimited, data: limited, overcommit: "0\n"},
+		{limit: "data", as: limited, data: unlimited, overcommit: "0\n", want: "the data limit's child inherits an address-space limit (RLIMIT_AS, ulimit -v) of 61440 MiB, which the node names first: the test needs none"},
+		{limit: "address", as: unlimited, data: unlimited, overcommit: "2\n", want: "the address limit's child runs under strict overcommit (vm.overcommit_memory=2): the test needs heuristic or always overcommit"},
+		{limit: "data", as: unlimited, data: unlimited, overcommit: "2\n", want: "the data limit's child runs under strict overcommit (vm.overcommit_memory=2): the test needs heuristic or always overcommit"},
+		{limit: "store", as: unlimited, data: unlimited, overcommit: "2\n", want: "the store limit's child runs under strict overcommit (vm.overcommit_memory=2): the test needs heuristic or always overcommit"},
+		// The inherited limit is named before the overcommit mode.
+		{limit: "address", as: unlimited, data: limited, overcommit: "2\n", want: "the address limit's child inherits a data-size limit"},
+		// A limit that cannot be read is named; an overcommit mode that
+		// cannot be read is no reason, as it does not say the mappings
+		// are counted (#1128's review).
+		{limit: "address", as: unlimited, data: unlimited, dataErr: boom, overcommit: "0\n", want: "the address limit's child cannot read a data-size limit (RLIMIT_DATA, ulimit -d): boom"},
+		{limit: "data", as: unlimited, data: unlimited, asErr: boom, overcommit: "0\n", want: "the data limit's child cannot read an address-space limit (RLIMIT_AS, ulimit -v): boom"},
+		{limit: "store", as: unlimited, data: unlimited, ocErr: boom},
 	} {
-		readAddressLimit = func() (unix.Rlimit, error) { return c.as, nil }
-		readDataLimit = func() (unix.Rlimit, error) { return c.data, nil }
-		readOvercommit = func() ([]byte, error) { return []byte(c.overcommit), nil }
+		readAddressLimit = func() (unix.Rlimit, error) { return c.as, c.asErr }
+		readDataLimit = func() (unix.Rlimit, error) { return c.data, c.dataErr }
+		readOvercommit = func() ([]byte, error) { return []byte(c.overcommit), c.ocErr }
 		got := limitHost(c.limit)
 		if c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s child, AS %d, data %d, overcommit %q: %q, want it to start %q", c.limit, c.as.Cur, c.data.Cur, c.overcommit, got, c.want)
