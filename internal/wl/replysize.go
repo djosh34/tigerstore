@@ -206,6 +206,7 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		if !t.sized(size) {
 			return 0, false, nil
 		}
+		// matched is 0 counting only: the check says so outright.
 		if want := min(matched, limit); want > 0 && !r.countOnly {
 			got := int64(0)
 			scan(func(id uint32, _ *ckptState) bool {

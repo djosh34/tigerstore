@@ -2,6 +2,7 @@ package wl
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"runtime"
 	"testing"
@@ -187,7 +188,8 @@ func allocated(f func()) int64 {
 // A Txn's range that does not sort scans its keys once to size its
 // reply, and reads only what it returns after (#980's re-check): with a
 // limit, it stops once it read them, and counting only, it reads none.
-// Before, it scanned them all twice, where main scanned once.
+// Before, it scanned them all twice, where main scanned once. A value it
+// reads that fails its check fails the range (#980's L3 check).
 func TestATxnsUnsortedRangeScansItsKeysOnce(t *testing.T) {
 	st, l := newTestStore(t)
 	defer func() { _ = st.close() }()
@@ -207,11 +209,12 @@ func TestATxnsUnsortedRangeScansItsKeysOnce(t *testing.T) {
 		what    string
 		r       rangeReq
 		records int
-		most    int // keys visited
+		more    bool
+		visits  int // keys its scans visit
 	}{
-		{"limited", rangeReq{key: []byte("/k/"), end: []byte("/l"), limit: 1}, 1, keys + 1},
-		{"counting only", rangeReq{key: []byte("/k/"), end: []byte("/l"), countOnly: true}, 0, keys},
-		{"all", rangeReq{key: []byte("/k/"), end: []byte("/l")}, keys, 2 * keys},
+		{"limited", rangeReq{key: []byte("/k/"), end: []byte("/l"), limit: 1}, 1, true, keys + 1},
+		{"counting only", rangeReq{key: []byte("/k/"), end: []byte("/l"), countOnly: true}, 0, false, keys},
+		{"all", rangeReq{key: []byte("/k/"), end: []byte("/l")}, keys, false, 2 * keys},
 	} {
 		for _, hooked := range []bool{false, true} {
 			// A node as it runs, with no hook, answers the same.
@@ -222,13 +225,25 @@ func TestATxnsUnsortedRangeScansItsKeysOnce(t *testing.T) {
 				n.testTxnScanned = func() { visited++ }
 			}
 			tr := txnRun{reply: true}
-			count, _, err := n.txnRange(&tr, &c.r)
-			if err != nil || count != keys || len(tr.kvs) != c.records || tr.big {
-				t.Fatalf("%s, hooked %v: %d records, count %d, refused %v, %v; want %d, count %d", c.what, hooked, len(tr.kvs), count, tr.big, err, c.records, keys)
+			count, more, err := n.txnRange(&tr, &c.r)
+			if err != nil || count != keys || more != c.more || len(tr.kvs) != c.records || tr.big {
+				t.Fatalf("%s, hooked %v: %d records, count %d, more %v, refused %v, %v; want %d, count %d, more %v", c.what, hooked, len(tr.kvs), count, more, tr.big, err, c.records, keys, c.more)
 			}
-			if hooked && visited > c.most {
-				t.Fatalf("%s: its scans visited %d keys of %d, past %d", c.what, visited, keys, c.most)
+			if hooked && visited != c.visits {
+				t.Fatalf("%s: its scans visited %d keys of %d, want %d", c.what, visited, keys, c.visits)
 			}
 		}
+	}
+	// A value in the middle of the range, its record let go, fails its
+	// check in the log.
+	dropRecords(st)
+	id, _ := st.find([]byte(fmt.Sprintf("/k/%04d", keys/2)))
+	l.b[st.keys[id].voff] ^= 1
+	n := &node{st: st, sizes: sizeFor(83 << 20)}
+	n.connOut = n.sizes.connOut(1)
+	tr := txnRun{reply: true}
+	all := rangeReq{key: []byte("/k/"), end: []byte("/l")}
+	if count, _, err := n.txnRange(&tr, &all); !errors.Is(err, ErrBadValue) {
+		t.Fatalf("over a damaged value: count %d, %d records, %v; want %v", count, len(tr.kvs), err, ErrBadValue)
 	}
 }
