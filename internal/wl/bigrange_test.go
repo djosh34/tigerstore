@@ -428,11 +428,16 @@ func TestALargeRangeAnswersAsEtcdDoes(t *testing.T) {
 	}()
 	before := bigs()
 	for what, r := range map[string]func(*pb.RangeRequest){
-		"all":                      func(*pb.RangeRequest) {},
-		"limited":                  func(r *pb.RangeRequest) { r.Limit = 30 },
-		"keys only":                func(r *pb.RangeRequest) { r.KeysOnly = true; r.Serializable = false },
-		"by mod descending":        func(r *pb.RangeRequest) { r.SortTarget, r.SortOrder = pb.RangeRequest_MOD, pb.RangeRequest_DESCEND },
-		"by version, limited":      func(r *pb.RangeRequest) { r.SortTarget, r.Limit = pb.RangeRequest_VERSION, 40 },
+		"all":                 func(*pb.RangeRequest) {},
+		"limited":             func(r *pb.RangeRequest) { r.Limit = 30 },
+		"keys only":           func(r *pb.RangeRequest) { r.KeysOnly = true; r.Serializable = false },
+		"by mod descending":   func(r *pb.RangeRequest) { r.SortTarget, r.SortOrder = pb.RangeRequest_MOD, pb.RangeRequest_DESCEND },
+		"by version, limited": func(r *pb.RangeRequest) { r.SortTarget, r.Limit = pb.RangeRequest_VERSION, 40 },
+		// Its ties span the sort's two parts, what it sends and the rest
+		// (#980's re-check).
+		"by version descending, limited": func(r *pb.RangeRequest) {
+			r.SortTarget, r.SortOrder, r.Limit = pb.RangeRequest_VERSION, pb.RangeRequest_DESCEND, 10
+		},
 		"by create, no order, cut": func(r *pb.RangeRequest) { r.SortTarget, r.Limit = pb.RangeRequest_CREATE, 30 },
 		"by create descending":     func(r *pb.RangeRequest) { r.SortTarget, r.SortOrder = pb.RangeRequest_CREATE, pb.RangeRequest_DESCEND },
 		"by key descending":        func(r *pb.RangeRequest) { r.SortTarget, r.SortOrder = pb.RangeRequest_KEY, pb.RangeRequest_DESCEND },

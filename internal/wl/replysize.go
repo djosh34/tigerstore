@@ -294,7 +294,9 @@ const selKeySize = int64(unsafe.Sizeof(sortedKey{}))
 // its candidates at once, a Txn's (#967) or a Range's sent in pieces
 // (#970): the client pool and its reserve, a client's whole budget, as for
 // a Range's sort (#908). Past it the range is refused, a Txn's writes
-// applied. A node of a test that sets no sizes holds any, as 0 says.
+// applied. It counts the keys' slots, selKeySize each: the allocator
+// rounds each array up a little past it (#980's re-check). A node of a
+// test that sets no sizes holds any, as 0 says.
 func (n *node) selRoom() int64 {
 	if n.sizes.clientPool == 0 {
 		return 0

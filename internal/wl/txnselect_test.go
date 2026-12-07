@@ -58,6 +58,13 @@ func TestATxnsSortedRangeSelectsWithinTheBudget(t *testing.T) {
 	if count, _, err := n.txnRange(&tr, &r); err != nil || count != 0 || len(tr.kvs) != 0 || !tr.selFull {
 		t.Fatalf("over %d keys, one past %d bytes of selection: %d records, count %d, refused %v, %v; want it refused", fit+1, n.selRoom(), len(tr.kvs), count, tr.selFull, err)
 	}
+	// Its candidates are those that pass its filters: over the same keys,
+	// the two oldest filtered out, it is served (#980's re-check).
+	r.minMod = 3
+	tr = txnRun{reply: true}
+	if count, _, err := n.txnRange(&tr, &r); err != nil || count != int64(fit+1) || len(tr.kvs) != 1 || tr.big || !bytes.Contains(tr.kvs[0], last) {
+		t.Fatalf("over %d keys, the two oldest filtered out: %d records, count %d, refused %v, %v; want the newest, %s", fit+1, len(tr.kvs), count, tr.big, err, last)
+	}
 }
 
 // A Txn's sorted range lets go of the scratch an earlier Txn left before

@@ -223,11 +223,13 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		return
 	}
 	if r.sortsOther() && r.sortTarget != sortByValue && len(r.end) > 0 && !r.countOnly {
-		// A sort past its room is refused from its keys' states, before
-		// any value is read (#980's review). It is the range planBig
-		// refuses: its records pass oneShot at every budget, so it always
-		// goes in pieces, where planBig refused it only after reading
-		// (TestASortPastItsRoomGoesInPieces).
+		// A sort past its room on arrival is refused from its keys'
+		// states, before any value is read (#980's review). It is the
+		// range planBig refuses: its records pass oneShot at every
+		// budget, so it always goes in pieces, where planBig refused it
+		// only after reading (TestASortPastItsRoomGoesInPieces). One
+		// within it reads its values, and if it grows past it while it
+		// waits to be planned, planBig refuses it then (#1136).
 		end := r.end
 		if len(end) == 1 && end[0] == 0 {
 			end = nil
