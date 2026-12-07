@@ -496,12 +496,14 @@ func limitChildRun(t *testing.T, limit string) {
 	}
 }
 
-// A limit child fails first, naming why, on a host that would refuse the
-// store's mappings before the limit it sets: a data-size limit inherited
-// by the address and store children, an address-space limit inherited by
-// the data child, or strict overcommit for any. The limit a child sets
-// itself, inherited, is no reason: it replaces it (#1125). Through the
-// seams, as strict overcommit takes root to set.
+// A limit child fails first, naming why, on a host whose own limits the
+// store would meet besides the one the child sets: a data-size limit
+// inherited by the address and store children, an address-space limit
+// inherited by the data child, or strict overcommit for any (#1125). The
+// shared check leaves out the limit each child sets itself: the address
+// and data children replace an inherited one, and the store child's own
+// check rejects an inherited address-space limit (#1128's re-check).
+// Through the seams, as strict overcommit takes root to set.
 func TestALimitChildNamesWhatTheHostLimits(t *testing.T) {
 	al, dl, oc := readAddressLimit, readDataLimit, readOvercommit
 	t.Cleanup(func() { readAddressLimit, readDataLimit, readOvercommit = al, dl, oc })
@@ -541,7 +543,7 @@ func TestALimitChildNamesWhatTheHostLimits(t *testing.T) {
 		readOvercommit = func() ([]byte, error) { return []byte(c.overcommit), c.ocErr }
 		got := limitHost(c.limit)
 		if c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
-			t.Errorf("%s child, AS %d, data %d, overcommit %q: %q, want it to start %q", c.limit, c.as.Cur, c.data.Cur, c.overcommit, got, c.want)
+			t.Errorf("%s child, AS %d, data %d, overcommit %q, read errors (AS, data, overcommit) %v, %v, %v: %q, want it to start %q", c.limit, c.as.Cur, c.data.Cur, c.overcommit, c.asErr, c.dataErr, c.ocErr, got, c.want)
 		}
 	}
 }
