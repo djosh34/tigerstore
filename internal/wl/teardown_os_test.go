@@ -51,56 +51,44 @@ func openFDs(t *testing.T) int {
 	return len(ents)
 }
 
-// A log whose opening fails gives back what it took: its eventfds, its
-// stage and the segments it opened. Before, a second eventfd refused left
-// the first open, and a stage refused left both (#1124). A child takes
-// the limit that refuses each, which applies to the whole process; the
-// race build is its only skip (limitTest).
+// A log whose opening fails at its second eventfd closes its first.
+// Before, it left it open (#1124). A child takes a descriptor limit that
+// refuses the second, which applies to the whole process; the race build
+// is its only skip (limitTest). A failure past the stage is
+// TestALogThatFailsInItsReopenLeavesNothing's: an address-space limit
+// cannot refuse the 32 MiB stage and leave the runtime room, as its heap
+// grows by 64 MiB arenas (the coverage job's child ran out of memory in
+// the scan, #1132).
 func TestALogThatFailsToOpenLeavesNothing(t *testing.T) {
 	limitTest(t, "wal", "TestALogThatFailsToOpenLeavesNothing", failedWALChild)
 }
 
 // failedWALChild opens a log under a descriptor limit that refuses its
-// second eventfd, then under an address-space limit that refuses its
-// stage, and checks that each failed open leaves the process's
-// descriptors and size as they were.
+// second eventfd, and checks that the failed open leaves the process's
+// descriptors as they were.
 func failedWALChild(t *testing.T, limit string) {
-	stage := int(maxStage())
-	for _, c := range []struct {
-		name     string
-		resource int
-		// set is the limit, from the process's lowest free descriptor
-		// and its size.
-		set func(free int, size uint64) uint64
-	}{
-		{"its second eventfd", unix.RLIMIT_NOFILE, func(free int, _ uint64) uint64 { return uint64(free) + 1 }},
-		{"its stage", unix.RLIMIT_AS, func(_ int, size uint64) uint64 { return size + uint64(stage)/2 }},
-	} {
-		dir := t.TempDir()
-		var lim unix.Rlimit
-		if err := unix.Getrlimit(c.resource, &lim); err != nil {
-			t.Fatal(err)
-		}
-		fds, free, size := openFDs(t), lowestFreeFD(t), procStatus(t, "VmSize")
-		set := unix.Rlimit{Cur: c.set(free, size), Max: lim.Max}
-		if err := unix.Setrlimit(c.resource, &set); err != nil {
-			t.Fatal(err)
-		}
-		w, err := openWALRun(sysEnv{}, dir, stage, 0, 0, 0, 0, nil)
-		if err := unix.Setrlimit(c.resource, &lim); err != nil {
-			t.Fatal(err)
-		}
-		if err == nil {
-			w.close()
-			t.Fatalf("%s: the log opened under the limit", c.name)
-		}
-		// A stage refused maps nothing: the descriptors are what the
-		// open took before it.
-		after := openFDs(t)
-		t.Logf("%s limit: %s refused (%v): %d descriptors left", limit, c.name, err, after-fds)
-		if after != fds {
-			t.Errorf("%s: a failed open left %d descriptors open", c.name, after-fds)
-		}
+	dir := t.TempDir()
+	var lim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &lim); err != nil {
+		t.Fatal(err)
+	}
+	fds := openFDs(t)
+	set := unix.Rlimit{Cur: uint64(lowestFreeFD(t)) + 1, Max: lim.Max}
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &set); err != nil {
+		t.Fatal(err)
+	}
+	w, err := openWALRun(sysEnv{}, dir, 64<<10, 0, 0, 0, 0, nil)
+	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &lim); err != nil {
+		t.Fatal(err)
+	}
+	if err == nil {
+		w.close()
+		t.Fatal("the log opened under the limit")
+	}
+	after := openFDs(t)
+	t.Logf("%s limit: its second eventfd refused (%v): %d descriptors left", limit, err, after-fds)
+	if after != fds {
+		t.Errorf("a failed open left %d descriptors open", after-fds)
 	}
 }
 
