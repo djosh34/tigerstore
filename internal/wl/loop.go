@@ -266,7 +266,9 @@ func run(ctx context.Context, cfg Config) error {
 		if f := testBeforeRelease; f != nil {
 			f(cfg.DataDir, n)
 		}
-		n.releaseAtReturn(n.sys.hooked())
+		// The simulator lets go of what reads the store first (#1130).
+		n.simStopping()
+		n.release()
 	}()
 	// Through the config's logger: the node has no shell to log through
 	// yet.
@@ -1832,21 +1834,6 @@ func (l *loop) logStats() {
 	}
 }
 
-// releaseAtReturn gives back what the node mapped as run returns
-// (release), unless hooked, the simulator's hooks watching it
-// (sysEnv.hooked). The simulator reads a process's store
-// (TurnState.State) in its end's checks until it handles the process's
-// exit, which comes after run returns; under the simio build's real mmap,
-// a release here would unmap the store under such a read. Its builds keep
-// the mappings, as before #1124, until a hook before the release lets the
-// simulator let go of the process first (#1130).
-func (n *node) releaseAtReturn(hooked bool) {
-	if hooked {
-		return
-	}
-	n.release()
-}
-
 // release gives back what the node mapped: its store and its rings. The
 // log's stage goes with the log (wal.shut). Each is let go once, and one
 // a failed start never made is skipped.
@@ -1857,4 +1844,5 @@ func (n *node) release() {
 	n.ring.close()
 	n.rx.close()
 	n.side.close()
+	n.simReleased()
 }

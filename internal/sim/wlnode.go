@@ -56,6 +56,10 @@ type wlProc struct {
 	// applied is the last entry the node applied, from its Applied
 	// hooks, or the snapshot it installed; 0 until its start applies one.
 	applied uint64
+	// stopping is set once the node's run returns, before it gives back
+	// its store: the end's checks skip the process (wlHooks.Stopping);
+	// released once it gave back its store and rings (wlHooks.Released).
+	stopping, released bool
 }
 
 // wlMembers are the members a wl cluster of voters starts with.
@@ -148,6 +152,9 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	s.procs.Go(func() {
 		defer close(ran)
 		err := wl.Run(p.ctx, cfg)
+		if f := testAfterRun; f != nil {
+			f(s, p)
+		}
 		if errors.Is(err, context.Canceled) {
 			err = nil
 		}
@@ -155,6 +162,11 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	})
 	return nil
 }
+
+// testAfterRun, set only by tests and nil otherwise, runs once process
+// p's run returned, before the simulator handles its exit: the window in
+// which the end's checks may still count it (#1130).
+var testAfterRun func(s *Sim, p *proc)
 
 // wlCatchup is the applied entries a wl node's Raft storage keeps for
 // followers that lag: few enough that the log behind a checkpoint is cut
@@ -779,6 +791,26 @@ func (h *wlHooks) NoRoom() {
 // SnapshotCut crashes the source of a stream SnapshotChunk cut, once the
 // follower read what it kept.
 func (h *wlHooks) SnapshotCut(to uint64) { h.s.crashSource(h.p, to, h.p.ctx.Done()) }
+
+// Stopping lets go of the process's state as the node's run returns,
+// before it gives back its store, which the state reads: the end's checks
+// read it only under the lock, and skip a process that is stopping
+// (sameStates). Under simio's real mmap, a read after the release faults
+// (#1130).
+func (h *wlHooks) Stopping() {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	h.p.wl.turn.State = nil
+	h.p.wl.stopping = true
+}
+
+// Released notes that the node's run gave back its store and rings
+// (#1130).
+func (h *wlHooks) Released() {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	h.p.wl.released = true
+}
 
 // Deliver drops a peer's append to or from the gray node, as main's
 // transport does (deliverer). A wl node's snapshot comes on a stream of

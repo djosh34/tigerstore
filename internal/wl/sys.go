@@ -137,6 +137,14 @@ type Hooks interface {
 	// simulator drops it when it returns false, as a gray node's links
 	// lose its appends.
 	Deliver(m *raftpb.Message) bool
+	// Stopping is the node's run returning, before it gives back what it
+	// mapped: the simulator lets go of the process's state, which reads
+	// the store (TurnState.State), first; nothing may read the store once
+	// it returns (#1130).
+	Stopping()
+	// Released is the node's run giving back what it mapped, its store
+	// and its rings, as it returns (release): nothing reads them after.
+	Released()
 }
 
 // TurnState is what a node shows at the end of a turn of its loop.

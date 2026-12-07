@@ -946,6 +946,9 @@ type Stats struct {
 	// running node, and RotStops stops of a node that read such a value
 	// back.
 	Checkpoints, Snapshots, ServeFailures, SnapshotFlips, FetchCrashes, SlowFetches, StepCrashes, Rots, RotStops int
+	// KeptStores counts the wl processes whose run returned without
+	// giving back its store and rings (wl.Hooks.Released, #1130).
+	KeptStores int
 	// OlderCheckpoints counts installed snapshots whose checkpoint is
 	// older than the source's newest durable root, CheckpointsDuringInstall
 	// checkpoints finished while an install was on its way to disk
@@ -2405,9 +2408,14 @@ func (s *Sim) exitedLocked(p *proc, err error) {
 	// The process's last turn kept its store (wl.TurnState.State), which
 	// the end's comparison reads only of live processes: kept past the
 	// exit, every stopped node's store stayed on the heap, as its log
-	// values once did (TestWLStoppedNodesAreLetGo).
+	// values once did (TestWLStoppedNodesAreLetGo). Stopping let go of it
+	// already, before the run gave back the store (#1130); a process whose
+	// run never got that far is let go of here.
 	if p.wl != nil {
 		p.wl.turn.State = nil
+		if !p.wl.released {
+			s.stats.KeptStores++
+		}
 	}
 	n := p.n
 	if n.proc != p {
