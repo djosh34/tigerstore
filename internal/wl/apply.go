@@ -620,6 +620,8 @@ type txnRun struct {
 	// candidates than its selection holds at once (selRoom): the reply is
 	// refused so.
 	selFull bool
+	// selRoom is the room it was refused past (refuseSortFull).
+	selRoom int64
 }
 
 // sized adds n bytes of records to t's reply, and reports whether the
@@ -671,7 +673,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	case c != nil && t.byValue:
 		n.refuseValueSort(c, s)
 	case c != nil && t.selFull:
-		n.refuseSortFull(c, s)
+		n.refuseSortFull(c, s, t.selRoom)
 	case c != nil && t.big:
 		n.replyTooLarge(c, s, t.size)
 	case c != nil:

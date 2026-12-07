@@ -94,7 +94,10 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		defer func() {
 			clear(loaded)
 			n.selKeys = loaded[:0]
-			if cap(loaded) > selKeep {
+			// Kept between Txns only while no sorted Range is planned:
+			// outside the room the sorts share, it would sit beside
+			// theirs (#1021's re-check).
+			if cap(loaded) > selKeep || n.sortBytes > 0 {
 				n.selKeys = nil
 			}
 		}()
@@ -229,28 +232,34 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		return count, r.limit > 0 && matched > r.limit, nil
 	}
 	// A sort holds a sortedKey for each of its candidates at once. They
-	// are counted first, and held only within selRoom, allocated once at
-	// their number, so append never grows past it (#967, #980's review).
+	// are counted first, and held only within what the planned sorted
+	// Ranges leave of selRoom (sortRoom, #981), allocated once at their
+	// number, so append never grows past it (#967, #980's review).
 	var held int64
 	scan(func(uint32, *ckptState) bool {
 		held++
 		return true
 	})
-	if room := n.selRoom(); room > 0 && held*selKeySize > room {
-		t.big, t.selFull = true, true
+	// What the sorted Ranges sent in pieces hold counts too (#981).
+	room, limited := n.sortRoom()
+	if limited && held*selKeySize > room {
+		t.big, t.selFull, t.selRoom = true, true, room
 		return 0, false, nil
 	}
 	keys := n.selKeys[:0]
-	if int64(cap(keys)) < held {
-		// The scratch it outgrows goes first, not held beside the new
-		// one (#980's review).
+	if int64(cap(keys)) < held || limited && int64(cap(keys))*selKeySize > room {
+		// The scratch it outgrows, or one past the room left, goes
+		// first, not held beside the new one (#980's review, #1021's
+		// re-check).
 		n.selKeys = nil
 		keys = make([]sortedKey, 0, held)
 	}
 	defer func() {
 		clear(keys)
 		n.selKeys = keys[:0]
-		if cap(keys) > selKeep {
+		// Kept between Txns only while no sorted Range is planned
+		// (#1021's re-check).
+		if cap(keys) > selKeep || n.sortBytes > 0 {
 			n.selKeys = nil
 		}
 	}()
@@ -306,10 +315,11 @@ const selKeySize = int64(unsafe.Sizeof(sortedKey{}))
 // selRoom is the most a range sorted otherwise than by value holds for
 // its candidates at once, a Txn's (#967) or a Range's sent in pieces
 // (#970): the client pool and its reserve, a client's whole budget, as for
-// a Range's sort (#908). Past it the range is refused, a Txn's writes
-// applied. It counts the keys' slots, selKeySize each: the allocator
-// rounds each array up a little past it (#980's re-check). A node of a
-// test that sets no sizes holds any, as 0 says.
+// a Range's sort (#908). Past what the planned sorted Ranges leave of
+// it (sortRoom, #981), the range is refused, a Txn's writes applied. It
+// counts the keys' slots, selKeySize each: the allocator rounds each
+// array up a little past it (#980's re-check). A node of a test that
+// sets no sizes holds any, as 0 says.
 func (n *node) selRoom() int64 {
 	if n.sizes.clientPool == 0 {
 		return 0
@@ -320,9 +330,9 @@ func (n *node) selRoom() int64 {
 // sortHeld counts the candidates the sort of range r, up to end, holds
 // at revision rev, from their states alone: the keys it reads whose
 // states pass its filters. It reports full, and stops counting, once
-// they pass selRoom.
-func (n *node) sortHeld(r *rangeReq, end []byte, rev int64) (held int64, full bool) {
-	st, room := n.st, n.selRoom()
+// they pass room, if limited.
+func (n *node) sortHeld(r *rangeReq, end []byte, rev, room int64, limited bool) (held int64, full bool) {
+	st := n.st
 	var taken int64
 	read := r.readLimit()
 	st.tree.scan(r.key, end, func(id uint32) bool {
@@ -336,7 +346,7 @@ func (n *node) sortHeld(r *rangeReq, end []byte, rev int64) (held int64, full bo
 		taken++
 		if r.passes(&ks) {
 			held++
-			full = room > 0 && held*selKeySize > room
+			full = limited && held*selKeySize > room
 		}
 		return !full
 	})
@@ -344,10 +354,18 @@ func (n *node) sortHeld(r *rangeReq, end []byte, rev int64) (held int64, full bo
 }
 
 // refuseSortFull refuses the reply of stream s, whose range sorted
-// otherwise than by value has more candidates than selRoom holds.
-func (n *node) refuseSortFull(c *client, s *stream) {
-	room := n.selRoom()
-	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, selKeySize, room))
+// otherwise than by value has more candidates than room holds: the room
+// it was counted against, the whole of selRoom on arrival (serveRange),
+// what the sorted Ranges sent in pieces leave of it when planned or
+// applied (sortRoom; #1021's review).
+func (n *node) refuseSortFull(c *client, s *stream, room int64) {
+	room = max(room, 0)
+	// The whole room, on arrival, owes nothing to the other sorts.
+	others := " and the sorted ranges it sends now"
+	if room == n.selRoom() {
+		others = ""
+	}
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted other than by value is refused past %d keys at this node's memory budget%s: its sort holds %d bytes a key at once, within %d bytes", room/selKeySize, others, selKeySize, room))
 }
 
 // delRecsSize is the size of the record fields a DeleteRange with

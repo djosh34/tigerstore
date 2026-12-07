@@ -48,10 +48,13 @@ type bigRange struct {
 	req rangeReq
 	// planned: its records are counted and sized, and rev is held.
 	planned bool
-	stream  bool  // a RangeStream: each chunk is a message
-	sorts   bool  // sorted other than by key ascending
-	rev     int64 // the revision it reads
-	hdrRev  int64 // the revision its header names
+	// sortHolds is what it holds of the node's sortBytes, from its plan
+	// to its end.
+	sortHolds int64
+	stream    bool  // a RangeStream: each chunk is a message
+	sorts     bool  // sorted other than by key ascending
+	rev       int64 // the revision it reads
+	hdrRev    int64 // the revision its header names
 	// What it sends, n records in all: those after the key last sent
 	// (after, once begun), in the tree's order, or sorted, from next on.
 	after  []byte
@@ -145,19 +148,41 @@ func (n *node) bigReady() bool {
 }
 
 // mayPlan reports whether b, not planned yet, may start: one large reply
-// at a time on a connection, and one sorted one at a time on the node,
-// whose sorted keys take memory with the range's keys. A planned one
-// queued after b holds it too (#980's review).
+// at a time on a connection, a planned one queued after b too (#980's
+// review). A sorted one plans with what the others left of selRoom
+// (sortBytes): it waits behind none, as a client that stops reading held
+// every other sorted Range for good (#981).
 func (n *node) mayPlan(b *bigRange) bool {
 	for _, o := range n.bigs {
 		if o == b {
 			continue
 		}
-		if o.planned && (o.c == b.c || o.sorts && b.req.sortsOther()) {
+		if o.planned && o.c == b.c {
 			return false
 		}
 	}
 	return true
+}
+
+// sortRoom is what a sort may hold now, selRoom less what the planned
+// sorted Ranges hold, at least 0, and limited, false only for a node of a
+// test that sets no sizes, which holds any.
+func (n *node) sortRoom() (room int64, limited bool) {
+	sel := n.selRoom()
+	if sel == 0 {
+		return 0, false
+	}
+	return max(sel-n.sortBytes, 0), true
+}
+
+// endBigs lets go of every large reply, as the node stops: what each
+// holds, its read and its share of sortBytes (#1021's review).
+func (n *node) endBigs() {
+	for _, b := range n.bigs {
+		n.endBig(b)
+	}
+	clear(n.bigs)
+	n.bigs = n.bigs[:0]
 }
 
 // stepBig moves b on. It reports false once b is done, or failed.
@@ -229,6 +254,8 @@ func (n *node) endBig(b *bigRange) {
 		b.st.releaseRead(b.rev)
 	}
 	b.planned = false
+	n.sortBytes -= b.sortHolds
+	b.sortHolds = 0
 	b.c.growOut(-b.counted)
 	b.counted = 0
 	b.buf, b.sorted, b.after = nil, nil, nil
@@ -315,17 +342,21 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	var tail []sortedKey
 	if b.sorts {
 		// Its sort holds a sortedKey for each candidate at once. They are
-		// counted first, and held only within selRoom, allocated once at
-		// their number, so append never grows past it (#970, #980's
-		// review). They are held in two parts: head, as many as it
-		// sends, which stays for the send, and tail, the rest, which
-		// goes once they are sorted, so nothing is copied beside them
-		// (#980's review).
-		held, full := n.sortHeld(r, end, b.rev)
+		// counted first, and held only within what the planned sorts
+		// leave of selRoom (sortRoom, #981), allocated once at their
+		// number, so append never grows past it (#970, #980's review).
+		// They are held in two parts: head, as many as it sends, which
+		// stays for the send, and tail, the rest, which goes once they
+		// are sorted, so nothing is copied beside them (#980's review).
+		room, limited := n.sortRoom()
+		held, full := n.sortHeld(r, end, b.rev, room, limited)
 		if full {
-			n.refuseSortFull(c, s)
+			n.refuseSortFull(c, s, room)
 			return false
 		}
+		// A Txn's idle scratch, outside the room the sorts share, goes
+		// before the sort takes its part of it (#1021's review).
+		n.selKeys = nil
 		b.sorted = make([]sortedKey, 0, min(held, limit))
 		tail = make([]sortedKey, 0, held-int64(cap(b.sorted)))
 	}
@@ -411,6 +442,10 @@ func (n *node) planBig(b *bigRange, c *client, s *stream) bool {
 	}
 	st.holdRead(b.rev)
 	b.planned = true
+	if b.sorts {
+		b.sortHolds = int64(cap(b.sorted)) * selKeySize
+		n.sortBytes += b.sortHolds
+	}
 	n.stats.bigRanges++
 	b.recount()
 	return true

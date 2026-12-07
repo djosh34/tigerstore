@@ -223,13 +223,15 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		return
 	}
 	if r.sortsOther() && r.sortTarget != sortByValue && len(r.end) > 0 && !r.countOnly {
-		// A sort past its room on arrival is refused from its keys'
-		// states, before any value is read (#980's review). It is the
-		// range planBig refuses: its records pass oneShot at every
+		// A sort past the whole of selRoom on arrival is refused from
+		// its keys' states, before any value is read (#980's review). It
+		// is a range planBig refuses: its records pass oneShot at every
 		// budget, so it always goes in pieces, where planBig refused it
 		// only after reading (TestASortPastItsRoomGoesInPieces). One
-		// within it reads its values, and if it grows past it while it
-		// waits to be planned, planBig refuses it then (#1136).
+		// within selRoom reads its values, and if it is past what the
+		// sorted Ranges being sent leave of it (#981), or grows past that
+		// while it waits behind its connection's large reply, planBig
+		// refuses it then (#1136).
 		end := r.end
 		if len(end) == 1 && end[0] == 0 {
 			end = nil
@@ -238,10 +240,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		if r.rev > 0 {
 			rev = r.rev
 		}
-		if _, full := n.sortHeld(r, end, rev); full {
-			n.gs.rangesN++
-			n.refuseSortFull(c, s)
-			return
+		if room := n.selRoom(); room > 0 {
+			if _, full := n.sortHeld(r, end, rev, room, true); full {
+				n.gs.rangesN++
+				n.refuseSortFull(c, s, room)
+				return
+			}
 		}
 	}
 	st.noWait = true
