@@ -22,7 +22,7 @@ import (
 // on its own, on an injected disk error, is still its node's in the
 // window, as TestFailedSyncThenRestart's runs stop them. Without the
 // Stopping hook, the checks counted it, with its state pointing into the
-// store the run gave back, and its read faulted. Built with race, as
+// store the run gave back, and its read could fault. Built with race, as
 // race-sim runs it: natively, on real mmap.
 func TestTheEndsChecksNeverReadAReleasedStore(t *testing.T) {
 	var windows, qualified, counted, faults atomic.Int64

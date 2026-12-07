@@ -794,7 +794,7 @@ func (h *wlHooks) SnapshotCut(to uint64) { h.s.crashSource(h.p, to, h.p.ctx.Done
 // Stopping lets go of the process's state as the node's run returns,
 // before it gives back its store, which the state reads: the end's checks
 // read it only under the lock, and skip a process that is stopping
-// (sameStates). Under simio's real mmap, a read after the release faults
+// (countedStates). Under simio's real mmap, a read after the release faults
 // (#1130).
 func (h *wlHooks) Stopping() {
 	s, p := h.s, h.p

@@ -144,7 +144,10 @@ type Hooks interface {
 	Stopping()
 	// Released is the node's run giving back what it mapped, its store
 	// and its rings, as it returns (release): nothing reads them after.
-	// closed is whether the store is closed and every ring unmapped.
+	// closed is whether the store and every ring are marked closed
+	// (store.closed, a nil ring.mem): each is marked as its close runs,
+	// even if the unmap fails, and release ignores the error, so it does
+	// not say every unmap succeeded.
 	Released(closed bool)
 }
 

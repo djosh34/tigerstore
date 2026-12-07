@@ -2419,8 +2419,9 @@ func (s *Sim) exitedLocked(p *proc, err error) {
 	// the end's comparison reads only of live processes: kept past the
 	// exit, every stopped node's store stayed on the heap, as its log
 	// values once did (TestWLStoppedNodesAreLetGo). Stopping let go of it
-	// already, before the run gave back the store (#1130); a process whose
-	// run never got that far is let go of here.
+	// already, before the run gave back the store (#1130), of a process
+	// still its node's; one no longer its node's, which the end's checks
+	// do not count, or whose run never got that far, is let go of here.
 	if p.wl != nil {
 		p.wl.turn.State = nil
 	}

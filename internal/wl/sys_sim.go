@@ -104,8 +104,8 @@ func (e sysEnv) epollWait(ep int, events []unix.EpollEvent, ms int) (int, error)
 }
 
 // hooked reports whether the simulator's hooks watch the node
-// (Config.Hooks): it then reads the node's store until it handles the
-// node's exit (releaseAtReturn).
+// (Config.Hooks): the log then keeps its stage as the run returns
+// (wal.shut, #1143).
 func (e sysEnv) hooked() bool { return e.h != nil }
 
 func (e sysEnv) eventfd(nonblock bool) (int, error) { return e.s.Eventfd(nonblock) }

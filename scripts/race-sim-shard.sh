@@ -2,7 +2,7 @@
 # Prints the -run pattern of the simulator's tests that race-sim's shard
 # SHARD of SHARDS runs:
 #
-#   go test -race -run "$(scripts/race-sim-shard.sh 0 4)" ./internal/sim
+#   go test -race -tags simio -run "$(scripts/race-sim-shard.sh 0 4)" ./internal/sim
 #
 # Every test goes to exactly one shard. The tests are dealt out longest
 # first, each to the shard with the least time so far, by the times
