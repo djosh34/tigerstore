@@ -1,11 +1,16 @@
 package wl
 
 import (
+	"strings"
 	"testing"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"google.golang.org/protobuf/proto"
 )
+
+// heldValue is value v past what holding a state takes, so that a held
+// reply holds its record by its state, not its bytes (recRef, #904).
+func heldValue(v string) string { return v + strings.Repeat(".", heldStateSize) }
 
 // A held reply whose only, so least, record is a put its own Txn deleted
 // at R holds R. Compaction then passes R, and a checkpoint takes the put
@@ -18,9 +23,9 @@ func TestAHeldReplyOfAPutDeletedInItsRevisionOutlivesTheCut(t *testing.T) {
 	st := n.st
 	defer st.close() //nolint:errcheck // a test's store
 	takeEveryValue(t)
-	putValue(t, st, l, "/a", "a1") // 2
+	putValue(t, st, l, "/a", heldValue("a1")) // 2
 	txn := &pb.TxnRequest{Success: []*pb.RequestOp{
-		{Request: &pb.RequestOp_RequestPut{RequestPut: &pb.PutRequest{Key: []byte("/a"), Value: []byte("a3")}}},
+		{Request: &pb.RequestOp_RequestPut{RequestPut: &pb.PutRequest{Key: []byte("/a"), Value: []byte(heldValue("a3"))}}},
 		{Request: &pb.RequestOp_RequestDeleteRange{RequestDeleteRange: &pb.DeleteRangeRequest{Key: []byte("/a"), RangeEnd: []byte{0}, PrevKv: true}}},
 	}}
 	req, err := proto.Marshal(txn)
@@ -36,7 +41,7 @@ func TestAHeldReplyOfAPutDeletedInItsRevisionOutlivesTheCut(t *testing.T) {
 	st.endApply()
 	id, _ := st.find([]byte("/a"))
 	prev, err := st.putAt(id, 3) // the DeleteRange's prev_kv
-	if err != nil || string(recValue(prev)) != "a3" {
+	if err != nil || string(recValue(prev)) != heldValue("a3") {
 		t.Fatalf("prev %q %v", recValue(prev), err)
 	}
 	// The Txn's reply held for the reserve: the delete's prev_kv only.
@@ -50,7 +55,7 @@ func TestAHeldReplyOfAPutDeletedInItsRevisionOutlivesTheCut(t *testing.T) {
 	putValue(t, st, l, "/c", "c1") // 5
 	st.compact(5)                  // another client compacts past R
 	st.trimSteps(1 << 20)
-	if rec, err := st.putAt(id, 3); err != nil || string(recValue(rec)) != "a3" {
+	if rec, err := st.putAt(id, 3); err != nil || string(recValue(rec)) != heldValue("a3") {
 		t.Fatalf("before the checkpoint, putAt(/a, 3) = %q, %v", recValue(rec), err)
 	}
 	writeCkpt(t, n, 10)
@@ -60,7 +65,7 @@ func TestAHeldReplyOfAPutDeletedInItsRevisionOutlivesTheCut(t *testing.T) {
 	}
 	dropRecords(st)
 	rec, err := st.putAt(id, 3) // stepHeld's read
-	if err != nil || string(recValue(rec)) != "a3" {
+	if err != nil || string(recValue(rec)) != heldValue("a3") {
 		t.Fatalf("the held reply's prev_kv of /a at 3 reads %q, err %v", recValue(rec), err)
 	}
 	n.endHeld(hr)
@@ -77,8 +82,8 @@ func TestAHeldReplysNewerRecordOverwrittenOutlivesTheCut(t *testing.T) {
 	st := n.st
 	defer st.close() //nolint:errcheck // a test's store
 	takeEveryValue(t)
-	putValue(t, st, l, "/a", "a2") // 2
-	putValue(t, st, l, "/b", "b3") // 3
+	putValue(t, st, l, "/a", heldValue("a2")) // 2
+	putValue(t, st, l, "/b", heldValue("b3")) // 3
 	a, _ := st.find([]byte("/a"))
 	b, _ := st.find([]byte("/b"))
 	ra, _ := st.live(a)
