@@ -2,6 +2,7 @@ package wl
 
 import (
 	"encoding/binary"
+	"sync/atomic"
 
 	pb "go.etcd.io/raft/v3/raftpb"
 )
@@ -203,13 +204,39 @@ func (n *node) applyLags() bool {
 // NOSPACE only as a share of doomed writes went through each member, 146
 // or 292 a second, and 732 of 4,096 clients waited past 30 s (#1039's
 // review).
-func (n *node) refuseBusy(c *client, s *stream, kind uint8, msg []byte, count *int) {
+func (n *node) refuseBusy(c *client, s *stream, kind uint8, msg []byte, count *int, path string) {
 	if err := n.alarmRefusal(kind, msg); err != nil {
 		n.reject(c, s, err)
 		return
 	}
 	*count++
+	n.toldBusy(path, kind, msg)
 	n.reject(c, s, errTooManyRequests)
+}
+
+// The paths that refuse a write as too many requests (testBusy).
+const (
+	busyLag     = "lag"     // the apply lag (refuseBusy)
+	busyShare   = "share"   // the share of the writes in flight (refuseBusy)
+	busyRing    = "ring"    // the log ring short (logring.go)
+	busyForward = "forward" // a forwarded batch the leader refused (refused)
+	busyBuffer  = "buffer"  // the client buffers full
+)
+
+// testBusy, set only by tests and nil otherwise, is told of each write a
+// node refuses as too many requests: the path that refused it, and
+// whether an alarm the node applied forbids it, whose error the answer
+// then should have been (#1138; #1039's review).
+var testBusy atomic.Pointer[func(n *node, path string, forbidden bool)]
+
+// toldBusy tells testBusy of a refusal as too many requests on path of a
+// write of kind, msg. With msg nil, as for a request taken in part, the
+// alarm is not looked at, and the write counts as not forbidden: whether
+// it was is not known.
+func (n *node) toldBusy(path string, kind uint8, msg []byte) {
+	if f := testBusy.Load(); f != nil {
+		(*f)(n, path, msg != nil && n.alarmRefusal(kind, msg) != nil)
+	}
 }
 
 // histEntSize is a history entry's size.

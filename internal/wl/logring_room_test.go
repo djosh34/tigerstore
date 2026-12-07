@@ -626,6 +626,10 @@ func aFullLogRingRaisesNOSPACEThroughAFollower(t *testing.T, followerRing int64)
 			}
 		}
 	})
+	// No write through the follower is refused as too many requests under
+	// an alarm that forbade it as it came (refused): #1039's bug, on the
+	// forwarded path (#1139's re-check).
+	refusals := watchBusy(t)
 	all := tc.clientOf(t, tc.endpoints[:3]...)
 	if at := tc.leaderEndpoint(t, all); at != tc.endpoints[0] {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -755,6 +759,7 @@ func aFullLogRingRaisesNOSPACEThroughAFollower(t *testing.T, followerRing int64)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	refusals.check(t, -1)
 }
 
 // TestARingTakesRequestsUpToItsLimit is #797's limit on the fewest

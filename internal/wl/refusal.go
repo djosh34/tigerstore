@@ -134,10 +134,18 @@ func (n *node) refused(f []byte) {
 	}
 	for i, h := range b.handles {
 		if c, s := n.clientOf(h); c != nil {
-			err := errTooManyRequests
+			err, busy := errTooManyRequests, true
 			if i < len(b.flags) {
 				if e := n.alarmErr(b.flags[i]); e != nil {
-					err = e
+					err, busy = e, false
+				}
+			}
+			if busy {
+				// Forbidden as of the write's admission, whose alarm
+				// flags the batch kept: an alarm applied since does not
+				// count (#1139's re-check; #1140).
+				if f := testBusy.Load(); f != nil {
+					(*f)(n, busyForward, i < len(b.flags) && n.alarmErr(b.flags[i]) != nil)
 				}
 			}
 			n.reject(c, s, err)

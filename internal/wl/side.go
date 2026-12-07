@@ -194,6 +194,7 @@ func (n *node) sideRequest(c *client, s *stream, msg []byte) {
 	}
 	k := int64(len(msg))
 	if c.partial+k > n.connIn || n.cpool+k > n.sizes.clientInBufs() {
+		n.toldBusy(busyBuffer, s.kind, msg)
 		n.reject(c, s, errTooManyRequests)
 		return
 	}

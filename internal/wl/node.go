@@ -519,6 +519,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 	if c.holdsTooMuch() && s.kind != kWatch {
 		// etcd refuses no watch message so; a watch's events wait as a
 		// slow watcher's do.
+		n.toldBusy(busyBuffer, s.kind, msg)
 		n.reject(c, s, errTooManyRequests)
 		return nil
 	}
@@ -574,7 +575,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.lagRefuses(kTxn, msg) {
-			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals)
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals, busyLag)
 			return nil
 		}
 		if !n.quotaLeft(kTxn, msg) {
@@ -591,7 +592,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.tooManyInFlight(h) {
-			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals)
+			n.refuseBusy(c, s, kTxn, msg, &n.stats.shareRefusals, busyShare)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {
@@ -613,7 +614,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.lagRefuses(s.kind, msg) {
-			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals)
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals, busyLag)
 			return nil
 		}
 		if !n.quotaLeft(s.kind, msg) {
@@ -630,7 +631,7 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			return nil
 		}
 		if n.tooManyInFlight(h) {
-			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals)
+			n.refuseBusy(c, s, s.kind, msg, &n.stats.shareRefusals, busyShare)
 			return nil
 		}
 		if f := testAdmit.Load(); f != nil {

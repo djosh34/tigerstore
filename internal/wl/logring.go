@@ -697,6 +697,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 			return true
 		}
 		if (n.ckpt != nil || n.ringDue()) && !n.noSpaceRaised() {
+			n.toldBusy(busyRing, s.kind, msg)
 			n.reject(c, s, errTooManyRequests)
 			return true
 		}
@@ -724,6 +725,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 	}
 	w.wanted = max(w.wanted, need+n.ringTaken())
 	n.nudgeRing()
+	n.toldBusy(busyRing, s.kind, msg)
 	n.reject(c, s, errTooManyRequests)
 	return true
 }
