@@ -194,7 +194,7 @@ type Config struct {
 	// restartRotted restarts a wl node soon after its disk rotted a
 	// value, while its store still names the value (rotWL).
 	restartRotted bool
-	// rotAfterStop restarts a wl node a second after the clients stopped
+	// rotAfterStop restarts a wl node once the clients' last calls ended
 	// and rots one of the bulk load's values (BulkBytes) at its first
 	// turn (rotWL), so that the end's reads, not a client's, read it back
 	// (#1127).

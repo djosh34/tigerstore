@@ -451,13 +451,16 @@ func TestARotStopInTheFinalReadsLeavesTheNodeOut(t *testing.T) {
 				left = append(left, strings.TrimSpace(l))
 			}
 		}
-		t.Logf("rots %d, stops on one %d; log %d writes to revision %d; %q", st.Rots, stops, len(res.Log), res.FinalRev, left)
+		t.Logf("rots %d, stops on one %d (%d before the checks); log %d writes to revision %d; %q", st.Rots, stops, st.RotStops, len(res.Log), res.FinalRev, left)
 		// Under gosim the seed decides the run, and the end's reads read
-		// the rotted value back, every time. Natively under -race the
-		// schedule is not seeded, and they may not reach it: each stop
-		// must still leave its node out.
-		if st.Rots != 1 || stops != len(left) || simrun.InGosim && stops != 1 {
-			t.Fatalf("rots %d, stops on one %d, nodes left out of the final reads %d: want one rot, a node left out for each stop, and under gosim one stop", st.Rots, stops, len(left))
+		// the rotted value back, every time, and they alone. Natively
+		// under -race the schedule is not seeded: they may not reach it,
+		// and a read before the checks may, which the checks leave out
+		// with no line (live): each stop in the end's reads, past those
+		// Stats counted, must leave its node out (#1129's review).
+		late := stops - st.RotStops
+		if st.Rots != 1 || late != len(left) || simrun.InGosim && (stops != 1 || st.RotStops != 0) {
+			t.Fatalf("rots %d, stops on one %d (%d before the checks), nodes left out of the final reads %d: want one rot, a node left out for each stop in the end's reads, and under gosim one stop, there", st.Rots, stops, st.RotStops, len(left))
 		}
 		checkers(t, res)
 		return st

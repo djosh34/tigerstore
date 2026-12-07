@@ -636,16 +636,18 @@ func (h *wlHooks) Turn(st wl.TurnState, values func() []wl.LogValue) {
 		s.rotDue = nil
 		vs := values
 		if s.cfg.rotAfterStop {
-			// Only the bulk load's values, which nothing writes again:
-			// the end's reads read each (#1127).
+			// The bulk load's first value, which nothing writes again,
+			// so the end's reads read it, and which a checkpoint left in
+			// the log long before, so the start leaves it there and they
+			// read it back (#1127, #1129's review).
 			vs = func() []wl.LogValue {
-				var bulk []wl.LogValue
+				var first []wl.LogValue
 				for _, v := range values() {
-					if v.Len >= bulkValue {
-						bulk = append(bulk, v)
+					if v.Len >= bulkValue && (first == nil || v.Off < first[0].Off) {
+						first = []wl.LogValue{v}
 					}
 				}
-				return bulk
+				return first
 			}
 		}
 		s.rotWL(n, vs)
