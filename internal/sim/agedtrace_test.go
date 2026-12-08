@@ -137,6 +137,10 @@ import (
 // revision of an apply, not one for the whole apply, so the history
 // holds more responses; and a range that waits pins the values it waits
 // for, its pins and its own set of values kept in maps, which draw.
+// #1100's announcement changed both (trace a1ff77cdaf6d4fa7, history
+// e45057ad7fda99fc before): each node announces its log ring's size in
+// its member attributes (fieldRing), so its announcement is longer. With
+// no ring announced (ringBytes 0), the run gives the pin before.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -150,7 +154,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace a1ff77cdaf6d4fa7 history e45057ad7fda99fc"
+			const want = "seed 1000: trace 29fa45ee7f2b8e10 history 0786cbf980bd59e6"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
