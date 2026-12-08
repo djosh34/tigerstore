@@ -1029,6 +1029,40 @@ func (s *Sim) holdsApplied(applied uint64) (bool, error) {
 	return false, nil
 }
 
+// endColdRestart shuts the cold restart r down and returns its error err,
+// with the error of a process of r's that never returned from Run. A
+// failure's report shows what the cold restart did and how it left its
+// nodes, and r's trace goes into the run's: after the shutdown, whose
+// lines naming the stuck nodes the copy left out when it came first
+// (#1061).
+func (s *Sim) endColdRestart(r *Sim, c *checkpoint, erased int, err error) error {
+	report := ""
+	if err != nil {
+		report = r.report()
+	}
+	if se := r.shutdown(); se != nil {
+		if report == "" {
+			report = r.report()
+		}
+		err = errors.Join(err, fmt.Errorf("the cold restart: %w", se))
+	}
+	if err == nil {
+		return nil
+	}
+	r.mu.Lock()
+	lines := slices.Clone(r.trace)
+	r.mu.Unlock()
+	s.mu.Lock()
+	for _, l := range lines {
+		s.tracef("cold restart: %s", l)
+	}
+	if s.cold == nil {
+		s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, bad: c.bad, nodes: r.nodes}
+	}
+	s.mu.Unlock()
+	return fmt.Errorf("%w\nthe nodes of the cold restart:\n%s", err, report)
+}
+
 // coldRestart starts the nodes whose disks were not erased, with no
 // clients and no faults, until they have applied everything they hold.
 // Every entry and state they reach up to the index applied at the
@@ -1045,30 +1079,7 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 	// A synthetic image's members keep their IDs (startWL), and its
 	// record starts after its snapshot (entryLog.from).
 	r.synth, r.log.from = s.synth, s.log.from
-	defer func() {
-		// A cold restart's process that never returned fails it.
-		if se := r.shutdown(); se != nil {
-			err = errors.Join(err, fmt.Errorf("the cold restart: %w", se))
-		}
-	}()
-	defer func() {
-		if err != nil {
-			// The failure's report shows what the cold restart did, and
-			// how it left its nodes.
-			err = fmt.Errorf("%w\nthe nodes of the cold restart:\n%s", err, r.report())
-			r.mu.Lock()
-			lines := slices.Clone(r.trace)
-			r.mu.Unlock()
-			s.mu.Lock()
-			for _, l := range lines {
-				s.tracef("cold restart: %s", l)
-			}
-			if s.cold == nil {
-				s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, bad: c.bad, nodes: r.nodes}
-			}
-			s.mu.Unlock()
-		}
-	}()
+	defer func() { err = s.endColdRestart(r, c, erased, err) }()
 	r.healed, r.votes = true, true
 	r.base, r.baseUpTo = s.log, c.applied
 	for i, d := range c.disks {

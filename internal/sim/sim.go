@@ -3182,10 +3182,11 @@ func (s *Sim) shutdown() error {
 	// A start found a process stuck (ran): every goroutine and process is
 	// waited for no longer than a start would wait for one (runEndLimit),
 	// each node whose last process did not return from Run is named in the
-	// trace and in the run's failure, and the error naming them is
-	// returned, for the callers that read no failure of the run. Waited
-	// for with no bound, the stuck process held the shutdown, and the
-	// failure, for good (#978's reviews).
+	// trace and in the returned error, which the callers join to the
+	// run's: the run's own failure is the start's already (ran), and
+	// s.fail keeps one (#1061). Waited for with no bound, the stuck
+	// process held the shutdown, and the failure, for good (#978's
+	// reviews).
 	done := make(chan struct{})
 	go func() {
 		s.wg.Wait()
@@ -3216,9 +3217,7 @@ func (s *Sim) shutdown() error {
 		stuck = append(stuck, fmt.Errorf("the run's goroutines did not end within %s of its shutdown", seconds(runEndLimit)))
 		s.tracef("%v", stuck[0])
 	}
-	err := errors.Join(stuck...)
-	s.fail("%w", err)
-	return err
+	return errors.Join(stuck...)
 }
 
 // applied is the index p's node applied.

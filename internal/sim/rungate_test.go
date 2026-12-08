@@ -120,3 +120,34 @@ func TestTheShutdownNamesEveryStuckNode(t *testing.T) {
 		}
 	})
 }
+
+// A cold restart whose process never returned from Run names the stuck
+// node in the run's trace: its trace was copied before its shutdown
+// added the line (#1061).
+func TestAColdRestartsStuckNodeIsInTheRunsTrace(t *testing.T) {
+	simrun.Bubble(t, func(t *testing.T) {
+		s, err := newSim(DefaultConfig(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := newSim(DefaultConfig(2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release := stuckProcs(r, r.nodes[1])
+		if r.ran(r.nodes[1], r.nodes[1].ran) {
+			t.Fatal("a start went on with a process that never ended")
+		}
+		err = s.endColdRestart(r, &checkpoint{}, 0, nil)
+		release()
+		if err == nil || !strings.Contains(err.Error(), "the cold restart: node 2: its last process did not return from Run") {
+			t.Fatalf("the cold restart's error: %v; want it to name node 2's process", err)
+		}
+		if trace := strings.Join(s.trace, "\n"); !strings.Contains(trace, "cold restart: node 2: its last process did not return from Run within 30.000 s of the run's shutdown") {
+			t.Fatalf("the run's trace does not name the cold restart's stuck node:\n%s", trace)
+		}
+		if err := s.shutdown(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
