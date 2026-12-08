@@ -159,7 +159,17 @@ type node struct {
 	// Ranges that wait for values read off the loop, and the places of
 	// the values fetches read (fetch.go).
 	awayReads []awayRead
-	fetching  map[int64]bool
+	// While reserving, takeFetched serves the ranges that waited again, and
+	// requeue is the one it serves: awaitValues keeps its pins, and leaves
+	// the fetch to the end of the loop.
+	reserving bool
+	requeue   *awayRead
+	// awayAgain: a range that waited for room let go of pins, and the
+	// ranges that wait for values are served again (serveAwayAgain).
+	awayAgain bool
+	// roomPinned counts the ranges that wait for room holding pins.
+	roomPinned int
+	fetching   map[int64]bool
 	// bigs are the range replies sent in pieces (bigrange.go);
 	// sortBytes, what the planned sorted ones hold of selRoom, counted as
 	// each plans and ends, not from bigs, which pumpBig moves (#1021's

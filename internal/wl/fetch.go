@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,12 +38,15 @@ const fetchedFor = time.Second
 // the member's cgroup killed it. A sixteenth, counted with the other
 // buffers, left a budget of 256 MiB with six followers less than a
 // quarter for the store (TestTheBuffersFitTheBudget, #689's area-3
-// review).
+// review). It is at least what one range that waits pins: a piece of at
+// least maxMsg, and the value past it that rangeKVs reads before it stops
+// (#913). Below about 117 MiB that passed a thirty-second by up to
+// 720 KB; counted here, the budget counts it (sizes.worst).
 func fetchedMax(budget int64) int64 {
 	if budget == 0 {
 		return math.MaxInt64
 	}
-	return budget / 32
+	return max(budget/32, maxMsg+maxRequestBytes)
 }
 
 // fetchedAt is a value fetched, by its place, and when it came.
@@ -71,39 +75,143 @@ func (st *store) forgetFetched(off int64) {
 }
 
 // trimFetched lets go of the values fetched before since, and of the
-// oldest past max bytes.
+// oldest past max bytes, but for those a range that waits pinned.
 func (st *store) trimFetched(since time.Time, max int64) {
-	k := 0
-	for ; k < len(st.fetchedOrder); k++ {
-		e := st.fetchedOrder[k]
+	keep := st.fetchedOrder[:0]
+	for k, e := range st.fetchedOrder {
 		v, ok := st.fetched[e.off]
 		if !ok || !v.at.Equal(e.at) {
 			continue // let go of already, or kept again since
 		}
 		if !e.at.Before(since) && st.fetchedBytes <= max {
+			keep = append(keep, st.fetchedOrder[k:]...)
 			break
+		}
+		if st.pins[e.off] > 0 {
+			keep = append(keep, e)
+			continue
 		}
 		st.forgetFetched(e.off)
 	}
-	st.fetchedOrder = st.fetchedOrder[k:]
+	clear(st.fetchedOrder[len(keep):])
+	st.fetchedOrder = keep
 	if len(st.fetchedOrder) == 0 {
 		st.fetchedOrder = nil
 	}
 }
 
 // awayRead is a range that waits for values read off the loop: its
-// stream and its request.
+// stream, its request, and the values it pinned in store st (pin).
 type awayRead struct {
-	h   handle
-	msg []byte
+	h    handle
+	msg  []byte
+	st   *store
+	pins []logValue
 }
 
-// awaitValues has the range of h, msg, wait for the values the store
-// found away, and fetches them.
-func (n *node) awaitValues(h handle, msg []byte) {
-	n.awayReads = append(n.awayReads, awayRead{h: h, msg: bytes.Clone(msg)})
-	n.fetchAway()
+// pin keeps the values vs for a range that waits for them: none is let
+// go of until the range was served (unpin), so that none is fetched again
+// while it waits (#913).
+func (st *store) pin(vs []logValue) {
+	if st.pins == nil {
+		st.pins = map[int64]int{}
+	}
+	for _, v := range vs {
+		if st.pins[v.off] == 0 {
+			st.pinnedBytes += int64(v.len)
+		}
+		st.pins[v.off]++
+	}
 }
+
+// unpinOne lets go of one pin of v.
+func (st *store) unpinOne(v logValue) {
+	st.pins[v.off]--
+	if st.pins[v.off] == 0 {
+		delete(st.pins, v.off)
+		st.pinnedBytes -= int64(v.len)
+	}
+}
+
+// unpin lets go of the pins of r, a range served or gone.
+func (n *node) unpin(r *awayRead) {
+	st := r.st
+	if st == nil || st != n.st {
+		return // a store installed since holds no pins of r
+	}
+	for _, v := range r.pins {
+		st.unpinOne(v)
+	}
+	r.pins = nil
+}
+
+// awaitValues has the range of h, msg, wait for the values away, those
+// the store found away as it read the range, and fetches them. It pins
+// them while the values pinned stay within fetchedMax, the share the
+// budget counts; or the range waits unfetched, and is served again as the
+// fetches under way end, keeping its pins. Only other ranges' pins turn
+// one away, so the first always gets in. A range finds at most a piece
+// (oneShot) and the value past it away, which fetchedMax holds at every
+// budget (TestFetchedMaxHoldsARangesPins). A range served again in
+// takeFetched keeps its pins (requeue), each value pinned once.
+func (n *node) awaitValues(h handle, msg []byte, away []logValue) {
+	st := n.st
+	r := awayRead{h: h, msg: bytes.Clone(msg), st: st}
+	if q := n.requeue; q != nil {
+		if q.st == st {
+			// A pin whose place the store no longer keeps, or fetches, is
+			// let go of: a checkpoint moved its value (repoint), and it is
+			// found away again at its new place.
+			r.pins = q.pins[:0]
+			for _, v := range q.pins {
+				if _, kept := st.fetched[v.off]; kept || n.fetching[v.off] {
+					r.pins = append(r.pins, v)
+				} else {
+					st.unpinOne(v)
+				}
+			}
+			q.pins = nil
+		}
+		n.requeue = nil
+	}
+	mine := make(map[int64]bool, len(r.pins)+len(away))
+	var own, need int64
+	for _, v := range r.pins {
+		mine[v.off] = true
+		own += int64(v.len)
+	}
+	add := make([]logValue, 0, len(away))
+	for _, v := range away {
+		if mine[v.off] {
+			continue
+		}
+		mine[v.off] = true
+		add = append(add, v)
+		if st.pins[v.off] == 0 {
+			need += int64(v.len)
+		}
+	}
+	if need > 0 && st.pinnedBytes > own && st.pinnedBytes+need > fetchedMax(st.budget) {
+		// Not now: the values it found away are not fetched for it. It
+		// keeps those it pinned: let go of, they were fetched again once it
+		// got in (#1033's CI). Ranges that all wait so, with no fetch under
+		// way, let go in serveAwayReads.
+		st.away = st.away[:len(st.away)-len(away)]
+		if !n.reserving {
+			n.awayAgain = true // no fetch's end may serve it again
+		}
+	} else {
+		st.pin(add)
+		r.pins = append(r.pins, add...)
+	}
+	n.awayReads = append(n.awayReads, r)
+	if !n.reserving {
+		n.fetchAway()
+	}
+}
+
+// testFetch, if set, is told of each value a fetch reads, by its place.
+var testFetch atomic.Pointer[func(n *node, off int64)]
 
 // fetchAway reads the values the store found away off the loop, but for
 // those a fetch under way reads already.
@@ -114,6 +222,9 @@ func (n *node) fetchAway() {
 		if !n.fetching[v.off] {
 			n.fetching[v.off] = true
 			vs = append(vs, v)
+			if f := testFetch.Load(); f != nil {
+				(*f)(n, v.off)
+			}
 		}
 	}
 	st.away = st.away[:0]
@@ -171,19 +282,7 @@ func (n *node) takeFetched(st *store, ckpts [2]ckptFile, vs []logValue, got []fe
 			st.keepFetched(v.off, got[i])
 		}
 	}
-	reads := n.awayReads
-	n.awayReads = nil
-	for _, r := range reads {
-		c, s := n.clientOf(r.h)
-		if c == nil {
-			continue
-		}
-		var req rangeReq
-		if err := parseRange(r.msg, &req); err != nil {
-			continue
-		}
-		n.serveRange(c, s, &req, r.msg)
-	}
+	n.serveAwayReads()
 	// The watches that wait catch up too, before the trim: trimmed first,
 	// a fetch larger than fetchedMax lost values a watch needed, which it
 	// fetched again, turn after turn, for good (#689's area-3 review).
@@ -216,6 +315,65 @@ func (n *node) takeFetched(st *store, ckpts [2]ckptFile, vs []logValue, got []fe
 	// fetchedMax, the oldest values go, those of this fetch last.
 	n.dropFetched()
 	return nil
+}
+
+// serveAwayReads serves the ranges that waited again. One that waits
+// again keeps its pins (awaitValues); the rest were served, or are gone,
+// and let go of theirs. The values they found away are fetched together.
+// Ranges turned away while others held pins are served again as those
+// let go: in the next pass, once one was served, if no fetch is under
+// way; or by serveAwayAgain, once a range that waited for room lets go.
+// If every range that waits was turned away, by pins they hold, with no
+// fetch under way and no range that waits for room holding pins, none
+// would be served again: all but the first let go of their pins, so that
+// it gets in (#1035's review).
+func (n *node) serveAwayReads() {
+	for len(n.awayReads) > 0 {
+		reads := n.awayReads
+		n.awayReads = nil
+		n.reserving = true
+		done := 0
+		for i := range reads {
+			r := &reads[i]
+			c, s := n.clientOf(r.h)
+			var req rangeReq
+			if c == nil || parseRange(r.msg, &req) != nil {
+				n.unpin(r)
+				done++
+				continue
+			}
+			n.requeue = r
+			n.serveRange(c, s, &req, r.msg)
+			if n.requeue != nil {
+				n.unpin(r) // served: it did not wait again
+				done++
+			}
+			n.requeue = nil
+		}
+		n.reserving = false
+		n.fetchAway()
+		// Again only if a range let go of pins, which may let one turned
+		// away in. Pins held otherwise are by ranges that wait for a fetch,
+		// whose end serves these again, or for room (serveAwayAgain).
+		if len(n.fetching) > 0 {
+			return
+		}
+		if done == 0 {
+			if n.roomPinned > 0 {
+				return // they let go once built (serveAwayAgain)
+			}
+			released := false
+			for i := 1; i < len(n.awayReads); i++ {
+				if r := &n.awayReads[i]; len(r.pins) > 0 {
+					n.unpin(r)
+					released = true
+				}
+			}
+			if !released {
+				return
+			}
+		}
+	}
 }
 
 // setCkpt makes f the checkpoint file of generation gen, and lets go of

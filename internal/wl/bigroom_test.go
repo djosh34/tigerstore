@@ -222,14 +222,14 @@ func readLarge(t *testing.T, n *node, cs []*client, r largeReplies) []byte {
 	return got[5:]
 }
 
-// readerCases are #919's three readers at 83 MiB and the most the node
-// admits at 83, 137 and 191 MiB (#919's correction), each with values
+// readerCases are #919's three readers at 85 MiB and the most the node
+// admits at 85, 137 and 191 MiB (#919's correction), each with values
 // live and resident, and with values of past revisions only.
 func readerCases(t *testing.T, f func(t *testing.T, budget int64, readers int, history bool)) {
 	for _, tc := range []struct {
 		budget  int64
 		readers int
-	}{{83 << 20, 3}, {83 << 20, 5}, {137 << 20, 9}, {191 << 20, 13}} {
+	}{{85 << 20, 3}, {85 << 20, 5}, {137 << 20, 9}, {191 << 20, 13}} {
 		for _, history := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%dMiB/%d/history=%v", tc.budget>>20, tc.readers, history), func(t *testing.T) {
 				f(t, tc.budget, tc.readers, history)
@@ -243,7 +243,7 @@ func readerCases(t *testing.T, f func(t *testing.T, budget int64, readers int, h
 // socket, and a record past that goes in parts, each reading only the
 // bytes of its value it sends (#919). Main built a piece of one whole
 // 2 MiB record for every slow reader, and counted it only after: three
-// of them at 83 MiB held 7.5 MB of the client pool's 5.4 MB. A reader
+// of them at 85 MiB held 7.5 MB of the client pool's 5.4 MB. A reader
 // that reads gets its whole reply, while the others read nothing.
 func TestSlowReadersOfLargeRangesStayWithinTheClientPool(t *testing.T) {
 	readerCases(t, func(t *testing.T, budget int64, readers int, history bool) {
@@ -369,7 +369,7 @@ func drain(t *testing.T, n *node, c *client) []byte {
 // whole fails (#919's re-check). Summed again from its new copy, the sum
 // passed, and the client got the wrong byte in a whole reply.
 func TestAValueMovedBetweenPartsIsSummedOverTheBytesSent(t *testing.T) {
-	n, cs, rev := bigReaders(t, 83<<20, 1, true, kRange)
+	n, cs, rev := bigReaders(t, 85<<20, 1, true, kRange)
 	st, c := n.st, cs[0]
 	l := st.log.(*memLog)
 	id, _ := st.find([]byte("/b/0"))
@@ -403,7 +403,7 @@ func TestAValueMovedBetweenPartsIsSummedOverTheBytesSent(t *testing.T) {
 // Found by those of the revision read, a put at revision 128 shifted it
 // by a byte, failed the value's sum and stopped the node.
 func TestAPutWithIgnoreValueBetweenPartsLeavesTheValueWhole(t *testing.T) {
-	n, cs, rev := bigReaders(t, 83<<20, 1, false, kRange)
+	n, cs, rev := bigReaders(t, 85<<20, 1, false, kRange)
 	st, c := n.st, cs[0]
 	n.startBig(c, c.get(1), rangeAt(rev))
 	if len(n.bigs) != 1 || n.bigs[0].part == 0 {
@@ -443,10 +443,10 @@ func TestAPutWithIgnoreValueBetweenPartsLeavesTheValueWhole(t *testing.T) {
 
 // Clients idle at a tick that read again in one turn share what waits to
 // be sent from then on, not from the next tick (#919's re-check): three
-// at 83 MiB that sent large ranges each wrote a lone client's share, 7.4
+// at 85 MiB that sent large ranges each wrote a lone client's share, 7.4
 // MB of the client pool's 5.4 MB.
 func TestIdleClientsThatReadOnInOneTurnShareWhatWaits(t *testing.T) {
-	n, cs, rev := bigReaders(t, 83<<20, 3, false, kRange)
+	n, cs, rev := bigReaders(t, 85<<20, 3, false, kRange)
 	for _, c := range cs {
 		c.giveBufs()
 	}
@@ -477,7 +477,7 @@ func TestIdleClientsThatReadOnInOneTurnShareWhatWaits(t *testing.T) {
 // under way (#919's re-check). Counted in neither, it gave its share to
 // the others.
 func TestAnIdleReaderWithALargeReplyKeepsItsShare(t *testing.T) {
-	n, cs, rev := bigReaders(t, 83<<20, 3, false, kRange)
+	n, cs, rev := bigReaders(t, 85<<20, 3, false, kRange)
 	for _, c := range cs {
 		n.startBig(c, c.get(1), rangeAt(rev))
 		sent(t, c)

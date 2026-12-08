@@ -251,6 +251,7 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		}
 	}
 	st.noWait = true
+	a0 := len(st.away)
 	kvs, count, more, err := n.rangeKVs(r, n.kvs[:0], n.oneShot())
 	st.noWait = false
 	if errors.Is(err, errSortRoom) && r.sortTarget == sortByValue {
@@ -266,7 +267,7 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	}
 	if errors.Is(err, errAway) {
 		n.putKVs(kvs)
-		n.awaitValues(mkHandle(c, s.id), msg)
+		n.awaitValues(mkHandle(c, s.id), msg, st.away[a0:])
 		return
 	}
 	if err == nil && r.keysOnly {
