@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/djosh34/tigerstore/internal/simrun"
+	"github.com/djosh34/tigerstore/internal/wl"
 )
 
 // The segment sizes a scenario draws for a ring (#772): the default, the
@@ -55,4 +56,23 @@ func TestEachSegmentSizeRuns(t *testing.T) {
 		t.Logf("seed %d: segments of %d KiB", seed, cfg.WLSegment>>10)
 		return res.Stats
 	}, nil)
+}
+
+// TestTheRequestLimitIsOfTheRingTheRunsSegmentsMake: a ring that is no
+// multiple of the run's segment takes the request limit of the whole
+// segments wl formats. Counted in the default segment, seed 982 of
+// TestCampaign (a ring of 416,288 bytes, segments of 32 KiB) gave its
+// nodes a limit of 184,230 bytes where their ring of 393,216 takes
+// 176,038, and no node started (#799).
+func TestTheRequestLimitIsOfTheRingTheRunsSegmentsMake(t *testing.T) {
+	cfg := DefaultConfig(1)
+	cfg.Faults.DiskBudget, cfg.WLSegment = 832576, 32<<10
+	if err := wl.SetSegmentSize(cfg.WLSegment); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wl.SetSegmentSize(simSegment) }()
+	s := &Sim{cfg: cfg}
+	if got, want := s.requestLimit(), wl.RingRequestLimit(393216); got != want {
+		t.Fatalf("the nodes' request limit is %d bytes, and their ring of 393,216 bytes takes %d", got, want)
+	}
 }

@@ -1071,7 +1071,9 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 	s.mu.Lock()
 	seed := s.rng.Uint64()
 	s.mu.Unlock()
-	r, err := newSimFrom(Config{Seed: seed, Nodes: s.cfg.Nodes, Membership: s.cfg.Membership, MemoryBytes: s.cfg.MemoryBytes, snapshotWait: s.cfg.snapshotWait, ring: s.ringSize()}, s)
+	// WLSegment: the cold restart's nodes format the run's segments, and
+	// their request limit is of the ring those make (requestLimit).
+	r, err := newSimFrom(Config{Seed: seed, Nodes: s.cfg.Nodes, Membership: s.cfg.Membership, MemoryBytes: s.cfg.MemoryBytes, snapshotWait: s.cfg.snapshotWait, ring: s.ringSize(), WLSegment: s.cfg.WLSegment}, s)
 	if err != nil {
 		return err
 	}

@@ -205,9 +205,13 @@ const wlRingFree = 64 * wlSegSize
 // largest the run's ring takes (wl.RingRequestLimit, #949), etcd's 1.5 MiB
 // at most: 53,158 bytes on the fewest segments. wl formats whole segments,
 // so a ring asked for in between is smaller: the limit is of what it
-// formats.
+// formats, in segments of the run's size (Config.WLSegment): counted in
+// the default's, a ring that is no multiple of a larger segment got a
+// limit past what it takes, and its nodes refused to start (#799's seeds
+// 311 and 982, once scenarios drew the segment).
 func (s *Sim) requestLimit() int {
-	return min(wl.MaxRequestBytes, wl.RingRequestLimit(s.ringSize()/wlSegSize*wlSegSize))
+	seg := cmp.Or(s.cfg.WLSegment, simSegment)
+	return min(wl.MaxRequestBytes, wl.RingRequestLimit(s.ringSize()/seg*seg))
 }
 
 // grpcLimit is the largest gRPC message a node takes: its request limit and
