@@ -45,7 +45,7 @@ func (s *Sim) scheduleGrayFaults() {
 		s.wg.Go(s.grayClientRun)
 	}
 	if s.cfg.GrayLeaderAt > 0 {
-		s.at(s.cfg.GrayLeaderAt, s.grayLeader)
+		s.atRun(s.cfg.GrayLeaderAt, s.grayLeader)
 	}
 }
 

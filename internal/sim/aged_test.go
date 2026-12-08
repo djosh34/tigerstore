@@ -468,6 +468,51 @@ func TestBulkLoad(t *testing.T) {
 	}, nil)
 }
 
+// TestAFaultAtATimeWaitsForTheBulkLoad is #795: a fault set for a time
+// of the run (Config.FenceAt) comes that long after the bulk load, as the
+// faults drawn every so long and the windows' ends do. It fired at once
+// after a load longer than it.
+func TestAFaultAtATimeWaitsForTheBulkLoad(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Duration, cfg.BulkBytes = 10*Second, 8*bulkValue
+		cfg.Faults.DiskBudget = 16 << 20
+		cfg.Faults.DiskCapacity = int(2 * cfg.Faults.DiskBudget)
+		cfg.FenceAt = 2 * Second
+		var loaded int64
+		fenced := int64(-1)
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			loaded = s.firstWritten
+			for _, l := range s.trace {
+				if strings.Contains(l, "damage to fence it") {
+					ms, err := strconv.ParseFloat(strings.Fields(l)[0], 64)
+					if err != nil {
+						return err
+					}
+					fenced = int64(ms * float64(Millisecond))
+					break
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded <= cfg.FenceAt {
+			t.Fatalf("the load took %s, no longer than the fault's time: the test shows nothing", seconds(loaded))
+		}
+		if fenced < 0 {
+			t.Fatal("no follower was damaged to fence it")
+		}
+		t.Logf("the load ended at %s, and a follower was damaged to fence it at %s", seconds(loaded), seconds(fenced))
+		// The trace prints its times to the microsecond.
+		if fenced < loaded+cfg.FenceAt-Microsecond {
+			t.Fatalf("a follower was fenced at %s, before %s after the load's end at %s", seconds(fenced), seconds(cfg.FenceAt), seconds(loaded))
+		}
+		return res.Stats
+	}, nil)
+}
+
 // TestATxnPastTheRingIsTooLarge is #797: a bulk load's Txn of one value of
 // 256 KiB on DefaultConfig's log ring of 128 KiB, which no cut makes room
 // for. The run's nodes take requests of 53,158 bytes at most, the limit

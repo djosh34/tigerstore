@@ -187,6 +187,10 @@ type Config struct {
 	// Catchup is the applied entries a wl node keeps for followers that
 	// lag (wl.Config.CatchupEntries), wlCatchup if 0.
 	Catchup uint64
+	// WLSegment, if set, is the size of wl's log segments in this run
+	// (wl.SetSegmentSize), simSegment if 0. Scenarios draw it
+	// (scenarioSegment).
+	WLSegment int64
 	// damageKinds and netemKinds, if set, are the kinds of damage after a
 	// sync and of link faults that the run picks from, for the tests.
 	damageKinds []damageKind
@@ -764,6 +768,13 @@ type Sim struct {
 	// -1 before.
 	fenceMissed, fenceFlipsFailed, fenceTries int
 	fenceCrashesAtPass                        int
+	// lossWrite is the run's own write after the quorum was lost
+	// (writeAfterLoss): whether it was tried, or skipped as the run ended
+	// with no node up, and how it ended.
+	lossWrite struct {
+		tried, skipped bool
+		err            error
+	}
 	// lagged is LagAtEnd's follower, whose links are down until the end.
 	lagged *node
 	// downFor is how long HoldDown keeps its follower down.
@@ -1130,6 +1141,13 @@ func Run(cfg Config) (*Result, error) { return runInspect(cfg, nil) }
 // runInspect runs cfg, then calls inspect, if set, while the nodes still
 // hold still for the checks.
 func runInspect(cfg Config, inspect func(*Sim) error) (*Result, error) {
+	// The segment size is the process's, set before any node formats its
+	// ring: each gosim run is a process of its own, and under -race the
+	// runs go one at a time, each back to simSegment after it.
+	if err := wl.SetSegmentSize(cmp.Or(cfg.WLSegment, simSegment)); err != nil {
+		return nil, err
+	}
+	defer func() { _ = wl.SetSegmentSize(simSegment) }()
 	var f *Sim
 	if cfg.from != nil {
 		f = cfg.from.src
@@ -1303,6 +1321,11 @@ func (k *keptPages) Get(off int64, p []byte) error {
 // errNodes is the error of a Config.Nodes that is not 1, 3 or 5.
 var errNodes = errors.New("sim: a cluster starts with 1, 3 or 5 voters")
 
+// errCertsAndBulk: a run's certificates expire at a time set when they are
+// made, before a bulk load, which the faults wait for (atRun), so their
+// expiry cannot move with it (#795).
+var errCertsAndBulk = errors.New("sim: a run with a bulk load has no expiring certificate")
+
 // newSim sets up an empty run.
 func newSim(cfg Config) (*Sim, error) { return newSimFrom(cfg, nil) }
 
@@ -1313,6 +1336,9 @@ func newSim(cfg Config) (*Sim, error) { return newSimFrom(cfg, nil) }
 func newSimFrom(cfg Config, from *Sim) (*Sim, error) {
 	if v := cfg.voters(); v != 1 && v != 3 && v != 5 {
 		return nil, fmt.Errorf("%w: %d", errNodes, v)
+	}
+	if cfg.BulkBytes > 0 && cfg.CertExpiresAt > 0 {
+		return nil, errCertsAndBulk
 	}
 	if cfg.voters() == 1 {
 		// LagAtEnd needs a follower when the clients end, which a single
@@ -1465,6 +1491,11 @@ func (s *Sim) run() error {
 		d := s.now() - begin
 		s.healAt, s.stopAt, s.endAt = s.healAt+d, s.stopAt+d, s.endAt+d
 		s.firstWritten = d
+		// The waves are times of the faults too (atRun).
+		s.cfg.Waves = slices.Clone(s.cfg.Waves)
+		for i := range s.cfg.Waves {
+			s.cfg.Waves[i].At += d
+		}
 		s.mu.Unlock()
 	}
 	s.schedule()
@@ -1680,32 +1711,24 @@ func (s *Sim) schedule() {
 	if f.CrashEvery > 0 {
 		s.every(f.CrashEvery, s.crashRandom)
 		// One crash at a uniform time, so that no run goes without.
-		s.at(1+s.rng.Int64N(s.cfg.Duration), s.crashRandom)
+		s.atRun(1+s.rng.Int64N(s.cfg.Duration), s.crashRandom)
 	}
 	if f.LinkEvery > 0 {
 		s.wg.Go(s.changeLinks)
 		// One change at a uniform time, so that no run goes without.
-		s.at(1+s.rng.Int64N(s.cfg.Duration), func() {
+		s.atRun(1+s.rng.Int64N(s.cfg.Duration), func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if s.healed {
-				return
+			if !s.healed {
+				s.changeLinksOnce()
 			}
-			s.stats.LinkChanges++
-			if len(s.links) == 1 {
-				// A single node has only the clients' links.
-				s.setClientLinks(0.75)
-				return
-			}
-			// Any mask but all links up.
-			s.setLinks(s.rng.Uint64N(s.allLinks()))
 		})
 	}
 	s.scheduleDiskFaults()
 	s.scheduleNetFaults()
 	s.scheduleGrayFaults()
 	if s.cfg.HalfOpenAt > 0 {
-		s.at(s.cfg.HalfOpenAt, func() {
+		s.atRun(s.cfg.HalfOpenAt, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.halfOpen(s.leaderIdx(), halfOpenTimeout)
@@ -1715,16 +1738,16 @@ func (s *Sim) schedule() {
 		s.at(s.stopAt+s.cfg.ClientTimeout+100*Millisecond, s.holdBack)
 	}
 	if s.cfg.FenceAt > 0 {
-		s.at(s.cfg.FenceAt, s.fenceFollower)
+		s.atRun(s.cfg.FenceAt, s.fenceFollower)
 	}
 	if s.cfg.StallLeaderAt > 0 {
-		s.at(s.cfg.StallLeaderAt, s.stallLeader)
+		s.atRun(s.cfg.StallLeaderAt, s.stallLeader)
 	}
 	if s.cfg.DeposeLeaderAt > 0 {
 		s.at(s.cfg.DeposeLeaderAt, s.deposeLeader)
 	}
 	if s.cfg.LoseQuorum {
-		s.at(s.firstWritten+s.cfg.Duration/4, s.loseQuorum)
+		s.atRun(s.cfg.Duration/4, s.loseQuorum)
 	}
 	if s.cfg.CertExpiresAt > 0 {
 		s.at(int64(s.net.expires.Sub(s.t0))+Second, s.expireCerts)
@@ -2170,6 +2193,29 @@ func (s *Sim) after(d int64, f func()) {
 // at runs f at time t of the run, unless the run ended.
 func (s *Sim) at(t int64, f func()) { s.after(t-s.now(), f) }
 
+// atRun runs f at time t of the faults: t after they start, past the run's
+// bulk load and first write (firstWritten), as the windows' ends move by
+// them. A fault set for second 10 fired at once after a load of 30 s
+// (#795).
+func (s *Sim) atRun(t int64, f func()) { s.at(s.firstWritten+t, f) }
+
+// changeLinksOnce is the one link change drawn in the faults, so that no
+// run goes without: any mask but all links up, and for a single node,
+// which has only the clients' links, one of them down at least (#762).
+// The lock is held.
+func (s *Sim) changeLinksOnce() {
+	s.stats.LinkChanges++
+	if len(s.links) == 1 {
+		if !s.setClientLinks(0.75) {
+			j := s.rng.IntN(2)
+			s.clientLinks[0][j].up = false
+			s.clientLinkDown(0, j)
+		}
+		return
+	}
+	s.setLinks(s.rng.Uint64N(s.allLinks()))
+}
+
 // every runs f at exponential intervals of the given mean, as the waves
 // scale it, until healing.
 func (s *Sim) every(mean int64, f func()) {
@@ -2201,7 +2247,7 @@ func (s *Sim) every(mean int64, f func()) {
 // once runs f at a uniform time in the first part of the faults, then
 // again every retry until it reports true, unless the run healed.
 func (s *Sim) once(within, retry int64, f func() bool) {
-	s.at(1+s.rng.Int64N(within), func() {
+	s.atRun(1+s.rng.Int64N(within), func() {
 		for !f() {
 			s.mu.Lock()
 			healed := s.healed
@@ -2217,14 +2263,7 @@ func (s *Sim) once(within, retry int64, f func() bool) {
 // scales it. If the next wave starts first, it returns that wave's start
 // and true. The lock is held.
 func (s *Sim) waveExp(mean int64) (int64, bool) {
-	scale, next := 1.0, int64(math.MaxInt64)
-	for _, w := range s.cfg.Waves {
-		if w.At > s.now() {
-			next = w.At
-			break
-		}
-		scale = w.Scale
-	}
+	scale, next := s.wave()
 	if scale == 0 {
 		return next, true
 	}
@@ -2233,6 +2272,19 @@ func (s *Sim) waveExp(mean int64) (int64, bool) {
 		return next, true
 	}
 	return at, false
+}
+
+// wave is the scale of the wave on now, 1 before the first, and when the
+// next starts, math.MaxInt64 if none does. The lock is held.
+func (s *Sim) wave() (scale float64, next int64) {
+	scale, next = 1, math.MaxInt64
+	for _, w := range s.cfg.Waves {
+		if w.At > s.now() {
+			return scale, w.At
+		}
+		scale = w.Scale
+	}
+	return scale, next
 }
 
 // exp draws an exponential delay with the given mean, as a time. The lock
@@ -2371,9 +2423,9 @@ func (s *Sim) ran(n *node, ran <-chan struct{}) bool {
 const runEndLimit = 30 * Second
 
 // refusesDamage reports whether err is recovery refusing a log it read
-// damaged, or a wl node's checkpoint. A segment's header has no checksum of its own, so damage to its
-// format version reads as a version this build does not know; refusing
-// the log is still the safe stop (#388).
+// damaged, or a wl node's checkpoint. A segment's header has no checksum
+// of its own, so damage to its format version reads as a version this
+// build does not know; refusing the log is still the safe stop (#388).
 func refusesDamage(err error) bool {
 	return errors.Is(err, wal.ErrCorrupt) || errors.Is(err, wal.ErrFormat) ||
 		errors.Is(err, wl.ErrCorruptLog) || errors.Is(err, wl.ErrCorruptCheckpoint)
@@ -2862,7 +2914,7 @@ func (s *Sim) changeLinks() {
 	every := s.cfg.Faults.LinkEvery
 	s.mu.Lock()
 	next, wave := s.waveExp(every)
-	next = min(next, 3*every)
+	next = s.capLinkChange(next, every)
 	s.mu.Unlock()
 	for s.sleep(next - s.now()) {
 		s.mu.Lock()
@@ -2885,13 +2937,22 @@ func (s *Sim) changeLinks() {
 		s.setLinks(mask)
 		// The clients' links go down too, each direction on its own.
 		s.setClientLinks(clients)
-		// At most three times the mean, so that one random partition
-		// cannot hold through most of the faults; TestAllLinkMasks holds
-		// each mask.
 		next, wave = s.waveExp(every)
-		next = min(next, s.now()+3*every)
+		next = s.capLinkChange(next, every)
 		s.mu.Unlock()
 	}
+}
+
+// capLinkChange is next, the time of the next link change, at most three
+// times the mean the wave on now gives later, so that one random partition
+// cannot hold through most of the faults; TestAllLinkMasks holds each
+// mask. The cap ignored the wave's scale, and in a wave of no faults it
+// still set one (#772). The lock is held.
+func (s *Sim) capLinkChange(next, every int64) int64 {
+	if scale, _ := s.wave(); scale > 0 {
+		return min(next, s.now()+int64(3*scale*float64(every)))
+	}
+	return next
 }
 
 func (s *Sim) allLinks() uint64 { return 1<<uint(len(s.links)*(len(s.links)-1)) - 1 }
