@@ -16,3 +16,12 @@ func TestAnEntryThatIsNoBatchStopsTheApply(t *testing.T) {
 		t.Fatalf("applyBatch of damaged bytes gave %v, want ErrNotABatch", err)
 	}
 }
+
+// emptyBatch is the data of a batch of no ops that node 2 proposed as its
+// sequence seq: what a test's entry holds that only has to apply.
+func emptyBatch(seq byte) string {
+	b := make([]byte, batchHdr)
+	b[0], b[4] = 2, seq
+	copy(b[17:], magic)
+	return string(b)
+}
