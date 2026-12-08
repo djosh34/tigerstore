@@ -114,12 +114,13 @@ func (l *logTail) String() string {
 // still run. A put loop that stalled 3 minutes on CI left neither, and
 // its cause was not found (#1057).
 func (tc *testCluster) explain() string {
-	var s string
+	var b strings.Builder
 	for i, l := range tc.logs {
-		s += fmt.Sprintf("node %d's log, its last %d bytes at most:\n%s\n", i+1, logTailMax, l)
+		fmt.Fprintf(&b, "node %d's log, its last %d bytes at most:\n%s\n", i+1, logTailMax, l)
 	}
 	buf := make([]byte, 1<<20)
-	return s + fmt.Sprintf("goroutines:\n%s\n", buf[:runtime.Stack(buf, true)])
+	fmt.Fprintf(&b, "goroutines:\n%s\n", buf[:runtime.Stack(buf, true)])
+	return b.String()
 }
 
 // newTestCluster starts a 3-node cluster in this process; the test's end
