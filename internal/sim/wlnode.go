@@ -122,9 +122,10 @@ func (s *Sim) startWL(n *node, p *proc) error {
 		LogRing:         s.ringSize(),
 		MaxRequestBytes: s.requestLimit(),
 		Logger:          log.New(&nodeLog{s: s, n: n}, "", 0),
-		Sys:             s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p}),
 		Hooks:           &wlHooks{s: s, p: p},
 	}
+	sys := s.os.NewNode(wlDataDir, &disk{s: s, p: p}, wlNet{s: s, p: p})
+	cfg.Sys = sys
 	conn, err := grpc.NewClient(
 		"passthrough:///"+s.hostName(n.idx)+":2379",
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: s.net.ca, MinVersion: tls.VersionTLS12})),
@@ -151,6 +152,9 @@ func (s *Sim) startWL(n *node, p *proc) error {
 	s.procs.Go(func() {
 		defer close(ran)
 		err := wl.Run(p.ctx, cfg)
+		// Run waits for every goroutine it started (#937): the
+		// descriptors it left open go, as its process's would (#813).
+		sys.Exited()
 		if f := testAfterRun; f != nil {
 			f(s, p)
 		}
