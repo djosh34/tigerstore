@@ -71,11 +71,20 @@ func uvarint(b []byte) (uint64, int) {
 	return 0, -1
 }
 
+// maxFieldNum is protobuf's largest field number, and groupDepth
+// protobuf-go's limit on how deep groups nest in an unknown field.
+const (
+	maxFieldNum = 1<<29 - 1
+	groupDepth  = 10000
+)
+
 // field reads the next field of m: its number, wire type, varint value
-// or bytes, and the rest of m.
+// or bytes, and the rest of m. As protobuf-go, and so etcd, it refuses a
+// field number of 0 or past maxFieldNum, and skips a well-formed group as
+// an unknown field (#1094).
 func field(m []byte) (num int, typ int, v uint64, p []byte, rest []byte, err error) {
 	t, n := uvarint(m)
-	if n < 0 {
+	if n < 0 || t>>3-1 >= maxFieldNum {
 		return 0, 0, 0, nil, nil, errProto
 	}
 	m = m[n:]
@@ -106,8 +115,46 @@ func field(m []byte) (num int, typ int, v uint64, p []byte, rest []byte, err err
 			return 0, 0, 0, nil, nil, errProto
 		}
 		return num, typ, 0, nil, m[4:], nil
+	case 3:
+		if rest, ok := skipGroup(m, num, groupDepth); ok {
+			return num, typ, 0, nil, rest, nil
+		}
 	}
 	return 0, 0, 0, nil, nil, errProto
+}
+
+// skipGroup skips the fields of group num, whose start tag was read, up
+// to and with its end tag: what is left of m, and whether the group was
+// well formed, with groups nested in it at most depth deep.
+func skipGroup(m []byte, num, depth int) ([]byte, bool) {
+	if depth < 0 {
+		return nil, false
+	}
+	for {
+		t, n := uvarint(m)
+		if n < 0 {
+			return nil, false
+		}
+		if t&7 == 4 {
+			return m[n:], int(t>>3) == num
+		}
+		if t&7 == 3 {
+			if t>>3-1 >= maxFieldNum {
+				return nil, false
+			}
+			rest, ok := skipGroup(m[n:], int(t>>3), depth-1)
+			if !ok {
+				return nil, false
+			}
+			m = rest
+			continue
+		}
+		_, _, _, _, rest, err := field(m)
+		if err != nil {
+			return nil, false
+		}
+		m = rest
+	}
 }
 
 // rangeReq is a RangeRequest read in place.

@@ -65,3 +65,47 @@ func TestALeaseIDIsReadAsProtobufReadsIt(t *testing.T) {
 		}
 	}
 }
+
+// TestFieldsAreReadAsProtobufReadsThem is #1094: field, which every
+// request parser uses, refused a group, which protobuf-go, and so etcd,
+// skips as an unknown field, and took field number 0, which protobuf-go
+// refuses. Each input is refused or taken as proto.Unmarshal does, and
+// names the same lease.
+func TestFieldsAreReadAsProtobufReadsThem(t *testing.T) {
+	deep := func(depth int) []byte {
+		msg := []byte{0x08, 0x05}
+		for range depth {
+			msg = append(msg, 0x0b)
+		}
+		for range depth {
+			msg = append(msg, 0x0c)
+		}
+		return msg
+	}
+	for _, msg := range [][]byte{
+		{0x08, 0x05, 0x0b, 0x0c},                         // an empty group 1
+		{0x08, 0x05, 0x13, 0x08, 0x07, 0x1b, 0x1c, 0x14}, // a group 2 of a varint and a group 3
+		{0x0b, 0x0a, 0x01, 0x0c, 0x0c, 0x08, 0x05},       // an end tag's byte inside a group's bytes field
+		{0x08, 0x05, 0x0b},                               // a group that does not end
+		{0x08, 0x05, 0x0b, 0x14},                         // a group ended as another
+		{0x08, 0x05, 0x0c},                               // an end tag with no group
+		{0x08, 0x05, 0x0b, 0x00, 0x00, 0x0c},             // field number 0 in a group
+		{0x08, 0x05, 0x02, 0x00},                         // field number 0, bytes
+		{0x08, 0x05, 0x00, 0x00},                         // field number 0, a varint
+		{0x08, 0x05, 0xf8, 0xff, 0xff, 0xff, 0x0f, 0x01}, // the largest field number
+		{0x08, 0x05, 0x80, 0x80, 0x80, 0x80, 0x10, 0x01}, // one past it
+		{0x08, 0x05, 0x0e}, {0x08, 0x05, 0x0f},           // wire types 6 and 7
+		deep(groupDepth + 1), deep(groupDepth + 2),
+	} {
+		var r etcdpb.LeaseKeepAliveRequest
+		want := proto.Unmarshal(msg, &r)
+		got, err := leaseID(msg)
+		if (err != nil) != (want != nil) || err == nil && got != r.GetID() {
+			t.Errorf("leaseID of % x: %d, %v; protobuf reads %d, %v", msg[:min(len(msg), 16)], got, err, r.GetID(), want)
+		}
+		var p putReq
+		if err := parsePut(msg, &p); (err != nil) != (proto.Unmarshal(msg, &etcdpb.PutRequest{}) != nil) {
+			t.Errorf("parsePut of % x: %v; protobuf: %v", msg[:min(len(msg), 16)], err, want)
+		}
+	}
+}
