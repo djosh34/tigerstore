@@ -155,3 +155,16 @@ func TestAColdRestartsStuckNodeIsInTheRunsTrace(t *testing.T) {
 		}
 	})
 }
+
+// A map element changed in an if's own statement translates for gosim
+// (#1032): its translator panicked on one, so that no test of a package
+// that held one could be built for the simulator.
+func TestAMapElementChangedInAnIfsStatementTranslates(t *testing.T) {
+	pins := map[int64]int{4: 2}
+	if pins[4]--; pins[4] != 1 {
+		t.Fatalf("after pins[4]-- in an if: %d, want 1", pins[4])
+	}
+	if pins[4] -= 1; pins[4] != 0 {
+		t.Fatalf("after pins[4] -= 1 in an if: %d, want 0", pins[4])
+	}
+}

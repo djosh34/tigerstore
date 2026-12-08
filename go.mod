@@ -74,4 +74,4 @@ require (
 	k8s.io/utils v0.0.0-20260108192941-914a6e750570 // indirect
 )
 
-replace github.com/jellevandenhooff/gosim => github.com/djosh34/gosim v0.0.0-20261129214615-efabe690cad6
+replace github.com/jellevandenhooff/gosim => github.com/djosh34/gosim v0.0.0-20261208200255-8b011aae9cfa
