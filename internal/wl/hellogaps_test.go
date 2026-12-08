@@ -35,7 +35,7 @@ func TestARemovedLeaderCountsTheNoticesResponder(t *testing.T) {
 	notice := func(dialed, from uint64) {
 		b := binary.LittleEndian.AppendUint64(nil, removedNotice)
 		b = binary.LittleEndian.AppendUint64(b, from)
-		n.noticeIn(&peerOut{sock: sock{pt: b, pw: len(b)}, peer: dialed})
+		n.noticeIn(&peerOut{pt: b, pw: len(b), peer: dialed})
 	}
 	notice(2, 98) // a replacement at old voter 2's address
 	notice(3, 99) // and one at old voter 3's
