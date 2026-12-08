@@ -81,7 +81,7 @@ func (n *node) leaderDrops(m *pb.Message, from uint64) bool {
 		if n.ckpt == nil && !n.ringDue() {
 			n.raiseNoSpace()
 		}
-	case need+n.ringTaken() <= w.ringRoom():
+	case need+n.ringTaken() <= n.writeRoom():
 		n.ringPledged += need
 		return false
 	default:

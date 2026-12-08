@@ -70,7 +70,7 @@ func (n *node) applyAnnouncement(a *member, epoch, index uint64) error {
 	if a.run < m.run {
 		return nil
 	}
-	m.name, m.clientURLs, m.budget = a.name, a.clientURLs, a.budget
+	m.name, m.clientURLs, m.budget, m.ring = a.name, a.clientURLs, a.budget, a.ring
 	if a.format != m.format || a.run != m.run {
 		m.format, m.run = a.format, a.run
 		n.formatEpoch = index
@@ -119,7 +119,7 @@ func (n *node) announces(m *member) bool {
 		// A later start of this node announced: this run is stale.
 		return false
 	}
-	if m.name != n.self.name || !slices.Equal(m.clientURLs, n.self.clientURLs) || m.format != maxFormat || m.run != n.run || m.budget != n.announcedBudget() {
+	if m.name != n.self.name || !slices.Equal(m.clientURLs, n.self.clientURLs) || m.format != maxFormat || m.run != n.run || m.budget != n.announcedBudget() || m.ring != n.ringBytes() {
 		return true
 	}
 	return m.confirmed != n.formatEpoch && n.supportedFormat() > n.format

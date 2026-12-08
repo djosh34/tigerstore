@@ -538,6 +538,47 @@ func (w *wal) ringRoom() int64 {
 	return w.ringFree()*segSize + segSize - w.off%segSize
 }
 
+// ringBytes is the size of the node's log ring, which it announces
+// (member.ring): 0 for a log with none.
+func (n *node) ringBytes() int64 {
+	if w := n.wal; w != nil && w.ring != nil {
+		return w.ring.segs * w.ring.segSize
+	}
+	return 0
+}
+
+// writeRoom is how many bytes the log can take of new writes: its own
+// ring's room (ringRoom), and no more than the smallest ring a member
+// announced holds. Every member's ring holds two requests at the limit
+// (ringTakes), no more; a leader whose ring is larger took a third
+// while none committed, as before it noticed it had lost its quorum,
+// and, elected again with a follower of a small ring alone, could never
+// commit them: the follower dropped the append for good, as it cannot
+// cut past an entry that is not committed (#1100). A follower's cut
+// reaches the segment its last committed entry starts in at best, so
+// what the log holds from the leader's own last committed entry on,
+// with that segment, must fit the smallest ring. Rings of one size, as
+// every member's should be, take this path never: the node's own room is
+// the least.
+func (n *node) writeRoom() int64 {
+	room, own := n.wal.ringRoom(), n.ringBytes()
+	least := own
+	for i := range n.members {
+		if r := n.members[i].ring; r > 0 && r < least {
+			least = r
+		}
+	}
+	if least == own {
+		return room
+	}
+	// From the last committed entry the storage holds, or all it holds.
+	from := n.storage.offOf(n.rn.BasicStatus().GetCommit())
+	if from < 0 {
+		from = n.storage.firstRecord(n.wal.off)
+	}
+	return min(room, least-segSize-(n.wal.off-from))
+}
+
 // ringRecordSlack bounds what the log adds to a request's bytes in its
 // entry: the op's own framing within the batch (#814).
 const ringRecordSlack = 64
@@ -706,7 +747,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 		return true
 	}
 	need := int64(len(msg)) + walEntHdr + ringRecordSlack + n.callerBytes(c, s)
-	if need+n.ringTaken() <= w.ringRoom() {
+	if need+n.ringTaken() <= n.writeRoom() {
 		// The write's batch first, which its pledge goes with: charged to
 		// the batch before, its room was given back with that batch's,
 		// dropped by the leader, while it was still owed (#827's re-check).

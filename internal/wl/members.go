@@ -41,6 +41,10 @@ type member struct {
 	// budget is the memory budget the member announced, 0 for none: the
 	// key cap holds every member's (node.keyCap).
 	budget int64
+	// ring is the size of the log's ring the member announced, 0 for
+	// none: a leader takes no more uncommitted log than the least of
+	// them holds (node.leastRingRoom, #1100).
+	ring int64
 	// seed marks a member of the bootstrap conf state, applied from its
 	// ConfChange of no origin (raft.Bootstrap's): its start was checked
 	// for the bootstrap's members (Config.check). One added by a client's
@@ -96,6 +100,9 @@ const (
 	// fieldSeed is member.seed, in a checkpoint only and only if set; an
 	// announcement's is never applied (applyAnnouncement).
 	fieldSeed = 55
+	// fieldRing is the size of the member's log ring (member.ring), only
+	// if it has one.
+	fieldRing = 56
 )
 
 // appendMemberState appends m as a checkpoint keeps it.
@@ -110,10 +117,14 @@ func appendMemberState(b []byte, m *member) []byte {
 	return appendBudget(b, m)
 }
 
-// appendBudget appends m's budget, if it has one.
+// appendBudget appends m's budget and its log ring's size, each if it
+// has one.
 func appendBudget(b []byte, m *member) []byte {
 	if m.budget > 0 {
 		b = appendVarintField(b, fieldBudget, uint64(m.budget))
+	}
+	if m.ring > 0 {
+		b = appendVarintField(b, fieldRing, uint64(m.ring))
 	}
 	return b
 }
@@ -167,6 +178,8 @@ func parseAnnouncement(b []byte) (member, uint64, error) {
 			m.budget = int64(min(v, 1<<62))
 		case fieldSeed:
 			m.seed = v != 0
+		case fieldRing:
+			m.ring = int64(min(v, 1<<62))
 		}
 		b = rest
 	}
@@ -517,7 +530,7 @@ func (n *node) publish() {
 		return
 	}
 	n.publishAt = n.now.Add(publishEvery)
-	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.announcedBudget()}
+	self := member{id: n.id, name: n.self.name, clientURLs: n.self.clientURLs, format: maxFormat, run: n.run, budget: n.announcedBudget(), ring: n.ringBytes()}
 	n.addOp(noHandle, kMemberAttrs, appendAnnouncement(&self, n.formatEpoch))
 }
 
