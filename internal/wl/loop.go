@@ -559,17 +559,17 @@ func (l *loop) syncDials() {
 		}
 	}
 	keep := map[uint64]bool{}
-	self := n.peerAddr()
 	for i := range want {
 		m := &want[i]
-		addr := m.peerAddr()
-		// A member at this node's own address is one it replaced, whose
-		// removal it has not applied yet. Dialed, it would be this node,
-		// which would take what Raft sends that member; etcd's peer
-		// handler refuses a stream not meant for it.
-		if m.id == n.id || addr == self {
+		// A member at this node's own address is dialed too: it may be one
+		// this node replaced, whose removal it has not applied yet, or the
+		// address may be stale in this node's own list. The connection
+		// names the member it is for, and the node it reaches refuses it
+		// if that's not its own ID (takeHandoffs, #939).
+		if m.id == n.id {
 			continue
 		}
+		addr := m.peerAddr()
 		keep[m.id] = true
 		if d := l.dials[m.id]; d != nil && d.addr == addr {
 			continue
