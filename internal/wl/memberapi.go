@@ -112,7 +112,9 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 			cc.Type = pb.ConfChangeAddLearnerNode.Enum()
 		} else {
 			cc.Type = pb.ConfChangeAddNode.Enum()
-			err = n.readyToAddVoter()
+			if err = n.readyToAddVoter(); err == nil {
+				err = n.connectedForAdd()
+			}
 		}
 		// An add the apply refuses anyway, past the learners or on a
 		// peer URL taken, gets etcd's error there, not the budget's.
@@ -281,9 +283,18 @@ func (n *node) readyToAddVoter() error {
 	if started < voters/2+1 {
 		return errNotEnoughStarted
 	}
-	// etcd's mayAddMember then asks for a connection to every voter
-	// (isConnectedFullySince).
-	if n.connectedVoters() < n.voters() {
+	return nil
+}
+
+// connectedForAdd is the connectivity etcd's mayAddMember asks before an
+// add (isConnectedToQuorumAfterAddingNewMemberSince): the new member
+// counts as out of reach, so the voters the node reaches, itself among
+// them, must make a quorum of the voters and one more. A cluster of one
+// voter adds freely. etcd asks it before a learner's add too; wl asks it
+// only before a voter's, as before #1069: a learner joins three voters
+// with one down (TestANodeBehindAMemberItDoesNotKnowCatchesUpFromIt).
+func (n *node) connectedForAdd() error {
+	if voters := n.voters(); voters > 1 && n.connectedVoters() < (voters+1)/2+1 {
 		return errUnhealthy
 	}
 	return nil

@@ -3,6 +3,7 @@ package wl
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -431,8 +432,25 @@ func TestTheStrictRemoveCheckCountsAsEtcds(t *testing.T) {
 	if err := n.readyToRemove(2); !errors.Is(err, errUnhealthy) {
 		t.Errorf("removing voter 2, the only one the node reaches: %v, want %v", err, errUnhealthy)
 	}
-	if err := n.readyToAddVoter(); !errors.Is(err, errUnhealthy) {
-		t.Errorf("adding a voter with a link to 1 of 3 other voters: %v, want %v", err, errUnhealthy)
+	// An add, as etcd's mayAddMember: the node reaches 2 of 4 voters,
+	// no quorum of the 5 there would be with the new member out of reach.
+	if err := n.connectedForAdd(); !errors.Is(err, errUnhealthy) {
+		t.Errorf("an add with a link to 1 of 3 other voters: %v, want %v", err, errUnhealthy)
+	}
+	// Five voters, one down: the 4 the node reaches make a quorum of 6,
+	// and etcd takes the add (#1069's review).
+	n.members = append(n.members, member{id: 5, name: "node5"})
+	n.peersOut = map[uint64]*peerOut{2: {}, 3: {}, 4: {}}
+	if err := cmp.Or(n.readyToAddVoter(), n.connectedForAdd()); err != nil {
+		t.Errorf("an add with 5 voters named, 4 of them reached: %v, want it proposed", err)
+	}
+	n.peersOut = map[uint64]*peerOut{2: {}, 3: {}}
+	if err := n.connectedForAdd(); !errors.Is(err, errUnhealthy) {
+		t.Errorf("an add with 5 voters, 3 of them reached, no quorum of 6: %v, want %v", err, errUnhealthy)
+	}
+	n.members, n.peersOut = n.members[:1], nil
+	if err := n.connectedForAdd(); err != nil {
+		t.Errorf("an add in a cluster of one voter: %v", err)
 	}
 }
 
