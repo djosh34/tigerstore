@@ -623,7 +623,7 @@ func (n *node) cutLog() {
 		// The ring needs the space more than a follower that lags needs
 		// the entries: that one gets the checkpoint as a snapshot, and
 		// the cut may reach the checkpoint (logring.go).
-		s.compact(min(n.applied, s.snap.GetMetadata().GetIndex()))
+		s.compact(min(n.applied, s.snap.GetMetadata().GetIndex(), n.snapKeep()))
 	}
 	if !ringHoldCut.Load() {
 		n.removeAll(n.wal.cut(min(n.ckptCut, s.firstRecord(n.wal.off))))
@@ -691,6 +691,7 @@ func (n *node) ringRefuses(c *client, s *stream, msg []byte) bool {
 	case kTxn:
 		puts = txnCost(msg) != 0
 	}
+	n.releaseSnapKeep()
 	if puts && w.ringShort() {
 		if err := n.alarmRefusal(s.kind, msg); err != nil {
 			n.reject(c, s, err)

@@ -90,10 +90,10 @@ func TestTheBuffersFitTheBudget(t *testing.T) {
 	}
 }
 
-// The least budgets of #760's table: a cluster of three keeps 140 MiB,
-// and its members that bootstrap it start with at least 161 MiB, room for
+// The least budgets of #760's table: a cluster of three keeps 144 MiB,
+// and its members that bootstrap it start with at least 164 MiB, room for
 // a learner as well (startFollowers); a learner that joins them starts at
-// the same 161 MiB. A cluster of seven needs 224 MiB. Up to six
+// the same 164 MiB. A cluster of seven needs 227 MiB. Up to six
 // followers, the tables' line (the manager's ruling C3, #1036) leaves the
 // key cap less than keyCapFloor past an empty store's tables below these,
 // where the buffers alone kept 83, 110, 137, 164, 191 and 220 MiB.
@@ -101,16 +101,16 @@ func TestTheLeastBudgetsAreTheTables(t *testing.T) {
 	for _, c := range []struct {
 		followers int
 		mib       int64
-	}{{1, 120}, {2, 140}, {3, 161}, {4, 182}, {5, 202}, {6, 224}} {
+	}{{1, 123}, {2, 144}, {3, 164}, {4, 185}, {5, 206}, {6, 227}} {
 		if got := leastBudget(c.followers); got != c.mib<<20 {
 			t.Errorf("%d followers: a least budget of %d MiB, want %d MiB", c.followers, got>>20, c.mib)
 		}
 	}
-	if got := leastBudget(startFollowers(3, false)); got != 161<<20 {
-		t.Errorf("three voters start with a least budget of %d MiB, want 161 MiB", got>>20)
+	if got := leastBudget(startFollowers(3, false)); got != 164<<20 {
+		t.Errorf("three voters start with a least budget of %d MiB, want 164 MiB", got>>20)
 	}
-	if got := leastBudget(startFollowers(4, true)); got != 161<<20 {
-		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 161 MiB", got>>20)
+	if got := leastBudget(startFollowers(4, true)); got != 164<<20 {
+		t.Errorf("a learner that joins three voters starts with a least budget of %d MiB, want 164 MiB", got>>20)
 	}
 }
 
