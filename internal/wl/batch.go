@@ -62,11 +62,9 @@ func (n *node) addOp(h handle, kind uint8, msg []byte) {
 	n.batch = append(append(n.batch, oh[:]...), msg...)
 	n.batchOps++
 	n.batchOwn = append(n.batchOwn, h)
-	var fl uint8
-	if n.noSpace || n.corrupt {
-		fl = alarmFlags(kind, msg)
-	}
-	n.batchFlags = append(n.batchFlags, fl)
+	// Kept whether an alarm is up or not: one may be applied before the
+	// leader's refusal comes (refused, #1140).
+	n.batchFlags = append(n.batchFlags, alarmFlags(kind, msg))
 	if n.putTimings != nil {
 		n.tracePutAdd(h, n.fwdSeq, n.batchOps-1)
 	}

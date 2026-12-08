@@ -331,16 +331,15 @@ const (
 )
 
 // alarmFlags are the alarms that would forbid a write of kind, whether up
-// or not.
+// or not. What NOSPACE forbids, CORRUPT forbids too.
 func alarmFlags(kind uint8, req []byte) uint8 {
-	var f uint8
 	if noSpaceForbids(kind, req) {
-		f |= forbidNoSpace
+		return forbidNoSpace | forbidCorrupt
 	}
 	if corruptForbids(kind, req) {
-		f |= forbidCorrupt
+		return forbidCorrupt
 	}
-	return f
+	return 0
 }
 
 // alarmErr is the error the alarms up now give a write whose alarmFlags

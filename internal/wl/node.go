@@ -142,8 +142,8 @@ type node struct {
 	batchOwn    []handle
 	// batchAlarm is the error the alarms up gave the open batch's writes
 	// as they came, nil if they allow them: a batch never holds writes of
-	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn,
-	// taken while an alarm is up, else 0. batchCaller is whether its last
+	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn.
+	// batchCaller is whether its last
 	// op is a caller op, whose write comes next, in the same batch.
 	batchAlarm  error
 	batchFlags  []uint8

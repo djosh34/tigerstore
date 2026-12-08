@@ -121,11 +121,13 @@ func (n *node) isRefusal(f []byte) bool {
 
 // refused answers the writes of the batch the leader dropped, which never
 // apply, as too many requests: its clients may send them again. A write
-// that the alarms still up forbid gets their error instead, CORRUPT first
-// (fwdBatch.flags, alarmErr): a put through a follower whose leader's ring
-// is short is refused with NOSPACE once the alarm is up, not as busy for
-// good (#818's review). The batch's bytes may be gone by then, the ring's
-// span taken back (dropForward), so its ops' flags were kept as it came.
+// that the alarms up now forbid gets their error instead, CORRUPT first
+// (fwdBatch.flags, alarmErr), whether the alarm came before the write or
+// after (#1140): a put through a follower whose leader's ring is short is
+// refused with NOSPACE once the alarm is up, not as busy for good (#818's
+// review). The batch's bytes may be gone by then, the ring's span taken
+// back (dropForward), so each op's flags, the alarms that would forbid
+// it, were kept as it came.
 func (n *node) refused(f []byte) {
 	seq := binary.LittleEndian.Uint64(f[1:])
 	b := &n.fwd[seq&(fwdSlots-1)]
@@ -141,9 +143,8 @@ func (n *node) refused(f []byte) {
 				}
 			}
 			if busy {
-				// Forbidden as of the write's admission, whose alarm
-				// flags the batch kept: an alarm applied since does not
-				// count (#1139's re-check; #1140).
+				// Forbidden as of now, from the flags the batch kept
+				// (#1139's re-check, #1140).
 				if f := testBusy.Load(); f != nil {
 					(*f)(n, busyForward, i < len(b.flags) && n.alarmErr(b.flags[i]) != nil)
 				}
