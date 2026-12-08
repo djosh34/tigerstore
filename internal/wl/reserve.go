@@ -435,8 +435,7 @@ func (n *node) stepHeld(hr *heldReply) bool {
 	st := hr.st
 	recs := n.kvs[:0]
 	defer func() {
-		clear(recs)
-		n.kvs = recs[:0]
+		n.putKVs(recs)
 	}()
 	away := false
 	st.noWait = true

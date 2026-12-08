@@ -609,8 +609,7 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 		}
 		if err != nil || rec == nil && (i != 0 || !split) {
 			st.noWait = false
-			clear(recs)
-			n.kvs = recs[:0]
+			n.putKVs(recs)
 			n.abortBig(c, s)
 			return false
 		}
@@ -618,8 +617,7 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 	}
 	st.noWait = false
 	if away {
-		clear(recs)
-		n.kvs = recs[:0]
+		n.putKVs(recs)
 		b.fetching = true
 		n.fetchAway()
 		b.recount()
@@ -650,8 +648,7 @@ func (n *node) buildPiece(b *bigRange, c *client, s *stream, target int) bool {
 		b.part = 0
 		k++
 	}
-	clear(recs)
-	n.kvs = recs[:0]
+	n.putKVs(recs)
 	if err != nil || w.left != 0 {
 		// A value that did not check, or a record of another size than its
 		// state said: the frames are cut short.

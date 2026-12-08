@@ -252,14 +252,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	kvs, count, more, err := n.rangeKVs(r, n.kvs[:0], n.oneShot())
 	st.noWait = false
 	if errors.Is(err, errBig) {
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		n.startBig(c, s, msg)
 		return
 	}
 	if errors.Is(err, errAway) {
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		n.awaitValues(mkHandle(c, s.id), msg)
 		return
 	}
@@ -280,8 +278,7 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		body += 32 * (len(kvs)/initialStreamChunk + 1)
 	}
 	if err == nil && !n.msgRoom(c, int64(5+body)) {
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		if n.cannotFit(int64(5 + body)) {
 			// It could never fit: it goes in pieces (reserve.go).
 			n.startBig(c, s, msg)
@@ -294,14 +291,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	n.gs.rangesN++
 	if err != nil {
 		n.replyError(c, s.id, codeInternal, err.Error())
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return
 	}
 	if s.kind == kRangeStream {
 		n.streamRange(c, s, r, kvs, count, more)
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return
 	}
 	if !s.began.IsZero() {
@@ -318,8 +313,7 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	}
 	writeVarintNZ(&w, 4, uint64(count))
 	n.endReply(c, s, &w)
-	clear(kvs)
-	n.kvs = kvs[:0]
+	n.putKVs(kvs)
 }
 
 // streamRange answers a RangeStream with the records of its range as
@@ -537,6 +531,22 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 		kvs, more = kvs[:k0+int(r.limit)], true
 	}
 	return kvs, count, more, nil
+}
+
+// kvsKeep is the most slots n.kvs keeps for the next reply once one is
+// sent: a range of many keys took a slot array of 24 bytes a candidate,
+// and kept it for good, counted nowhere (#1002).
+const kvsKeep = 4096
+
+// putKVs hands kvs back, n.kvs's array, emptied: kept for the next reply
+// up to kvsKeep slots, and let go past that.
+func (n *node) putKVs(kvs [][]byte) {
+	clear(kvs)
+	if cap(kvs) > kvsKeep {
+		n.kvs = nil
+		return
+	}
+	n.kvs = kvs[:0]
 }
 
 // readLimit is how many of its keys, in key order, range r reads, as
