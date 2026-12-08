@@ -960,12 +960,27 @@ func TestAFollowerOfASmallerRingKeepsUp(t *testing.T) {
 			t.Fatalf("a put a byte past the limit %d: %v; want it refused as too large", limit, err)
 		}
 	}
-	// end is where node 2's log writes next.
+	// end is where node 2's log writes next, once it stood still for 20
+	// ms: a put answers as it commits on the leader, and the follower
+	// writes the commit's hard state after, later still on a loaded host,
+	// so one look could miss a record on its way (the test failed so in
+	// full runs under load, never alone).
 	end := func() int64 {
 		t.Helper()
-		var off int64
-		if !onLoop(loopOf(tc.ids[1]), func() { off = loopOf(tc.ids[1]).n.wal.off }) {
-			t.Fatal("node 2's loop ran nothing posted")
+		look := func() (off int64) {
+			if !onLoop(loopOf(tc.ids[1]), func() { off = loopOf(tc.ids[1]).n.wal.off }) {
+				t.Fatal("node 2's loop ran nothing posted")
+			}
+			return off
+		}
+		off := look()
+		for range 100 {
+			time.Sleep(20 * time.Millisecond)
+			now := look()
+			if now == off {
+				break
+			}
+			off = now
 		}
 		return off
 	}
@@ -980,7 +995,7 @@ func TestAFollowerOfASmallerRingKeepsUp(t *testing.T) {
 		// its own cost again and a pad that misses is followed by another.
 		at := end()
 		for try := 0; segSize-at%segSize < short-8 || segSize-at%segSize > short+8; try++ {
-			if try == 8 {
+			if try == 40 {
 				t.Fatalf("round %d: node 2's log is at %d bytes before a segment's end after %d pads; want %d", round, segSize-at%segSize, try, short)
 			}
 			gap := segSize - short - at%segSize
