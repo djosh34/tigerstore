@@ -132,3 +132,28 @@ func TestANoticesPagesGoOnAsTheRemovedSetGrows(t *testing.T) {
 		t.Fatalf("three notices, a removal between each, never offered ID %d of the last page", high)
 	}
 }
+
+// #1075's two-voter case: voters 1 and 2, node 1 fences its removal cut
+// off from node 2; member 9 is added and node 2 removed. Only member 9 is
+// left to tell node 1, and it was no voter at node 1's removal: its own
+// notice counts for nothing, but its list names voter 2 as removed since,
+// which is voter 2's consent (removalConsent, #1006), and the fence lets
+// go. With notices of the old voters alone, node 1 ran for good.
+func TestAFenceLetsGoOnANewMembersListOfTheOldVoters(t *testing.T) {
+	n := gateNode(t)
+	n.st, _ = newTestStore(t)
+	t.Cleanup(func() { _ = n.st.close() })
+	n.members = []member{{id: 1}, {id: 2}}
+	n.rn, n.lead = newTestRawNode(t), n.id
+	if err := n.storageApply(removalApply(t, n.id)); err != nil || n.selfRemoval.apply == nil {
+		t.Fatalf("the removal was not fenced: %v", err)
+	}
+	feed(n, &peerOut{peer: 9}, notifier(t, 9, 1).noticeBytes(n.id))
+	if n.selfRemoval.ready {
+		t.Fatal("a notice from a member that was no voter at the removal, naming no old voter, released the fence")
+	}
+	feed(n, &peerOut{peer: 9}, notifier(t, 9, 1, 2).noticeBytes(n.id))
+	if !n.selfRemoval.ready {
+		t.Fatal("node 1 stayed fenced after member 9's notice named voter 2, the other voter at its removal, as removed")
+	}
+}
