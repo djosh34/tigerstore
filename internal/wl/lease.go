@@ -352,7 +352,11 @@ func (n *node) leaseKeepAlive(c *client, s *stream, msg []byte) {
 	if s.kaBad {
 		return
 	}
-	e, err := keepAliveEntry(msg)
+	msg, err := wireNorm(msg)
+	var e []byte
+	if err == nil {
+		e, err = keepAliveEntry(msg)
+	}
 	if err != nil {
 		if s.alive != 0 {
 			s.kaBad = true

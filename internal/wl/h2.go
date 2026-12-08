@@ -1244,7 +1244,18 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 			n.tracePutEvent(n.putTimingOf(s), "received", -1)
 		}
 		p = p[5+l:]
-		if err := n.request(c, s, msg); errors.Is(err, errProto) {
+		// A request wl reads by hand is first made one its reader reads
+		// as protobuf-go does (wireNorm). A keepalive's is, behind the
+		// keepalives before it (leaseKeepAlive); the Auth service's and
+		// the side calls' are read by protobuf-go itself.
+		var err error
+		if s.kind != kLeaseKeepAlive && !authKind(s.kind) && !sideKind(s.kind) {
+			msg, err = wireNorm(msg)
+		}
+		if err == nil {
+			err = n.request(c, s, msg)
+		}
+		if errors.Is(err, errProto) {
 			// A request it cannot read ends the call, not the
 			// connection, as grpc-go answers it.
 			if s.watch {

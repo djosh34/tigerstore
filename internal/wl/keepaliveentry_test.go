@@ -2,6 +2,7 @@ package wl
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
@@ -66,12 +67,13 @@ func TestALeaseIDIsReadAsProtobufReadsIt(t *testing.T) {
 	}
 }
 
-// TestFieldsAreReadAsProtobufReadsThem is #1094: field, which every
-// request parser uses, refused a group, which protobuf-go, and so etcd,
-// skips as an unknown field, and took field number 0, which protobuf-go
-// refuses. Each input is refused or taken as proto.Unmarshal does, and
-// names the same lease.
-func TestFieldsAreReadAsProtobufReadsThem(t *testing.T) {
+// TestAClientsMessageIsReadAsProtobufReadsIt is #1094: field, which every
+// request parser uses, refuses a group, which protobuf-go, and so etcd,
+// skips as an unknown field, and takes field number 0, which protobuf-go
+// refuses. A client's message goes through wireNorm first: each input is
+// then refused or taken as proto.Unmarshal does, and names the same lease
+// and the same key.
+func TestAClientsMessageIsReadAsProtobufReadsIt(t *testing.T) {
 	deep := func(depth int) []byte {
 		msg := []byte{0x08, 0x05}
 		for range depth {
@@ -86,6 +88,7 @@ func TestFieldsAreReadAsProtobufReadsThem(t *testing.T) {
 		{0x08, 0x05, 0x0b, 0x0c},                         // an empty group 1
 		{0x08, 0x05, 0x13, 0x08, 0x07, 0x1b, 0x1c, 0x14}, // a group 2 of a varint and a group 3
 		{0x0b, 0x0a, 0x01, 0x0c, 0x0c, 0x08, 0x05},       // an end tag's byte inside a group's bytes field
+		{0x0b, 0x0c, 0x0a, 0x01, 0x6b, 0x13, 0x14},       // a key between two groups
 		{0x08, 0x05, 0x0b},                               // a group that does not end
 		{0x08, 0x05, 0x0b, 0x14},                         // a group ended as another
 		{0x08, 0x05, 0x0c},                               // an end tag with no group
@@ -97,15 +100,49 @@ func TestFieldsAreReadAsProtobufReadsThem(t *testing.T) {
 		{0x08, 0x05, 0x0e}, {0x08, 0x05, 0x0f},           // wire types 6 and 7
 		deep(groupDepth + 1), deep(groupDepth + 2),
 	} {
-		var r etcdpb.LeaseKeepAliveRequest
-		want := proto.Unmarshal(msg, &r)
-		got, err := leaseID(msg)
-		if (err != nil) != (want != nil) || err == nil && got != r.GetID() {
-			t.Errorf("leaseID of % x: %d, %v; protobuf reads %d, %v", msg[:min(len(msg), 16)], got, err, r.GetID(), want)
+		var ka etcdpb.LeaseKeepAliveRequest
+		var put etcdpb.PutRequest
+		want := proto.Unmarshal(msg, &ka)
+		_ = proto.Unmarshal(msg, &put)
+		short := msg[:min(len(msg), 16)]
+		norm, err := wireNorm(msg)
+		if (err != nil) != (want != nil) {
+			t.Errorf("wireNorm of % x: %v; protobuf: %v", short, err, want)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if got, err := leaseID(norm); err != nil || got != ka.GetID() {
+			t.Errorf("leaseID of % x: %d, %v; protobuf reads %d", short, got, err, ka.GetID())
 		}
 		var p putReq
-		if err := parsePut(msg, &p); (err != nil) != (proto.Unmarshal(msg, &etcdpb.PutRequest{}) != nil) {
-			t.Errorf("parsePut of % x: %v; protobuf: %v", msg[:min(len(msg), 16)], err, want)
+		if err := parsePut(norm, &p); err != nil || !bytes.Equal(p.key, put.GetKey()) {
+			t.Errorf("parsePut of % x: key %q, %v; protobuf reads %q", short, p.key, err, put.GetKey())
 		}
+	}
+}
+
+// TestTheLogsReaderReadsAsItDid is #1094's review: field reads the log's
+// entries too, at every apply and replay, so it must take and refuse what
+// it always did. A put with a field number 0, which a release before
+// #1094 took and logged, still applies as that put; refused now, a node
+// replaying the entry would skip a write the others applied. A group,
+// which no release logged, is still refused: wireNorm takes it out of a
+// client's message before the log.
+func TestTheLogsReaderReadsAsItDid(t *testing.T) {
+	var p putReq
+	logged := []byte{0x0a, 0x01, 'k', 0x02, 0x00, 0x12, 0x01, 'v'}
+	if err := parsePut(logged, &p); err != nil || string(p.key) != "k" || string(p.value) != "v" {
+		t.Fatalf("a logged put with a field number 0: key %q, value %q, %v; want it read as the put of k to v, as before", p.key, p.value, err)
+	}
+	if err := checkPut(logged); err != nil {
+		t.Fatalf("checkPut of a logged put with a field number 0: %v; want it taken, as before", err)
+	}
+	if err := parsePut([]byte{0x0a, 0x01, 'k', 0x0b, 0x0c}, &p); !errors.Is(err, errProto) {
+		t.Fatalf("a put with a group, read without wireNorm: %v; want %v, as before", err, errProto)
+	}
+	if _, err := wireNorm(logged); !errors.Is(err, errProto) {
+		t.Fatalf("a client's put with a field number 0: %v; want it refused, as protobuf refuses it", err)
 	}
 }
