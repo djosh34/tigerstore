@@ -117,8 +117,8 @@ func fakeRun(t *testing.T, fs *fakeServer, path string, valueSize int, rate floa
 }
 
 // fakeRunErr is fakeRun, returning the run's error with its stats: a run
-// that ends with requests never sent or never answered counts them in the
-// cohort's failures as it returns its error.
+// that reaches the drain deadline with requests never sent or never
+// answered counts them in the cohort's failures as it returns its error.
 func fakeRunErr(t *testing.T, fs *fakeServer, path string, valueSize int, rate float64, d time.Duration) (*stats, error) {
 	t.Helper()
 	// Everything is built before the dial, as the generator does: nothing
@@ -170,13 +170,17 @@ func TestFakeServerFlowControl(t *testing.T) {
 }
 
 // TestFakeServerOpenLoop runs the open loop at 2000/s for 0.5 s: about
-// 1000 arrivals, each of which must go out and be answered, late if the
-// runner is slow. Arrivals come from the worker's seeded arrival RNG, so
-// the cohort, the requests that arrived in the window, is the same however
-// fast the runner is, and is checked exactly; the completions inside the
-// window are not (ops), and a slow runner's fell below a floor on them with
-// no error (#1146). So it checks that every arrival was counted, sent and
-// answered, not how many completed per second of real time.
+// 1000 arrivals, each of which must go out at or after its intended time
+// and be answered, late if the runner is slow. Arrivals come from the
+// worker's seeded arrival RNG, so the cohort, the requests that arrived in
+// the window, is the same however fast the runner is: it must be exactly
+// the arrivals that RNG gives, and they must be about 1000, so that a gap
+// of the wrong rate, which would move both, fails too. The completions
+// inside the window are not checked (ops): a slow runner's fell below a
+// floor on them with no error (#1146). The one limit left that a runner's
+// speed reaches is the 5 s drain after the phase, past which arrivals
+// never sent fail the run (fakeRunErr): a quarter of a CPU took about
+// 2.4 s of it.
 func TestFakeServerOpenLoop(t *testing.T) {
 	const rate, d = 2000, 500 * time.Millisecond
 	// The arrivals the worker draws: its gaps from the same seed, until the
@@ -186,12 +190,19 @@ func TestFakeServerOpenLoop(t *testing.T) {
 	for at := gaps.gap(rate); at < int64(d); at += gaps.gap(rate) {
 		want++
 	}
+	if want < 700 || want > 1300 {
+		t.Fatalf("the seeded RNG gives %d arrivals at %d/s for %v, want about 1000", want, rate, d)
+	}
 	fs := startFake(t, 0, time.Second)
 	s, err := fakeRunErr(t, fs, "/ok", 1024, rate, d)
-	t.Logf("cohort %d of %d arrivals, failed %d, ops %d in the window, errors %v, run error %v", s.cohort, want, s.cohortFailed, s.ops, s.errs, err)
-	if err != nil || len(s.errs) > 0 || s.cohortFailed != 0 || s.ops == 0 || s.cohort != want {
-		t.Fatalf("cohort %d of %d arrivals at %d/s for %v, failed %d, ops %d, errors %v, run error %v", s.cohort, want, rate, d, s.cohortFailed, s.ops, s.errs, err)
+	// Latency from the intended time is at least latency from the send:
+	// a request sent before its intended time would make it less.
+	early := s.resp.sum < s.service.sum
+	if err != nil || len(s.errs) > 0 || s.cohortFailed != 0 || s.cohort != want || s.acked != want || early {
+		t.Fatalf("cohort %d and acked %d of %d arrivals at %d/s for %v, sent before their time %v (latency sums %.0f from intended, %.0f from sent), failed %d, ops %d in the window, errors %v, run error %v",
+			s.cohort, s.acked, want, rate, d, early, s.resp.sum, s.service.sum, s.cohortFailed, s.ops, s.errs, err)
 	}
+	t.Logf("cohort and acked %d of %d arrivals, %d of them completed inside the window", s.cohort, want, s.ops)
 }
 
 func TestFakeServerErrors(t *testing.T) {
