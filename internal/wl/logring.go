@@ -808,11 +808,25 @@ func ringTakes(ring int64, limit int) error {
 	return nil
 }
 
-// ringLimit is limit, or half the log's ring when that is less: the bound
-// of a membership change (rawLimit), which takes no --max-request-bytes.
+// memberChangeRoom is the most a membership change's entry may take in a
+// ring of segs segments of size bytes: half of what the ring holds past
+// its reserve, less a segment. A change pledges no room in the ring
+// (ringRefuses passes it by), and the cut cannot pass a change's entry
+// before a checkpoint past its apply, so the ring must hold two back to
+// back, with the segment the first starts in, outside its reserve. At
+// half the ring, a second change right after a first waited for a
+// segment only its own apply could free: its client timed out, the
+// change never applied, and later writes failed (#1090).
+func memberChangeRoom(segs, size int64) int64 {
+	return (segs-ringReserve(segs))*size/2 - size
+}
+
+// ringLimit is limit, or what the log's ring takes of a membership
+// change (memberChangeRoom) when that is less: the bound of one
+// (rawLimit), which takes no --max-request-bytes.
 func (n *node) ringLimit(limit int) int {
 	if w := n.wal; w != nil && w.ring != nil {
-		return int(min(int64(limit), w.ring.segs*w.ring.segSize/2))
+		return int(min(int64(limit), memberChangeRoom(w.ring.segs, w.ring.segSize)))
 	}
 	return limit
 }
