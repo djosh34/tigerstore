@@ -259,7 +259,7 @@ func openWAL(dir string, stage int, keep, from int64, fn func(r *walRecord) erro
 // its ring, and one made without a ring keeps none. Its ring's end is
 // checked to the ring's end.
 func openWALRing(dir string, stage int, ring, keep, from int64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALRun(sysEnv{}, dir, stage, ring, keep, from, 0, fn)
+	return openWALRun(dir, stage, ring, keep, from, 0, fn)
 }
 
 // openWALRun is openWALRing for the node's start run (nextRun), which
@@ -267,8 +267,8 @@ func openWALRing(dir string, stage int, ring, keep, from int64, fn func(r *walRe
 // ring's end is checked within a stage where this binary wrote it, two
 // where #977's did (marked, ringBound). Run 0 is none: it is checked to
 // the ring's end.
-func openWALRun(sys sysEnv, dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
-	return openWALArchived(sys, dir, "", stage, ring, keep, from, run, fn)
+func openWALRun(dir string, stage int, ring, keep, from int64, run uint64, fn func(r *walRecord) error) (*wal, error) {
+	return openWALArchived(sysEnv{}, dir, "", stage, ring, keep, from, run, fn)
 }
 
 // openWALArchived is openWALRun with an archive (Config.LogArchive), ""
