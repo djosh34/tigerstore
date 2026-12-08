@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -143,8 +144,11 @@ func TestAColdRestartsStuckNodeIsInTheRunsTrace(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "the cold restart: node 2: its last process did not return from Run") {
 			t.Fatalf("the cold restart's error: %v; want it to name node 2's process", err)
 		}
-		if trace := strings.Join(s.trace, "\n"); !strings.Contains(trace, "cold restart: node 2: its last process did not return from Run within 30.000 s of the run's shutdown") {
-			t.Fatalf("the run's trace does not name the cold restart's stuck node:\n%s", trace)
+		named := slices.ContainsFunc(s.trace, func(l string) bool {
+			return strings.Contains(l, "cold restart:") && strings.Contains(l, "node 2: its last process did not return from Run within 30.000 s of the run's shutdown")
+		})
+		if !named {
+			t.Fatalf("the run's trace does not name the cold restart's stuck node:\n%s", strings.Join(s.trace, "\n"))
 		}
 		if err := s.shutdown(); err != nil {
 			t.Fatal(err)
