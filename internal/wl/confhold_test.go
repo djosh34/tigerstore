@@ -122,11 +122,11 @@ func TestARetriedProposalOfAChangeIsHeld(t *testing.T) {
 func TestASingleVoterAddsItsSecond(t *testing.T) {
 	n, _ := testNode(t)
 	n.members = []member{{id: 1, name: "n1"}}
-	if err := n.readyForVoters(1); err != nil {
+	if err := n.readyToAddVoter(); err != nil {
 		t.Fatalf("a cluster of one voter may not add its second: %v", err)
 	}
 	n.members = append(n.members, member{id: 2, name: "n2"})
-	if err := n.readyForVoters(1); err == nil {
+	if err := n.readyToAddVoter(); err == nil {
 		t.Fatal("two voters, one of them not reached, may add a third")
 	}
 }

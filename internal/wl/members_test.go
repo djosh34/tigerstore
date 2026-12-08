@@ -431,7 +431,7 @@ func TestTheStrictRemoveCheckCountsAsEtcds(t *testing.T) {
 	if err := n.readyToRemove(2); !errors.Is(err, errUnhealthy) {
 		t.Errorf("removing voter 2, the only one the node reaches: %v, want %v", err, errUnhealthy)
 	}
-	if err := n.readyForVoters(1); !errors.Is(err, errUnhealthy) {
+	if err := n.readyToAddVoter(); !errors.Is(err, errUnhealthy) {
 		t.Errorf("adding a voter with a link to 1 of 3 other voters: %v, want %v", err, errUnhealthy)
 	}
 }

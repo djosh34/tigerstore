@@ -111,7 +111,7 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 			cc.Type = pb.ConfChangeAddLearnerNode.Enum()
 		} else {
 			cc.Type = pb.ConfChangeAddNode.Enum()
-			err = n.readyForVoters(1)
+			err = n.readyToAddVoter()
 		}
 		// An add the apply refuses anyway, past the learners or on a
 		// peer URL taken, gets etcd's error there, not the budget's.
@@ -262,12 +262,12 @@ func (n *node) voters() int {
 	return len(n.members) - n.learners()
 }
 
-// readyForVoters is etcd's strict check before more voters: the voters
-// started must make a quorum of the voters there would be. As etcd's
-// isReadyToAddVotingMember, a cluster of one voter may add its second,
-// as a restored cluster grows.
-func (n *node) readyForVoters(more int) error {
-	started, voters := n.started(0), n.voters()+more
+// readyToAddVoter is etcd's strict check before one more voter: the
+// voters started must make a quorum of the voters there would be. As
+// etcd's isReadyToAddVotingMember, a cluster of one voter may add its
+// second, as a restored cluster grows.
+func (n *node) readyToAddVoter() error {
+	started, voters := n.started(0), n.voters()+1
 	if started == 1 && voters == 2 {
 		return nil
 	}
