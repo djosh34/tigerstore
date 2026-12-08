@@ -409,3 +409,35 @@ func TestARangeStreamsRoomCountsItsChunks(t *testing.T) {
 		t.Errorf("a RangeStream of 100 keys in %d messages of %d bytes took room for %d bytes", msgs, sent, c.roomHeld)
 	}
 }
+
+// TestAReadOnlyTxnPastTheRequestLimitIsServed is #1081: etcd proposes no
+// read-only Txn, so --max-request-bytes, its limit on proposals, does not
+// bound one; only gRPC's limit does. wl refused it as too large. With a
+// limit of 16 KiB, a Txn of 128 ranges of about 20 KB is answered, its
+// compare decided and its ranges read; with a put in it, it is refused.
+func TestAReadOnlyTxnPastTheRequestLimitIsServed(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.config = func(c *Config) { c.MaxRequestBytes = 16 << 10 }
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	key := func(i int) string { return fmt.Sprintf("/ro/%03d/%s", i, strings.Repeat("k", 150)) }
+	if _, err := c.Put(ctx, key(7), "seven"); err != nil {
+		t.Fatal(err)
+	}
+	var gets []clientv3.Op
+	for i := range 128 {
+		gets = append(gets, clientv3.OpGet(key(i)))
+	}
+	r, err := c.Txn(ctx).If(clientv3.Compare(clientv3.Value(key(7)), "=", "seven")).Then(gets...).Else(clientv3.OpGet(key(0))).Commit()
+	if err != nil {
+		t.Fatalf("a read-only Txn of 128 ranges, about 20 KB, past a --max-request-bytes of 16 KiB: %v; want it served, as etcd serves it", err)
+	}
+	if !r.Succeeded || len(r.Responses) != 128 || string(r.Responses[7].GetResponseRange().Kvs[0].Value) != "seven" {
+		t.Errorf("the read-only Txn: succeeded %v, %d responses; want its 128 ranges, the eighth with the value put", r.Succeeded, len(r.Responses))
+	}
+	if _, err := c.Txn(ctx).Then(append(gets[:127:127], clientv3.OpPut(key(0), "v"))...).Commit(); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("the same Txn with a put: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
+}

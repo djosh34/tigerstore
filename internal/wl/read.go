@@ -156,6 +156,12 @@ func (n *node) serveReads() {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")
 					}
 					continue
+				case kTxn:
+					// A read-only Txn past the request limit (request).
+					if err := n.applyTxn(msg, 0, c, s); err != nil {
+						n.reject(c, s, err)
+					}
+					continue
 				}
 				var req rangeReq
 				if err := parseRange(msg, &req); err != nil {
