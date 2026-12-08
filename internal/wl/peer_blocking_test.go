@@ -238,9 +238,12 @@ func TestTheLoopReadStillYieldsAfterAnInterrupt(t *testing.T) {
 		return err
 	})
 	t.Cleanup(func() { finishPeerCall(t, fd, done) })
-	waitForPeerSocketCall(t, tid, unix.SYS_READ, fd, inBuf)
-	if err := unix.Tgkill(os.Getpid(), tid, unix.SIGURG); err != nil {
-		t.Fatal(err)
+	// A read the runtime's own SIGURG already ended yielded as this
+	// test's signal would make it: it is checked the same (#1116).
+	if waitForPeerSocketCallOrReturn(t, tid, unix.SYS_READ, fd, inBuf, result) {
+		if err := unix.Tgkill(os.Getpid(), tid, unix.SIGURG); err != nil {
+			t.Fatal(err)
+		}
 	}
 	select {
 	case err := <-result:
@@ -255,6 +258,20 @@ func TestTheLoopReadStillYieldsAfterAnInterrupt(t *testing.T) {
 	}
 	if got, err := s.readSock(); got || err != nil {
 		t.Fatalf("the non-blocking EAGAIN changed behavior: got %v, error %v", got, err)
+	}
+}
+
+// A call that returned before its thread was seen in the syscall ends the
+// wait at once: the wait for the thread alone failed after 5 s (#1116).
+func TestTheWaitForAnInterruptedCallTakesItsReturn(t *testing.T) {
+	tid, result, done := peerLockedCall(func() error { return nil })
+	<-done
+	started := time.Now()
+	if waitForPeerSocketCallOrReturn(t, tid, unix.SYS_READ, -1, inBuf, result) {
+		t.Fatal("a call that returned was seen in its read")
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Fatalf("the wait took %v for a call that had returned", took)
 	}
 }
 
