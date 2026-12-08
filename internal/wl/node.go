@@ -570,16 +570,18 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		n.queueRead(mkHandle(c, s.id), s.kind, msg)
 	case kTxn:
+		// etcd's order: the quota, then what the request holds, then its
+		// size (#1082).
+		if !n.quotaLeft(kTxn, msg) {
+			n.refuseNoSpace(c, s)
+			return nil
+		}
 		if err := checkRequest(kTxn, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
 		if n.lagRefuses(kTxn, msg) {
 			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals, busyLag)
-			return nil
-		}
-		if !n.quotaLeft(kTxn, msg) {
-			n.refuseNoSpace(c, s)
 			return nil
 		}
 		h, refuse := n.keyCapRefuses(kTxn, msg)
@@ -609,16 +611,16 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
 		}
+		if !n.quotaLeft(s.kind, msg) {
+			n.refuseNoSpace(c, s)
+			return nil
+		}
 		if err := checkRequest(s.kind, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
 		if n.lagRefuses(s.kind, msg) {
 			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals, busyLag)
-			return nil
-		}
-		if !n.quotaLeft(s.kind, msg) {
-			n.refuseNoSpace(c, s)
 			return nil
 		}
 		h, refuse := n.keyCapRefuses(s.kind, msg)

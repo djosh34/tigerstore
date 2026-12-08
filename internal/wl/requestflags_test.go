@@ -57,6 +57,41 @@ func TestTheRequestFlagsBindAsEtcds(t *testing.T) {
 	}
 }
 
+// TestAWritesChecksRunInEtcdsOrder is #1082: etcd checks a write against
+// the quota, then for what it holds (the op count, duplicate keys), then
+// for its size as proposed. wl checked the size first and the quota
+// last: a Txn past the op count and the size was refused as too large,
+// and one past the quota and the op count as too many operations, with
+// no NOSPACE alarm.
+func TestAWritesChecksRunInEtcdsOrder(t *testing.T) {
+	const limit = 64 << 10
+	for _, c := range []struct {
+		name  string
+		quota int64
+		value int
+		want  error
+	}{
+		{"past the op count and the size", -1, 20 << 10, rpctypes.ErrTooManyOps},
+		{"past the quota and the op count", 32 << 10, 8 << 10, rpctypes.ErrNoSpace},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+				tc.config = func(cfg *Config) { cfg.MaxRequestBytes, cfg.MaxTxnOps, cfg.QuotaBackendBytes = limit, 5, c.quota }
+			})
+			cl := tc.client(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var ops []clientv3.Op
+			for i := range 6 {
+				ops = append(ops, clientv3.OpPut(fmt.Sprintf("/order/%d", i), strings.Repeat("v", c.value)))
+			}
+			if _, err := cl.Txn(ctx).Then(ops...).Commit(); !errors.Is(err, c.want) {
+				t.Errorf("a Txn of 6 puts of %d bytes, %s: %v; want %v, as etcd answers it", c.value, c.name, err, c.want)
+			}
+		})
+	}
+}
+
 // TestAManyOpTxnPastTheQuotaIsRefused is #968's review: the quota let a
 // Txn in without reading it when its bytes and the metadata of 128
 // operations fit, etcd's default --max-txn-ops. With --max-txn-ops 1024,

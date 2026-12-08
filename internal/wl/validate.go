@@ -73,30 +73,27 @@ func (n *node) headerBytes(c *client, s *stream) int {
 }
 
 // checkRequest checks a write or a Txn of kind before it is proposed. As
-// etcd's server, it limits the size of the request as etcd would
-// replicate it, with hdr, its header (headerBytes), to limit
-// (node.requestLimit), and a Txn to maxOps operations (--max-txn-ops).
+// etcd's server, it limits a Txn to maxOps operations (--max-txn-ops),
+// and the size of the request as etcd would replicate it, with hdr, its
+// header (headerBytes), to limit (node.requestLimit): in etcd's order,
+// which checks what a request holds before its size as proposed (#1082).
 func checkRequest(kind uint8, msg []byte, hdr, limit, maxOps int) error {
-	if raftRequestBytes(len(msg), hdr)+len(msg) > limit {
-		return invalid(msgTooLarge)
-	}
+	var err error
 	switch kind {
 	case kPut:
-		return checkPut(msg)
+		err = checkPut(msg)
 	case kDel:
-		return checkDel(msg)
+		err = checkDel(msg)
 	case kTxn:
-		if err := checkTxn(msg, maxOps); err != nil {
-			return err
+		err = checkTxn(msg, maxOps)
+		for branch := 2; err == nil && branch <= 3; branch++ {
+			err = intervals(msg, branch)
 		}
-		for branch := 2; branch <= 3; branch++ {
-			if err := intervals(msg, branch); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
-	return nil
+	if err == nil && raftRequestBytes(len(msg), hdr)+len(msg) > limit {
+		return invalid(msgTooLarge)
+	}
+	return err
 }
 
 func checkRange(r *rangeReq, msg []byte) error {
