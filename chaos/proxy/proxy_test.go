@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"syscall"
 	"testing"
@@ -303,15 +304,15 @@ func TestReset(t *testing.T) {
 	}
 }
 
-// TestRateMakesOneLinkSlower sets a rate on one of two links to the same
+// TestRateHoldsALinkToItsRate sets a rate on one of two links to the same
 // echo. A rate has no burst: each chunk waits len/Rate before its write,
 // one after another (Proxy.write), so the rated link's round trip takes at
-// least the message over the rate, however slow the runner. The other
-// link's time is in the message only: that it is much faster is a
-// comparison of wall-clock times, which a slow runner's unlimited round
-// trip, 81 and 94 ms under -race, broke (#791). The hit counts show the
-// fault reaches the rated link alone.
-func TestRateMakesOneLinkSlower(t *testing.T) {
+// least the message over the rate, however slow the runner. The unlimited
+// link's time is logged, not checked: a slow runner can make any
+// wall-clock comparison fail (#791). The hit counts show where the fault
+// is counted, by the rated proxy's reader; where it acts, in the writer,
+// TestARateHoldsItsLinkAlone shows.
+func TestRateHoldsALinkToItsRate(t *testing.T) {
 	addr := echo(t)
 	fast, cf := start(t, addr, 1)
 	slow, cs := start(t, addr, 1)
@@ -325,11 +326,49 @@ func TestRateMakesOneLinkSlower(t *testing.T) {
 	_, df := roundTrip(t, cf, msg)
 	_, ds := roundTrip(t, cs, msg)
 	if ds < floor {
-		t.Fatalf("128 KiB took %v on the slow link, under the %v its rate of %d B/s holds it at least, and %v on the fast one", ds, floor, f.Rate, df)
+		t.Fatalf("128 KiB took %v on the slow link, under the %v floor its rate of %d B/s sets, and %v on the fast one", ds, floor, f.Rate, df)
 	}
 	t.Logf("128 KiB took %v on the slow link, at least %v by its rate, and %v on the fast one", ds, floor, df)
 	if slow.Stats().Hits == 0 || fast.Stats().Hits != 0 {
 		t.Fatalf("hits slow %d fast %d", slow.Stats().Hits, fast.Stats().Hits)
+	}
+}
+
+// TestARateHoldsItsLinkAlone checks where a rate acts, by order, not by
+// time: while a rate of 1 B/s holds 64 bytes on one link, a 64 KiB round
+// trip on another link to the same echo completes, with nothing of the
+// held link's sent yet; a heal then releases its bytes (as
+// TestHealReleasesHeldBytes). A writer that paced through state the links
+// share would hold the other link's round trip too, and never complete it.
+func TestARateHoldsItsLinkAlone(t *testing.T) {
+	addr := echo(t)
+	free, cf := start(t, addr, 1)
+	held, ch := start(t, addr, 1)
+	set(t, held, Fault{Kind: Rate, Dir: Forward, Rate: 1})
+	// One chunk of 64 bytes at 1 B/s is held for about a minute, longer
+	// than any round trip of the other link.
+	if _, err := ch.Write(make([]byte, 64)); err != nil {
+		t.Fatal(err)
+	}
+	for held.Stats().ForwardBytes < 64 {
+		runtime.Gosched()
+	}
+	msg := make([]byte, 64<<10)
+	if _, err := cf.Write(msg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(cf, make([]byte, len(msg))); err != nil {
+		t.Fatal(err)
+	}
+	if st := held.Stats(); st.ForwardSent != 0 {
+		t.Fatalf("the held link sent %d bytes before the heal: its rate did not hold them", st.ForwardSent)
+	}
+	if free.Stats().Hits != 0 {
+		t.Fatalf("the free link counted %d hits", free.Stats().Hits)
+	}
+	set(t, held, Fault{Kind: None})
+	if _, err := io.ReadFull(ch, make([]byte, 64)); err != nil {
+		t.Fatalf("the held bytes did not come back after the heal: %v", err)
 	}
 }
 
