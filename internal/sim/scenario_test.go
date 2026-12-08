@@ -166,9 +166,10 @@ func Scenario(seed uint64) Config {
 		cfg.LinkDelay = d
 		cfg.Faults.MaxDelay = max(cfg.Faults.MaxDelay, 2*d)
 	}
-	// The budgets start at the least a wl node keeps: below about 255
-	// MiB its buffers leave its store less than a quarter of the budget
-	// (TestTheBuffersFitTheBudget), and it takes the budget anyway (#760).
+	// The budgets start at 256 MiB, the generator's own lower bound, not
+	// the least a wl node starts on, which is 161 MiB for three members
+	// (#1105): below about 255 MiB a node's buffers leave its store less
+	// than a quarter of the budget (TestTheBuffersFitTheBudget).
 	if rng.IntN(2) == 0 {
 		cfg.MemoryBytes = logUniform(rng, 256<<20, 4<<30)
 	}

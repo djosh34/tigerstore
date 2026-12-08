@@ -225,7 +225,7 @@ A fresh scenario (`TestScenarios`, `Scenario` in `internal/sim/scenario_test.go`
 - the clients: their number, and how many use clientv3;
 - the faults: none, 16 times further apart than `DefaultConfig`'s, as often, or 4 times closer, for 20 to 80 s; in half the runs with faults their rates change once to three times during the run (`Config.Waves`);
 - the links' own delays: up to 2, 5, 10 or 25 ms (`Config.LinkDelay`), kept after healing, with a connection's buffer grown to match (#761);
-- the memory budget: off, or from 256 MiB, the least a node keeps (#760), to 4 GiB;
+- the memory budget: off, or from 256 MiB to 4 GiB (a node starts on less: 161 MiB at least for three members, #760);
 - the entries kept for followers that lag: 64, 1,000, or wl's production 100,000;
 - the size of the small keys' values.
 
