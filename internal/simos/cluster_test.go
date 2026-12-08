@@ -292,15 +292,15 @@ func TestAWatchCatchesUpWithAPageCacheThatHoldsNothing(t *testing.T) {
 
 // TestEachValueARangeWaitsForIsFetchedOnce is #913: ranges that wait
 // for values read off the loop, more of them at once than the loop keeps
-// (fetchedMax, 4.5 MiB at a budget of 144 MiB), with a page cache that
-// holds nothing. A value fetched for a range that waited was let go of
+// (fetchedMax, 5 MiB at a budget of 161 MiB, the least three nodes start
+// with), with a page cache that holds nothing. A value fetched for a range that waited was let go of
 // past fetchedMax before the range was served, and the range fetched it
 // again; #913's profile has each value fetched 14 to 19 times. Each is
 // read from the disk once now: the serving node reads no place twice, and
 // the bytes the reads that wait take are at most the values' own.
 func TestEachValueARangeWaitsForIsFetchedOnce(t *testing.T) {
 	c := newSimCluster(t)
-	c.budget = 144 << 20
+	c.budget = 161 << 20
 	for i := range 3 {
 		c.start(t, i)
 	}
