@@ -76,9 +76,22 @@ const memberRetry = 20 * time.Second
 // about 5 MiB of log on each node, so the ring wraps, and a node
 // checkpoints every quarter of it, whose cut gives segments back: the
 // archive keeps them, and the checkers read each log from its first
-// segment (merged, committed.ReadArchived, #948). A node takes requests of
-// half its ring at most, 1 MiB, far past -env's largest.
-var nodeArgs = []string{"--unsafe-segment-bytes", strconv.Itoa(envSegment), "--unsafe-log-ring-bytes", strconv.Itoa(8 * envSegment)}
+// segment (merged, committed.ReadArchived, #948). A ring takes a request
+// limit it holds two requests of, with a segment and a follower's margin
+// (wl.RingRequestLimit, #949): some 890 KiB for this ring, below etcd's
+// default limit of 1.5 MiB, on which a node refuses to start. So the
+// nodes take requests of envRequestLimit, far past -env's largest.
+var nodeArgs = []string{
+	"--unsafe-segment-bytes", strconv.Itoa(envSegment), "--unsafe-log-ring-bytes", strconv.Itoa(envRing),
+	"--max-request-bytes", strconv.Itoa(envRequestLimit),
+}
+
+// envRing is the log ring of -env's nodes, and envRequestLimit their
+// --max-request-bytes.
+const (
+	envRing         = 8 * envSegment
+	envRequestLimit = 512 << 10
+)
 
 // envSegment is the size of a segment of -env's nodes' logs, which this
 // process reads its logs with too (wl.SetSegmentSize).

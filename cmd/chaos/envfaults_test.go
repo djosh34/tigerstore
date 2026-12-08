@@ -5,13 +5,38 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/djosh34/tigerstore/internal/wl"
 )
+
+// -env's nodes start on their ring: it takes their request limit (#949).
+// With the 2 MiB ring of #948 and etcd's default limit of 1.5 MiB, which
+// the nodes had with no --max-request-bytes, wl refuses to start.
+func TestEnvNodesRingTakesTheirRequestLimit(t *testing.T) {
+	if err := wl.SetSegmentSize(envSegment); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wl.SetSegmentSize(64 << 20) }) // wl's default
+	most := wl.RingRequestLimit(envRing)
+	if envRequestLimit > most {
+		t.Fatalf("-env's nodes take requests of %d bytes, and their ring of %d bytes takes a limit of %d at most", envRequestLimit, envRing, most)
+	}
+	if 1572864 <= most {
+		t.Fatalf("the ring takes etcd's default limit: the test shows nothing (most %d)", most)
+	}
+	i := slices.Index(nodeArgs, "--max-request-bytes")
+	if i < 0 || i+1 >= len(nodeArgs) || nodeArgs[i+1] != strconv.Itoa(envRequestLimit) {
+		t.Fatalf("the nodes' arguments set no --max-request-bytes of %d: %v", envRequestLimit, nodeArgs)
+	}
+}
 
 // A MemberRemove that ran out of time while the cluster had no leader
 // applied once one was elected, and the next try failed the run on
