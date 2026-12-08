@@ -129,11 +129,17 @@ type stream struct {
 	// says a Txn has no write, etcd's ReadonlyTxn.
 	began    time.Time
 	readonly bool
-	ended    bool   // the client ended its side
-	buf      []byte // a gRPC message across DATA frames
-	counted  int64  // what of buf its client counts in partial
-	watch    bool
-	wids     []int32 // the watchers of a watch stream
+	ended    bool // the client ended its side
+	// alive counts a keepalive stream's keepalives in the log and not
+	// answered; kaBad says one that did not parse came behind them, which
+	// ends the stream once they are answered (leaseKeepAlive, #1092).
+	// Both fit the padding before buf.
+	kaBad   bool
+	alive   uint16
+	buf     []byte // a gRPC message across DATA frames
+	counted int64  // what of buf its client counts in partial
+	watch   bool
+	wids    []int32 // the watchers of a watch stream
 	// nextWatch is the next watch ID a create that names none may take.
 	nextWatch int64
 	fail      []byte // a Txn's failure branch, kept here and not replicated
@@ -1238,7 +1244,18 @@ func (c *client) data(n *node, s *stream, p []byte) error {
 			n.tracePutEvent(n.putTimingOf(s), "received", -1)
 		}
 		p = p[5+l:]
-		if err := n.request(c, s, msg); errors.Is(err, errProto) {
+		// A request wl reads by hand is first made one its reader reads
+		// as protobuf-go does (wireNorm). A keepalive's is, behind the
+		// keepalives before it (leaseKeepAlive); the Auth service's and
+		// the side calls' are read by protobuf-go itself.
+		var err error
+		if s.kind != kLeaseKeepAlive && !authKind(s.kind) && !sideKind(s.kind) {
+			msg, err = wireNorm(msg)
+		}
+		if err == nil {
+			err = n.request(c, s, msg)
+		}
+		if errors.Is(err, errProto) {
 			// A request it cannot read ends the call, not the
 			// connection, as grpc-go answers it.
 			if s.watch {

@@ -68,7 +68,9 @@ func sizeFor(budget int64) sizes {
 // worst, with followers: the rings and the stage mapped outside Go's
 // heap, and on the heap every follower's send buffer full, the entries
 // Raft's storage holds, the leader's uncommitted proposals, the kept
-// stream buffers, the client pool and its reserve (#727), and the values
+// stream buffers, the client pool and its reserve (#727), the records an
+// install hands the held replies, a reserve's worth more (ownHeld,
+// #896), and the values
 // fetched off the loop that it keeps (fetchedMax), with the quarter more
 // Go needs to collect in (store.goNeed). A client connection's own
 // buffers are per connection and left out, as etcd leaves them out.
@@ -76,7 +78,7 @@ func (z sizes) worst(budget int64, followers int) int64 {
 	// A send buffer grows to at most four times what waits in it, its
 	// backlog and one message on top (sock.openRec).
 	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8)
-	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + z.reserve() + fetchedMax(budget)
+	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + 2*z.reserve() + fetchedMax(budget)
 	return z.mapped() + heap + heap/4
 }
 
@@ -98,7 +100,7 @@ func keeps(budget int64, followers int) bool {
 const emptyTables = hashStart * 8
 
 // leastBudget is the least memory budget, in whole MiB, that a node keeps
-// with followers, and every budget above it: 140 MiB for a cluster of
+// with followers, and every budget above it: 144 MiB for a cluster of
 // three. For up to 8 followers it keeps every smaller cluster too
 // (TestTheBuffersFitTheBudget); Config.check and budgetKeeps hold the
 // budget to it.
@@ -109,12 +111,9 @@ const emptyTables = hashStart * 8
 // with 95 followers, 3052 MiB keeps and 3072 MiB, whose stage doubles,
 // does not (#786). So every budget up to it is checked; past it every
 // size grows with the budget or stays, and a budget keeps whatever a
-// smaller one does, until the key cap's scaling overflows (tablesLineOf's
-// room*1000, #1104). Measured from the least a GiB at a time, with no
-// followers every GiB keeps up to 13,114,648,382,406,656 bytes and the
-// next, about 11,927 TiB, does not; with 2, 8 or 95 followers, up to
-// 14,753,553,051,549,696 bytes or more, and none a GiB further, about
-// 13,418 TiB (#958's review, Astra 2, and its re-check).
+// smaller one does. The key cap's scaling once overflowed past about
+// 11,927 TiB, where a budget kept nothing (#1104); it no longer does
+// (TestTheTablesLineHoldsPastItsOldOverflow).
 func leastBudget(followers int) int64 {
 	least := int64(1 << 20)
 	for b := least; b <= steadyBudget; b += 1 << 20 {
@@ -157,9 +156,9 @@ func startFollowers(members int, join bool) int {
 // count: it is refused only where the cluster already passed the
 // budget. Two adds asked of two nodes at once, or an add asked of a node
 // whose budget is larger than another member's, are not caught here:
-// every member is meant to run with the same budget, and one that does
-// not keep the cluster says so as it applies the add
-// (node.applyConfChange).
+// every member must run with the same budget (README, #1056): one that
+// does not keep the cluster says so as it applies the add
+// (node.applyConfChange), and nothing then holds it within its budget.
 func (n *node) budgetKeeps(members int) error {
 	if n.st.budget <= 0 || n.st.budget >= leastBudget(members-1) {
 		return nil

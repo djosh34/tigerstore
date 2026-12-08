@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -185,7 +186,9 @@ func (l *loop) sideServersFor(m *sideMethod) (*sideServers, error) {
 // kept counts in its client's share of requests sent in part, and is
 // refused past it as one sent in part is: kept uncounted, the Lock or
 // Election calls a client never ended held any memory it sent (#689's
-// area-4 review).
+// area-4 review). Its DATA waited for room as a part does
+// (waitsForRoom), so it is refused for want of room only as a part is,
+// once it waited requestTimeout (#737).
 func (n *node) sideRequest(c *client, s *stream, msg []byte) {
 	h := mkHandle(c, s.id)
 	if _, ok := n.takeSideReq(h); ok {
@@ -193,7 +196,7 @@ func (n *node) sideRequest(c *client, s *stream, msg []byte) {
 		return
 	}
 	k := int64(len(msg))
-	if c.partial+k > n.connIn || n.cpool+k > n.sizes.clientInBufs() {
+	if c.partial+k > n.connIn || !n.roomFor(c, k) {
 		n.toldBusy(busyBuffer, s.kind, msg)
 		n.reject(c, s, errTooManyRequests)
 		return
@@ -374,6 +377,13 @@ const forwardTimeout = requestTimeout + time.Second
 // timed out.
 var errForwardTimeout = status.Error(codes.Unavailable, msgTimeout)
 
+// errUnanswered is a forward that got no answer from the leader: the
+// dial, the handshake or the exchange failed. It is the forward's
+// timeout to a client; a leader's own answer of a timeout is not it
+// (a gRPC status equals another of its code and message, and wraps
+// none), so promoteThrough tells the two apart.
+var errUnanswered = fmt.Errorf("no answer from the leader: %w", errForwardTimeout)
+
 // forwardPromote has the leader at peer address addr run the
 // MemberPromote req for the client of h by deadline, in a goroutine of
 // its own, and answers that client with the leader's answer. It returns
@@ -385,10 +395,63 @@ func (l *loop) forwardPromote(h handle, lead uint64, addr string, req []byte, de
 	}
 	ctx, cancel := context.WithDeadline(l.ctx, deadline)
 	l.goes.Go(func() {
-		reply, err := l.askPromote(ctx, lead, addr, []byte(token), req)
+		reply, err := l.promoteThrough(ctx, lead, addr, l.leaderNow, []byte(token), req)
 		l.post(func() error { l.n.sideEnd(h, true, reply, err); return nil })
 	})
 	return cancel
+}
+
+// forwardRetry is how long a forward that did not reach the leader waits
+// before it looks for the leader again.
+const forwardRetry = 100 * time.Millisecond
+
+// promoteThrough asks the leader at addr for a promotion until a leader
+// answers or ctx ends. A forward that fails on the way, as to a leader
+// that stopped before the dial, finds the leader again (leader) and goes
+// to it, as etcd's PromoteMember does within its one deadline; before,
+// the follower forwarded once and its client timed out, with a new
+// leader up (#1070). A leader's answer ends it, a refusal or its own
+// timeout too.
+func (l *loop) promoteThrough(ctx context.Context, lead uint64, addr string, leader func(context.Context) (uint64, string), frames ...[]byte) ([]byte, error) {
+	for {
+		if addr != "" {
+			reply, err := l.askPromote(ctx, lead, addr, frames...)
+			if !errors.Is(err, errUnanswered) {
+				return reply, err
+			}
+		}
+		select {
+		case <-time.After(forwardRetry):
+		case <-ctx.Done():
+			return nil, errForwardTimeout
+		}
+		lead, addr = leader(ctx)
+	}
+}
+
+// leaderNow asks the loop for the leader Raft knows and its peer
+// address: 0 and none while there is no leader, or once ctx ended.
+func (l *loop) leaderNow(ctx context.Context) (uint64, string) {
+	type leader struct {
+		id   uint64
+		addr string
+	}
+	ch := make(chan leader, 1)
+	l.post(func() error {
+		n := l.n
+		v := leader{id: n.rn.BasicStatus().Lead}
+		if i := n.memberAt(v.id); i >= 0 {
+			v.addr = n.members[i].peerAddr()
+		}
+		ch <- v
+		return nil
+	})
+	select {
+	case v := <-ch:
+		return v.id, v.addr
+	case <-ctx.Done():
+		return 0, ""
+	}
 }
 
 // askPromote sends the leader at addr the frames of a promotion, and
@@ -402,7 +465,7 @@ func (l *loop) askPromote(ctx context.Context, lead uint64, addr string, frames 
 	switch {
 	case err != nil:
 		l.logger.Printf("forward a promotion to %s: %v", addr, err)
-		return nil, errForwardTimeout
+		return nil, errUnanswered
 	case code != 0:
 		return nil, status.Error(codes.Code(code), string(b[k:]))
 	}
@@ -459,7 +522,7 @@ func (l *loop) waitApplied(ctx context.Context, token string) error {
 		wait := make(chan bool, 1)
 		l.post(func() error {
 			n := l.n
-			wait <- n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
+			wait <- n.auth.enabled && n.jwt == nil && n.applied < index && index <= n.storage.lastIndex()
 			return nil
 		})
 		select {

@@ -8,7 +8,7 @@ import (
 	"github.com/djosh34/tigerstore/internal/simrun"
 )
 
-// A wl node's run gives back its store and rings as it returns in the
+// A wl node's run gives back its store, rings and log stage (#1143) as it returns in the
 // simulator's builds too (#1130): with a crash every second, every
 // process that made a store and returned (wl.Hooks.Stopping) gave it
 // back, its store and every ring closed (wl.Hooks.Released),

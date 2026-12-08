@@ -83,9 +83,9 @@ func run() error {
 			"--peer-trusted-ca-file", filepath.Join(certs, "ca.pem"),
 			// As the version's own test server sets UnsafeNoFsync: tests
 			// such as TestCompact give a request 100 ms, which one fsync
-			// on a shared runner can pass. etcd honours it; tigerstore
-			// takes it and fsyncs anyway (#1108), so run.sh runs
-			// TestCompact on a tmpfs (#802).
+			// on a shared runner can pass. tigerstore honours it as etcd
+			// does (#1113). run.sh still runs TestCompact alone on a
+			// tmpfs (#802, #1114).
 			"--unsafe-no-fsync",
 		}
 		if etcd != "" {

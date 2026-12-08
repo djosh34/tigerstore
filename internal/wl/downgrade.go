@@ -151,7 +151,8 @@ func (n *node) downgradeRequest(c *client, s *stream, msg []byte) error {
 }
 
 // applyDowngrade starts or ends a downgrade. Its answer names the
-// cluster version before it, as etcd's does; a CANCEL's names none.
+// cluster version before it, as etcd's does: a CANCEL's too, which etcd
+// answers with the cluster version its monitor raises only later (#1093).
 func (n *node) applyDowngrade(req []byte, c *client, s *stream) error {
 	r, err := parseDowngrade(req)
 	if err != nil {
@@ -165,10 +166,7 @@ func (n *node) applyDowngrade(req []byte, c *client, s *stream) error {
 	case downgradeEnable:
 		n.downgrade, _ = n.downgradeTarget(r.version)
 	case downgradeCancel:
-		if n.downgrade == 0 {
-			break
-		}
-		n.downgrade, before = 0, ""
+		n.downgrade = 0
 	}
 	if c != nil {
 		n.replyDowngrade(c, s, before)

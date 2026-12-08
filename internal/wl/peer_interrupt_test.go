@@ -157,45 +157,75 @@ func waitForMembersSocketRead(t *testing.T, tid int) int {
 // syscall. It opens no copy of the socket and never closes that fd.
 func waitForPeerSocketCall(t *testing.T, tid, call, fd, count int) int {
 	t.Helper()
-	path := fmt.Sprintf("/proc/self/task/%d/syscall", tid)
 	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fields := strings.Fields(string(b))
-		if len(fields) < 4 {
-			continue
-		}
-		observed, err := strconv.ParseUint(fields[0], 0, 64)
-		if err != nil || observed != uint64(call) {
-			continue
-		}
-		at, err := strconv.ParseUint(fields[1], 0, 32)
-		if err != nil || fd >= 0 && at != uint64(fd) {
-			continue
-		}
-		n, err := strconv.ParseUint(fields[3], 0, 64)
-		if err != nil || n != uint64(count) {
-			continue
-		}
-		option := unix.SO_RCVTIMEO
-		if call == unix.SYS_WRITE {
-			option = unix.SO_SNDTIMEO
-		}
-		tv, err := unix.GetsockoptTimeval(int(at), unix.SOL_SOCKET, option)
-		if err != nil {
-			continue
-		}
-		gotTimeout := time.Duration(tv.Sec)*time.Second + time.Duration(tv.Usec)*time.Microsecond
-		if gotTimeout < snapTimeout || gotTimeout > snapTimeout+20*time.Millisecond {
-			continue
-		}
-		flags, err := unix.FcntlInt(uintptr(at), unix.F_GETFL, 0)
-		if err == nil && flags&unix.O_NONBLOCK == 0 {
-			return int(at)
+		if at, ok := peerSocketCallAt(t, tid, call, fd, count); ok {
+			return at
 		}
 	}
 	t.Fatalf("thread %d never entered blocking syscall %d on fd %d", tid, call, fd)
 	return -1
+}
+
+// waitForPeerSocketCallOrReturn is waitForPeerSocketCall for a call that
+// an interrupt ends: it reports whether the thread was seen in the
+// syscall, false if the call returned first, its result waiting in
+// returned. The runtime sends SIGURG too, to preempt a goroutine, and one
+// that reaches the thread as its read starts ends the read before this
+// sees the thread there: it then waited out its 5 s and failed (#1116).
+func waitForPeerSocketCallOrReturn[T any](t *testing.T, tid, call, fd, count int, returned <-chan T) bool {
+	t.Helper()
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
+		if len(returned) > 0 {
+			return false
+		}
+		if _, ok := peerSocketCallAt(t, tid, call, fd, count); ok {
+			return true
+		}
+	}
+	t.Fatalf("thread %d neither entered blocking syscall %d on fd %d nor returned", tid, call, fd)
+	return false
+}
+
+// peerSocketCallAt reports whether thread tid is now in the timed,
+// blocking syscall call of count bytes on fd, any fd if negative, and on
+// which.
+func peerSocketCallAt(t *testing.T, tid, call, fd, count int) (int, bool) {
+	t.Helper()
+	b, err := os.ReadFile(fmt.Sprintf("/proc/self/task/%d/syscall", tid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 4 {
+		return -1, false
+	}
+	observed, err := strconv.ParseUint(fields[0], 0, 64)
+	if err != nil || observed != uint64(call) {
+		return -1, false
+	}
+	at, err := strconv.ParseUint(fields[1], 0, 32)
+	if err != nil || fd >= 0 && at != uint64(fd) {
+		return -1, false
+	}
+	n, err := strconv.ParseUint(fields[3], 0, 64)
+	if err != nil || n != uint64(count) {
+		return -1, false
+	}
+	option := unix.SO_RCVTIMEO
+	if call == unix.SYS_WRITE {
+		option = unix.SO_SNDTIMEO
+	}
+	tv, err := unix.GetsockoptTimeval(int(at), unix.SOL_SOCKET, option)
+	if err != nil {
+		return -1, false
+	}
+	gotTimeout := time.Duration(tv.Sec)*time.Second + time.Duration(tv.Usec)*time.Microsecond
+	if gotTimeout < snapTimeout || gotTimeout > snapTimeout+20*time.Millisecond {
+		return -1, false
+	}
+	flags, err := unix.FcntlInt(uintptr(at), unix.F_GETFL, 0)
+	if err != nil || flags&unix.O_NONBLOCK != 0 {
+		return -1, false
+	}
+	return int(at), true
 }

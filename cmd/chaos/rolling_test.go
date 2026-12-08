@@ -935,8 +935,8 @@ func (r *rollingRun) finish() {
 		// The old cluster's log, then the new one's, after the snapshot.
 		var before []history.Request
 		var oldEvidence []nodeEvidence
-		before, oldEvidence, err = readCommitted(r.previous, committed.ReadMain, 1, decodeMainBatches())
-		after, newEvidence, newErr := readCommitted(dirs, committed.Read, r.restored+1, decodeBatch)
+		before, oldEvidence, err = readCommitted(r.previous, oneRun(committed.ReadMain), 1, decodeMainBatches())
+		after, newEvidence, newErr := readCommitted(dirs, oneRun(committed.Read), r.restored+1, decodeBatch)
 		log, evidence, err = slices.Concat(before, after), slices.Concat(oldEvidence, newEvidence), errors.Join(err, newErr)
 	}
 	if err != nil {
@@ -961,5 +961,13 @@ func (r *rollingRun) finish() {
 	defer done()
 	if err := save(filepath.Join(r.dir, "verdict.json"), verdict{Passed: !t.Failed()}); err != nil {
 		t.Error(err)
+	}
+}
+
+// oneRun reads a node's log with read, as the one run readCommitted takes.
+func oneRun(read func(string) (committed.Node, error)) func(string) ([]committed.Node, error) {
+	return func(dir string) ([]committed.Node, error) {
+		n, err := read(dir)
+		return []committed.Node{n}, err
 	}
 }

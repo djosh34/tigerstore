@@ -49,6 +49,7 @@ suites=(
 	"TestTLSStrict|--tls-min-version TLS1.3 --client-cert-allowed-hostname localhost"
 	"TestUnix|--listen-client-urls https://127.0.0.1:@CLIENT@,unixs://localhost:@CLIENT@"
 	"TestSortByValue|"
+	"TestWatchGrouping|"
 )
 work=$(mktemp -d)
 active_suite=
@@ -124,7 +125,7 @@ fi
 case $server in
 etcd)
 	etcd=${ETCD:-etcd}
-	"$etcd" --version | grep -q '^etcd Version: 3.7.2$' || {
+	grep -q '^etcd Version: 3.7.2$' <<<"$("$etcd" --version)" || {
 		echo "$etcd is not etcd 3.7.2"
 		exit 1
 	}

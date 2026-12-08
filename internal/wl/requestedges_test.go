@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,11 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/authpb"
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	raftpb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -168,9 +172,10 @@ func TestAMemberChangeIsBoundedByTheRing(t *testing.T) {
 	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, 20<<10)); err != nil {
 		t.Errorf("a learner of 20 KiB of peer URLs, past a --max-request-bytes of 16 KiB: %v; want it taken, as etcd takes it", err)
 	}
+	// Past what the ring of 128 KiB takes of a change, 32 KiB (#1090).
 	// URLs no member has, so that only the size can refuse it.
 	if _, err := c.MemberUpdate(ctx, tc.ids[0], peerURLs(1<<20, 65<<10)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
-		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past half the ring of 128 KiB: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past what the ring of 128 KiB takes of a change: %v; want %v", err, rpctypes.ErrRequestTooLarge)
 	}
 }
 
@@ -222,6 +227,68 @@ func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
 	}
 	if _, err := c.Put(ctx, key, string(make([]byte, v+1))); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
 		t.Errorf("a put of %d bytes as etcd replicates it, past the limit of %d, at auth revision %d: %v; want %v", sized(key, v+1), limit, st.AuthRevision, err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// TestAUserAddIsSizedWithTheRevisionAfterItsHash is #1089: etcd hashes a
+// UserAdd's password, then builds its header from the caller as of the
+// proposal. wl sized it with the auth revision from before the hash. A
+// UserAdd from a certificate, the limit exactly at revision 127, is a
+// byte past it at 128: with a role added while its hash runs, etcd
+// refuses it as too large.
+func TestAUserAddIsSizedWithTheRevisionAfterItsHash(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.logRing = ringMinSegs * segSize
+		tc.config = func(c *Config) { c.BcryptCost = 14 } // a hash of about a second
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	st, err := c.AuthStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rev := st.AuthRevision; rev < 127; rev++ {
+		if _, err := c.RoleAdd(ctx, fmt.Sprintf("r%d", rev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err = c.AuthStatus(ctx); err != nil || st.AuthRevision != 127 {
+		t.Fatalf("the auth status: %v, %v; want revision 127", st, err)
+	}
+	limit := RingRequestLimit(ringMinSegs * segSize)
+	sized := func(name int, rev uint64) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header:      &etcdpb.RequestHeader{ID: math.MaxUint64, Username: "node", AuthRevision: rev},
+			AuthUserAdd: &etcdpb.AuthUserAddRequest{Name: strings.Repeat("u", name), HashedPassword: strings.Repeat("h", 80), Options: &authpb.UserAddOptions{}},
+		})
+	}
+	name := limit - 256
+	for sized(name, 127) < limit {
+		name++
+	}
+	if sized(name, 127) != limit || sized(name, 128) != limit+1 {
+		t.Fatalf("no user name makes the request %d bytes at revision 127 and a byte more at 128", limit)
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := c.UserAdd(ctx, strings.Repeat("u", name), "pw")
+		added <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // the UserAdd is in, its hash under way
+	if _, err := c.RoleAdd(ctx, "while-hashing"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-added:
+		t.Fatalf("the UserAdd was answered before the role added while its hash ran: %v", err)
+	default:
+	}
+	if err := <-added; !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a UserAdd of %d bytes as etcd replicates it at revision 128, which the store reached while its hash ran, past the limit of %d: %v; want %v", limit+1, limit, err, rpctypes.ErrRequestTooLarge)
 	}
 }
 
@@ -299,8 +366,10 @@ func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
 	if r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || !downgrading() {
 		t.Errorf("a CANCEL past the limit of %d, with a downgrade on: %v, version %q, downgrade on %v; want version 3.6, as etcd answers it, and the downgrade on", limit, err, version(r), downgrading())
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || downgrading() {
-		t.Errorf("a CANCEL under the limit: %v, downgrade on %v; want it taken", err, downgrading())
+	// etcd answers the cluster version, which its monitor raises back only
+	// later: never an empty one (#1093).
+	if r, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || downgrading() {
+		t.Errorf("a CANCEL under the limit: %v, version %q, downgrade on %v; want it taken and version 3.6, as etcd answers it", err, version(r), downgrading())
 	}
 }
 
@@ -331,8 +400,9 @@ func TestALeaseKeepAliveIsNotSizedAsAProposal(t *testing.T) {
 // TestAMemberChangeCarriesNoHeader is #988's review (Astra 2, Opus 5):
 // etcd proposes a member change as a ConfChange, with no header, so the
 // caller's name adds nothing to it. wl counted the name against the
-// ring's bound: a learner under half the ring of 128 KiB, but not with a
-// name of 300 bytes, was refused. It is taken.
+// ring's bound: a learner under the ring's bound for a change
+// (memberChangeRoom), but not with a name of 300 bytes, was refused. It is
+// taken.
 func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 	tc := halfRingCluster(t)
 	c := tc.client(t)
@@ -343,12 +413,14 @@ func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 	if _, err := c.Put(ctx, "/ready", "v"); err != nil {
 		t.Fatal(err)
 	}
-	limit := int(ringMinSegs * segSize / 2)
-	// The most URLs whose change stays under the limit with no header.
+	limit := int(memberChangeRoom(ringMinSegs, segSize))
+	// The most URLs whose change stays under the limit with no header:
+	// its entry, the ConfChange, is the request and at most 100 bytes
+	// more (#1090).
 	var urls []string
 	for {
 		next := append(slices.Clip(urls), peerURLs(len(urls), 1)...)
-		if m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: next, IsLearner: true}); raftRequestBytes(m, 0)+m > limit {
+		if m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: next, IsLearner: true}); raftRequestBytes(m, 0)+m+100 > limit {
 			break
 		}
 		urls = next
@@ -358,7 +430,7 @@ func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 		t.Fatalf("a learner of %d bytes stays under the limit of %d with a name of %d bytes", m, limit, len(longName))
 	}
 	if _, err := long.MemberAddAsLearner(ctx, urls); err != nil {
-		t.Errorf("a learner of %d bytes from a name of %d bytes, under half the ring, %d: %v; want it taken", m, len(longName), limit, err)
+		t.Errorf("a learner of %d bytes from a name of %d bytes, under the ring's bound, %d: %v; want it taken", m, len(longName), limit, err)
 	}
 }
 
@@ -380,6 +452,40 @@ func TestARawWriteIsCheckedForAuthFirst(t *testing.T) {
 	u := tc.certClient(t, tc.endpoints[0], "x", "u", "upw")
 	if _, err := u.MemberAddAsLearner(ctx, peerURLs(0, 65<<10)); !errors.Is(err, rpctypes.ErrPermissionDenied) {
 		t.Errorf("a learner of 65 KiB of peer URLs, past half the ring, from a user without root: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt is #1092:
+// etcd takes a stream's messages one at a time, so it answers a good
+// keepalive before it ends the stream on the next one's decode error. wl
+// ended the stream as soon as it read the bad one, with the first still
+// in the log, and its answer was never sent.
+func TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l, err := c.Grant(ctx, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ka, err := etcdpb.NewLeaseClient(c.ActiveConnection()).LeaseKeepAlive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x08, 0xff})) // a varint cut short
+	for _, req := range []*etcdpb.LeaseKeepAliveRequest{good, bad, good} {
+		if err := ka.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := ka.Recv(); err != nil || r.GetTTL() <= 0 {
+		t.Fatalf("a keepalive with a malformed one behind it: TTL %d, %v; want its answer first, as etcd sends it", r.GetTTL(), err)
+	}
+	if r, err := ka.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("after a malformed keepalive: %v, %v; want the stream ended as a bad request", r, err)
 	}
 }
 
@@ -494,5 +600,93 @@ func TestACancelPastTheLimitReadsTheClusterFirst(t *testing.T) {
 			v = got.r.Version
 		}
 		t.Errorf("a CANCEL past the limit through node %x, which had not applied the leader's ENABLE: %v, version %q; want 3.6, as etcd answers after its read", held, got.err, v)
+	}
+}
+
+// TestAPutWithAGroupIsLoggedWithoutIt is #1094 at a node: etcd takes a
+// put with a group, an unknown field to it, and refuses one with a field
+// number 0. wl refused the first and took the second. The first is now
+// taken, and the log holds it without the group, which no release's
+// reader takes from the log (wireNorm); the second is refused as a
+// message that does not parse.
+func TestAPutWithAGroupIsLoggedWithoutIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	kv := etcdpb.NewKVClient(c.ActiveConnection())
+	put := &etcdpb.PutRequest{Key: []byte("/group"), Value: []byte("v")}
+	plain, err := proto.Marshal(put)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x0b, 0x0c}))
+	if _, err := kv.Put(ctx, put); err != nil {
+		t.Fatalf("a put with an empty group: %v; want it taken, as etcd takes it", err)
+	}
+	zero := &etcdpb.PutRequest{Key: []byte("/zero"), Value: []byte("v")}
+	zero.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x02, 0x00}))
+	if _, err := kv.Put(ctx, zero); status.Code(err) != codes.Internal {
+		t.Fatalf("a put with a field number 0: %v; want it refused as a message that does not parse, as etcd refuses it", err)
+	}
+	tc.stop(t)
+	lg, err := ReadLog(nil, tc.dataDir(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range lg.Entries {
+		b, err := ParseBatch(e.GetData())
+		if e.GetType() != raftpb.EntryNormal || err != nil {
+			continue
+		}
+		for _, op := range b.Ops {
+			if op.Kind == kPut && bytes.Contains(op.Req, []byte("/group")) {
+				found = true
+				if !bytes.Equal(op.Req, plain) {
+					t.Errorf("the log holds the put as % x; want % x, without its group", op.Req, plain)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the log holds no put of /group")
+	}
+}
+
+// #1090: on a ring of 128 KiB, two member changes right after each other,
+// each as large as the ring takes of one, are both taken, and a put after
+// them. A change pledges no room in the ring, and its bound was half the
+// ring: the second waited for a segment only its own apply could free,
+// its client timed out, and later writes failed. Changes of that size are
+// now refused as too large, at once.
+func TestTwoMemberChangesAtTheRingsBoundAreBothTaken(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	half := int(ringMinSegs * segSize / 2)
+	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, half-1024)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Fatalf("a learner of nearly half the ring: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
+	// 600 bytes under the bound: a peer URL is at most 26 bytes, its
+	// field 2 more, and the ConfChange at most 100 past the request.
+	size := (int(memberChangeRoom(ringMinSegs, segSize)) - 600) * 26 / 28
+	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, size)); err != nil {
+		t.Fatalf("a learner of %d bytes of peer URLs, at the ring's bound: %v", size, err)
+	}
+	if _, err := c.MemberUpdate(ctx, tc.ids[0], peerURLs(1<<20, size)); err != nil {
+		t.Fatalf("an update to %d bytes of peer URLs right after the learner: %v", size, err)
+	}
+	for {
+		_, err := c.Put(ctx, "/after", "v")
+		if err == nil {
+			return
+		}
+		// Brief, while the checkpoint past the changes cuts the ring.
+		if !errors.Is(err, rpctypes.ErrTooManyRequests) {
+			t.Fatalf("a put after the two changes: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

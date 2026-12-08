@@ -179,7 +179,7 @@ func (n *node) storageAppend(m *pb.Message) error {
 	// as the stage drains, does not: the turn's writes taken before it are
 	// in no append yet. A new pledge epoch begins: a batch of the one
 	// before releases nothing (releasePledge).
-	n.ringPledged, n.appendPledged, n.appendLast = n.batchPledge, 0, 0
+	n.ringPledged, n.appendPledged, n.appendFrom, n.appendTerms = n.batchPledge, 0, 0, n.appendTerms[:0]
 	n.pledgeEpoch++
 	w := n.wal
 	if len(w.waiting) > 0 || !w.fits(m.GetEntries()) {
@@ -479,7 +479,7 @@ const slowSync = time.Second
 var testHoldApply atomic.Pointer[func(n *node) bool]
 
 func (n *node) storageApply(m *pb.Message) error {
-	if f := testHoldApply.Load(); f != nil && (len(n.heldApplies) > 0 || (*f)(n)) {
+	if f := testHoldApply.Load(); len(n.heldApplies) > 0 || (f != nil && (*f)(n)) {
 		n.heldApplies = append(n.heldApplies, holdApply(m, 0))
 		return nil
 	}
@@ -673,7 +673,7 @@ func (n *node) storageApplyReady(m *pb.Message, from int) error {
 func (n *node) afterApply() error {
 	s := n.storage
 	if first, _ := s.FirstIndex(); !n.wal.ringLow() && n.applied > first+2*n.catchup {
-		s.compact(n.applied - n.catchup)
+		s.compact(min(n.applied-n.catchup, n.snapKeep()))
 	}
 	if planted.On("B20") && s.lastIndex() > n.applied+1 {
 		// Planted: an entry not yet applied leaves memory.

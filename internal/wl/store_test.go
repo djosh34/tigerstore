@@ -53,12 +53,20 @@ func (l *memLog) durableEnd() int64 {
 }
 func (l *memLog) readDurable(p []byte, off int64) error { return l.read(p, off) }
 
+// newTestStore is a store over a log in memory. Its mappings go back when
+// the test ends: left mapped, each test's stayed until the binary's exit
+// (#1101). A test may close it sooner; close unmaps once.
 func newTestStore(t *testing.T) (*store, *memLog) {
 	t.Helper()
 	st, err := newStore()
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := st.close(); err != nil {
+			t.Error(err)
+		}
+	})
 	l := &memLog{}
 	st.log = l
 	return st, l
@@ -498,6 +506,36 @@ func TestWritesAreRefusedBeforeTheArenasFill(t *testing.T) {
 				t.Error("a put refused with history slots free again")
 			}
 		}
+	}
+}
+
+// TestTheQuotaCountsNestedPuts is #1080: a Txn of 64 nested Txns of 64
+// one-byte puts costs about 1 MiB as etcd counts it, in about 40 KB on
+// the wire. The quota's fast path, which took --max-txn-ops as the most
+// puts a Txn holds, let it in with less than that left.
+func TestTheQuotaCountsNestedPuts(t *testing.T) {
+	inner := &pb.TxnRequest{}
+	for range 64 {
+		inner.Success = append(inner.Success, &pb.RequestOp{Request: &pb.RequestOp_RequestPut{RequestPut: &pb.PutRequest{Key: []byte("k"), Value: []byte("v")}}})
+	}
+	outer := &pb.TxnRequest{}
+	for range 64 {
+		outer.Success = append(outer.Success, &pb.RequestOp{Request: &pb.RequestOp_RequestTxn{RequestTxn: inner}})
+	}
+	msg, err := proto.Marshal(outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := newTestStore(t)
+	n := &node{st: st}
+	cost := int64(64 * 64 * (kvCost + 2))
+	n.quota = st.quotaSize() + cost
+	if n.quotaLeft(kTxn, msg) {
+		t.Fatalf("a Txn of %d bytes that costs %d let in with %d left of the quota", len(msg), cost, cost)
+	}
+	n.quota++
+	if !n.quotaLeft(kTxn, msg) {
+		t.Fatalf("a Txn that costs %d refused with %d left of the quota", cost, cost+1)
 	}
 }
 

@@ -309,7 +309,22 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 		r := <-got
 		return r[0], int(r[1])
 	}
-	dropPageCache(t, tc.dir)
+	// The page cache holds nothing: what CI's kept served most values on
+	// the loop, and the reads fetched 569 of the 8000 (#1033's race run).
+	testUncached.Store(true)
+	t.Cleanup(func() { testUncached.Store(false) })
+	// Each place fetched is counted, on the loop.
+	fetchedAt := map[int64]int{}
+	again := 0
+	count := func(n *node, off int64) {
+		if n.id == tc.ids[0] {
+			if fetchedAt[off]++; fetchedAt[off] == 2 {
+				again++
+			}
+		}
+	}
+	testFetch.Store(&count)
+	t.Cleanup(func() { testFetch.Store(nil) })
 	_, before := fetched()
 	// All ranges at once, as past-ram's verify reads with eight workers,
 	// while the loop's share is watched.
@@ -376,8 +391,21 @@ func TestFetchedValuesStayWithinTheirShare(t *testing.T) {
 	}
 	t.Logf("the %d ranges took %v", keys/100, time.Since(started).Round(time.Millisecond))
 	b, after := fetched()
+	t.Logf("the reads fetched %d values off the loop for %d keys", after-before, keys)
 	if after-before < keys/2 {
 		t.Fatalf("the reads fetched %d values off the loop, want most of the %d", after-before, keys)
+	}
+	// Each value is fetched once (#913): a value fetched for a range that
+	// waits stays until the range's reply goes out. Let go before, past
+	// fetchedMax, the range that needed it fetched it again, 14 to 19
+	// times each in #913's profile.
+	places := make(chan [2]int, 1)
+	l.post(func() error {
+		places <- [2]int{again, len(fetchedAt)}
+		return nil
+	})
+	if p := <-places; p[0] > 0 {
+		t.Errorf("the reads fetched %d places more than once, of %d", p[0], p[1])
 	}
 	if m := max(most.Load(), b); m > fetchedMax(budget) {
 		t.Fatalf("the loop kept %d bytes of values fetched, past its share of %d", m, fetchedMax(budget))
@@ -443,4 +471,21 @@ func TestAWatchCatchesUpThroughMoreValuesThanTheLoopKeeps(t *testing.T) {
 		}
 	}
 	t.Fatalf("the watch from revision 1 caught up %d of %d events in 30 s", got, 2*keys)
+}
+
+// TestFetchedMaxHoldsARangesPins is #1033's review: a range that waits
+// pins what it finds away, at most a piece (oneShot) and the value past
+// it, of up to the request limit. The share the budget counts for values
+// fetched holds that at every budget, with the clients' send half shared
+// by one sender or many.
+func TestFetchedMaxHoldsARangesPins(t *testing.T) {
+	for mib := int64(16); mib <= 64<<10; mib += max(1, mib/16) {
+		b := mib << 20
+		z := sizeFor(b)
+		for _, k := range []int{1, 2, 8, 100} {
+			if most := max(z.connOut(k), maxMsg) + maxRequestBytes; most > fetchedMax(b) {
+				t.Fatalf("at a budget of %d MiB with %d sending, a range pins up to %d bytes, past fetchedMax's %d", mib, k, most, fetchedMax(b))
+			}
+		}
+	}
 }

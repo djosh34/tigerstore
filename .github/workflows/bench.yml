@@ -85,6 +85,12 @@ on:
       layouts:
         description: extra max runs of the tigerstore refs in the put-1k and txn-1k jobs at the first RTT, tmpfs (all nodes on tmpfs) and alone (followers on tmpfs)
         default: ""
+      flags:
+        description: more flags for every tigerstore node (BENCH_FLAGS), as --unsafe-log-ring-bytes 536870912 for a bench on a 512 MiB ring; a flag that sets the ring needs ring_bytes too
+        default: ""
+      ring_bytes:
+        description: the log ring the nodes must format (BENCH_RING_BYTES) when flags sets one; empty is the bench's 8 GiB
+        default: ""
 
 jobs:
   plan:
@@ -263,6 +269,8 @@ jobs:
           LAYOUT: 3 0 1 2
           PROFILE_GENERATOR: ${{ inputs.profile_generator && 'yes' || '' }}
           LAYOUTS: ${{ (matrix.job.bench == 'put-1k' || matrix.job.bench == 'txn-1k') && inputs.layouts || '' }}
+          BENCH_FLAGS: ${{ inputs.flags }}
+          BENCH_RING_BYTES: ${{ inputs.ring_bytes }}
           ALL_RTTS: ${{ inputs.rtts || '0 2 10' }}
         run: |
           if [ "$BENCH" = disk-probe ]; then
@@ -399,12 +407,14 @@ jobs:
         if: matrix.job.seed == 'all'
         env:
           LAYOUTS: ${{ inputs.layouts }}
+          FLAGS: ${{ inputs.flags }}
+          RING_BYTES: ${{ inputs.ring_bytes }}
           JOB_START: ${{ steps.start.outputs.at }}
         run: |
           {
             cat results/runner.md
             sha() { awk -v t="$1" '$1 == t { print $3 }' commits.txt; }
-            echo "Replay: \`gh workflow run bench.yml --repo ${{ github.repository }} --ref ${{ github.ref_name }} -f candidate=$(sha candidate) -f baseline=$(sha baseline) -f grid=${{ inputs.grid || 'quick' }} -f benchmarks=$BENCH -f seeds=\"$SEEDS\" -f rtts=\"$RTTS\" -f targets=\"$TARGETS\" -f modes=\"$MODES\" -f reps=$REPS -f layouts=\"$LAYOUTS\"\`, with ${{ github.ref_name }} at $GITHUB_SHA, which ran the generator, the scripts and the report. The job took $(( ($(date +%s) - JOB_START) / 60 )) minutes up to the report."
+            echo "Replay: \`gh workflow run bench.yml --repo ${{ github.repository }} --ref ${{ github.ref_name }} -f candidate=$(sha candidate) -f baseline=$(sha baseline) -f grid=${{ inputs.grid || 'quick' }} -f benchmarks=$BENCH -f seeds=\"$SEEDS\" -f rtts=\"$RTTS\" -f targets=\"$TARGETS\" -f modes=\"$MODES\" -f reps=$REPS -f layouts=\"$LAYOUTS\" -f flags=\"$FLAGS\" -f ring_bytes=\"$RING_BYTES\"\`, with ${{ github.ref_name }} at $GITHUB_SHA, which ran the generator, the scripts and the report. The job took $(( ($(date +%s) - JOB_START) / 60 )) minutes up to the report."
             if [ "$BENCH" = disk-probe ]; then
               echo '```'; cat results/disk-probe.txt; echo '```'
             elif [ "$BENCH" = profile-disk ]; then
@@ -464,13 +474,29 @@ jobs:
           REPS: ${{ inputs.reps || (inputs.grid == 'full' && '3' || '1') }}
           START: ${{ needs.plan.outputs.at }}
           BENCH_RESULT: ${{ needs.bench.result }}
+          FLAGS: ${{ inputs.flags }}
+          RING_BYTES: ${{ inputs.ring_bytes }}
         run: |
           status=0
+          # A bench of one job has one artifact, which the download unpacks
+          # into jobs/ itself, not into a directory of its name: the loop
+          # below found no results in it (#1076).
+          if compgen -G 'jobs/rtt-*' >/dev/null; then
+            if [ "$(jq length <<<"$JOBS")" -eq 1 ]; then
+              only=jobs/bench-$(jq -r '.[0].name' <<<"$JOBS")
+              mkdir jobs.one && mv jobs/* jobs.one/ && mv jobs.one "$only"
+            else
+              # The one artifact of several jobs does not say whose it is.
+              echo "Only one job of $(jq length <<<"$JOBS") left an artifact, which does not name its job: its runs are missing below." >> "$GITHUB_STEP_SUMMARY"
+              status=1
+            fi
+          fi
           read -r first _ <<<"$RTTS"
           {
             echo "## ${GRID^} grid"
             echo "Seeds: $SEEDS; RTTs: $RTTS; targets: $TARGETS; modes: $MODES; repeats: $REPS. The run took $(( ($(date +%s) - START) / 60 )) minutes up to this report, plan to report."
-            echo "Replay: \`gh workflow run bench.yml --repo ${{ github.repository }} --ref ${{ github.ref_name }} -f grid=$GRID -f candidate=${{ inputs.candidate || 'main' }} -f baseline=${{ inputs.baseline || 'main' }} -f benchmarks=\"${{ inputs.benchmarks || 'put-1k txn-1k k8s' }}\" -f seeds=\"$SEEDS\" -f rtts=\"$RTTS\" -f targets=\"$TARGETS\" -f modes=\"$MODES\" -f reps=$REPS\`"
+            echo "Replay: \`gh workflow run bench.yml --repo ${{ github.repository }} --ref ${{ github.ref_name }} -f grid=$GRID -f candidate=${{ inputs.candidate || 'main' }} -f baseline=${{ inputs.baseline || 'main' }} -f benchmarks=\"${{ inputs.benchmarks || 'put-1k txn-1k k8s' }}\" -f seeds=\"$SEEDS\" -f rtts=\"$RTTS\" -f targets=\"$TARGETS\" -f modes=\"$MODES\" -f reps=$REPS -f flags=\"$FLAGS\" -f ring_bytes=\"$RING_BYTES\"\`"
+            if [ -n "$FLAGS" ]; then echo "Every tigerstore node ran with \`$FLAGS\`${RING_BYTES:+, on a log ring of $RING_BYTES bytes}."; fi
             if [ "$BENCH_RESULT" != success ]; then
               echo "Some jobs did not succeed ($BENCH_RESULT): their runs are missing below, or their failures listed."
               status=1

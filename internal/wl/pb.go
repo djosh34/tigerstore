@@ -72,7 +72,10 @@ func uvarint(b []byte) (uint64, int) {
 }
 
 // field reads the next field of m: its number, wire type, varint value
-// or bytes, and the rest of m.
+// or bytes, and the rest of m. It is the log's reader too, so what it
+// takes and refuses stays as it is: every node, of every release, must
+// read an entry the same way. Where it differs from protobuf-go, a
+// client's request is put right before it is read (wireNorm).
 func field(m []byte) (num int, typ int, v uint64, p []byte, rest []byte, err error) {
 	t, n := uvarint(m)
 	if n < 0 {
@@ -108,6 +111,89 @@ func field(m []byte) (num int, typ int, v uint64, p []byte, rest []byte, err err
 		return num, typ, 0, nil, m[4:], nil
 	}
 	return 0, 0, 0, nil, nil, errProto
+}
+
+// maxFieldNum is protobuf's largest field number, and groupDepth
+// protobuf-go's limit on how deep groups nest in an unknown field.
+const (
+	maxFieldNum = 1<<29 - 1
+	groupDepth  = 10000
+)
+
+// wireNorm makes a client's message msg one that field reads as
+// protobuf-go, and so etcd, reads msg (#1094). protobuf-go refuses a
+// field number of 0 or past maxFieldNum, which field takes, and skips a
+// well-formed group as an unknown field, which field refuses. So wireNorm
+// refuses the first and returns msg without its groups: msg itself when
+// it has none, else a copy. It runs where a request is first read, never
+// on the log's bytes, and what goes to the log is what it returns: an
+// entry holds nothing that field, in this release or one before, reads
+// another way. It looks at msg's own fields, not at those of the messages
+// in them, a Txn's operations or a Watch's create request, which field
+// reads as before.
+func wireNorm(msg []byte) ([]byte, error) {
+	var out []byte
+	kept := 0 // msg up to here is in out, once it has a group
+	for m := msg; len(m) > 0; {
+		t, n := uvarint(m)
+		if n < 0 || t>>3-1 >= maxFieldNum {
+			return nil, errProto
+		}
+		if t&7 != 3 {
+			_, _, _, _, rest, err := field(m)
+			if err != nil {
+				return nil, err
+			}
+			m = rest
+			continue
+		}
+		rest, ok := skipGroup(m[n:], int(t>>3), groupDepth)
+		if !ok {
+			return nil, errProto
+		}
+		at := len(msg) - len(m)
+		out = append(out, msg[kept:at]...)
+		kept = len(msg) - len(rest)
+		m = rest
+	}
+	if kept == 0 {
+		return msg, nil
+	}
+	return append(out, msg[kept:]...), nil
+}
+
+// skipGroup skips the fields of group num, whose start tag was read, up
+// to and with its end tag: what is left of m, and whether the group was
+// well formed, with groups nested in it at most depth deep.
+func skipGroup(m []byte, num, depth int) ([]byte, bool) {
+	if depth < 0 {
+		return nil, false
+	}
+	for {
+		t, n := uvarint(m)
+		if n < 0 {
+			return nil, false
+		}
+		if t&7 == 4 {
+			return m[n:], int(t>>3) == num
+		}
+		if t>>3-1 >= maxFieldNum {
+			return nil, false
+		}
+		if t&7 == 3 {
+			rest, ok := skipGroup(m[n:], int(t>>3), depth-1)
+			if !ok {
+				return nil, false
+			}
+			m = rest
+			continue
+		}
+		_, _, _, _, rest, err := field(m)
+		if err != nil {
+			return nil, false
+		}
+		m = rest
+	}
 }
 
 // rangeReq is a RangeRequest read in place.

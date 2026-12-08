@@ -1,8 +1,10 @@
 // Tests of scripts/codex-campaign.mjs that need no network:
 //   node --test scripts/codex-campaign.test.mjs
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -11,9 +13,11 @@ import {
   counts,
   isFull,
   kindOf,
+  lock,
   missing,
   parseReport,
   parseSpec,
+  pickIssue,
   plan,
   searchPhrase,
   seedRanges,
@@ -153,4 +157,102 @@ test('failures of one cause share a signature and a search phrase', () => {
 test('only the counts of #497 are a full campaign', () => {
   assert.equal(isFull([parseSpec('TestCampaign:1:2404')]), false);
   assert.equal(isFull([parseSpec('TestCampaign:1:fresh=10000000,aged=50000,long=4000')]), true);
+});
+
+test('a failure matches only an issue of its own cause', () => {
+  const f = { test: 'TestScenarios', error: 'seed 533: liveness: client 4 call at 40495 ms, 7416 ms after healing, failed: rpc error: code = Unavailable desc = error reading from server: EOF' };
+  const sig = signature(f);
+  const own = { html_url: 'own', body: `Signature: \`${sig}\`` };
+  const other = { html_url: 'other', body: 'TestScenarios seed 492: liveness: client 2 call at 1 ms, 2 ms after healing, failed: rpc error: code = Unavailable desc = error reading from server: sim: connection reset' };
+  const otherTest = { html_url: 'otherTest', body: 'TestSeeds: ms after healing failed rpc error code' };
+  // The issue that holds the signature wins over others the phrase found.
+  assert.equal(pickIssue([other, own], f)?.html_url, 'own');
+  // An issue without the signature is no clear match, even the only one
+  // found and of the same test: filed anew (#930: seed 533 matched #799 by
+  // a phrase every liveness failure shares).
+  assert.equal(pickIssue([other], f), null);
+  assert.equal(pickIssue([otherTest], f), null);
+  assert.equal(pickIssue([other, { ...other, html_url: 'other2' }], f), null);
+});
+
+test('the report marks the replays it drops past 200', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-vm-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify([{ test: 'TestCampaign', processes: [[[1, 203, 0]]] }]));
+    for (const [f, v] of [['started', '1000'], ['ended', '1100'], ['exit', '1'], ['cpu-start', '0'], ['cpu-end', '100']]) {
+      fs.writeFileSync(path.join(dir, f), `${v}\n`);
+    }
+    let log = '';
+    for (let seed = 1; seed <= 203; seed++) {
+      log += `=== RUN   TestCampaign/${seed}\n`;
+      log += `    native.go:362: TestCampaign/${seed} played out differently the second time\n`;
+      log += `    native.go:363: replay: SIM_TWICE=1 SIM_SEED=${seed} SIM_SEEDS=1 scripts/sim.sh ./internal/sim '^TestCampaign$/^${seed}$'\n`;
+      log += `simrun: seed TestCampaign/${seed} FAIL\n`;
+    }
+    fs.writeFileSync(path.join(dir, 'seeds-0-0.log'), log);
+    const out = execFileSync('bash', [new URL('./codex-campaign-vm.sh', import.meta.url).pathname, 'report'], {
+      encoding: 'utf8',
+      env: { ...process.env, CODEX_CAMPAIGN_DIR: dir },
+    });
+    const r = parseReport(out);
+    assert.equal(r.failures.length, 203);
+    assert.match(r.failures[199].replay, /^SIM_TWICE=1 SIM_SEED=200 /);
+    for (const f of r.failures.slice(200)) assert.match(f.replay, /^unknown: the report dropped its replay/);
+    // As ranges, as the causes are, to fit the 64 KiB a turn keeps.
+    assert.match(out, /^dropped TestCampaign 201-203$/m);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the lock is the kernel\'s, held while its process lives', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-lock-'));
+  try {
+    const unlock = lock(dir);
+    assert.throws(() => lock(dir), /another campaign runs on this host/);
+    unlock();
+    // A run that dies holding the lock leaves nothing to clear: the next
+    // takes it, with the file still there. Before, two runs could both
+    // remove a dead run's file and both take the lock (#930).
+    const mod = new URL('./codex-campaign.mjs', import.meta.url).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e', `import { lock } from '${mod}'; lock(${JSON.stringify(dir)}); process.exit(0);`]);
+    assert.ok(fs.existsSync(path.join(dir, 'lock')));
+    lock(dir)();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('of runs that start at once on a dead run\'s lock, one takes it', async () => {
+  // Before, each read the dead pid and removed the file, and two could
+  // then both create it: two holders in about a third of the rounds (#930).
+  const mod = new URL('./codex-campaign.mjs', import.meta.url).href;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaign-lock-'));
+  const run = (at) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { lock } from '${mod}';
+      while (Date.now() < ${at}) {}
+      try {
+        lock(${JSON.stringify(dir)});
+        console.log('got');
+        setTimeout(() => process.exit(0), 300);
+      } catch {
+        process.exit(0);
+      }`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', reject);
+    child.on('exit', () => resolve(out.trim() === 'got'));
+  });
+  try {
+    for (let round = 0; round < 10; round++) {
+      // A run that died: its pid, which no process has, in the file.
+      fs.writeFileSync(path.join(dir, 'lock'), '2147483646');
+      const at = Date.now() + 1500;
+      const got = await Promise.all(Array.from({ length: 6 }, () => run(at)));
+      assert.equal(got.filter(Boolean).length, 1, `round ${round}: ${got.filter(Boolean).length} runs took the lock`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

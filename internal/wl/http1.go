@@ -48,9 +48,29 @@ var gatewayHandlers = []func(context.Context, *gw.ServeMux, *grpc.ClientConn) er
 	v3electiongw.RegisterElectionHandler,
 }
 
-// startHTTP1 starts the HTTP/1.1 server with api. Its gateway is a client
-// of the node through conn.
-func startHTTP1(ctx context.Context, conn *grpc.ClientConn, api *httpAPI) (*http1, error) {
+// startHTTP1 starts the HTTP/1.1 server with api, and with gateway its
+// gateway, a client of the node through conn.
+func startHTTP1(ctx context.Context, conn *grpc.ClientConn, api *httpAPI, gateway bool) (*http1, error) {
+	if gateway {
+		var err error
+		if api.gateway, err = newGateway(ctx, conn); err != nil {
+			return nil, err
+		}
+	}
+	h := &http1{
+		srv:  &http.Server{Handler: api, ReadHeaderTimeout: time.Minute},
+		ln:   &connListener{conns: make(chan net.Conn), closed: make(chan struct{})},
+		done: make(chan struct{}),
+	}
+	go func() {
+		defer close(h.done)
+		_ = h.srv.Serve(h.ln)
+	}()
+	return h, nil
+}
+
+// newGateway is etcd's gRPC gateway, a client of the node through conn.
+func newGateway(ctx context.Context, conn *grpc.ClientConn) (http.Handler, error) {
 	// etcd's: proto field names, no unpopulated fields, unknown fields
 	// ignored.
 	jm := &gw.JSONPb{}
@@ -62,25 +82,14 @@ func startHTTP1(ctx context.Context, conn *grpc.ClientConn, api *httpAPI) (*http
 		}
 	}
 	// etcd's streams take websockets too, as POST.
-	gateway := wsproxy.WebsocketProxy(
+	return wsproxy.WebsocketProxy(
 		gmux,
 		wsproxy.WithRequestMutator(func(_ *http.Request, out *http.Request) *http.Request {
 			out.Method = http.MethodPost
 			return out
 		}),
 		wsproxy.WithMaxRespBodyBufferSize(math.MaxInt32),
-	)
-	api.gateway = gateway
-	h := &http1{
-		srv:  &http.Server{Handler: api, ReadHeaderTimeout: time.Minute},
-		ln:   &connListener{conns: make(chan net.Conn), closed: make(chan struct{})},
-		done: make(chan struct{}),
-	}
-	go func() {
-		defer close(h.done)
-		_ = h.srv.Serve(h.ln)
-	}()
-	return h, nil
+	), nil
 }
 
 // serve hands the server a connection after its handshake. The server

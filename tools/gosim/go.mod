@@ -5,8 +5,8 @@ go 1.27.2
 tool github.com/jellevandenhooff/gosim/cmd/gosim
 
 replace (
-	github.com/jellevandenhooff/gosim => github.com/djosh34/gosim v0.0.0-20261125212640-2b410c76795a
-	github.com/jellevandenhooff/gosim/cmd/gosim => github.com/djosh34/gosim/cmd/gosim v0.0.0-20261125212640-2b410c76795a
+	github.com/jellevandenhooff/gosim => github.com/djosh34/gosim v0.0.0-20261208200255-8b011aae9cfa
+	github.com/jellevandenhooff/gosim/cmd/gosim => github.com/djosh34/gosim/cmd/gosim v0.0.0-20261208200255-8b011aae9cfa
 )
 
 require (

@@ -385,7 +385,8 @@ func TestAPromotionLetGoByTheConfHoldDoesNotWaitAgain(t *testing.T) {
 // on its ruling: a promotion held behind another change when the leader's
 // Raft steps down for an election, and knows no leader yet, waits for one
 // as one held for the leader's applies does, rather than being told at
-// once that the node does not lead.
+// once that the node does not lead. Since #1091 the change hold itself
+// keeps every change while Raft knows no leader.
 func TestAPromotionLetGoByTheConfHoldWaitsForALeader(t *testing.T) {
 	n, c, _, _, sh := heldBehindAChange(t)
 	n.rn = newTestRawNode(t) // a follower that knows no leader
@@ -393,8 +394,8 @@ func TestAPromotionLetGoByTheConfHoldWaitsForALeader(t *testing.T) {
 	if err := n.releaseConfChanges(); err != nil {
 		t.Fatal(err)
 	}
-	if got := sentMessages(t, c); len(n.promoteWaits) != 1 || len(sh.leads) != 0 || len(got) != 0 {
-		t.Fatalf("a promotion let go by the change hold on a node whose Raft knows no leader: %d waiting, forwarded to %v, answered %q; want it waiting for a leader", len(n.promoteWaits), sh.leads, got)
+	if got := sentMessages(t, c); len(n.promoteWaits)+len(n.confHold.reqs) != 1 || len(sh.leads) != 0 || len(got) != 0 {
+		t.Fatalf("a promotion let go by the change hold on a node whose Raft knows no leader: %d waiting, forwarded to %v, answered %q; want it waiting for a leader", len(n.promoteWaits)+len(n.confHold.reqs), sh.leads, got)
 	}
 }
 
