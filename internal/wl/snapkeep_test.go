@@ -77,3 +77,27 @@ func TestALowRingLetsGoOfKeptEntriesBeforeItJudgesAWrite(t *testing.T) {
 		t.Fatalf("a low ring judged a write with entries kept for %d followers' snapshots", len(n.snapSent))
 	}
 }
+
+// The entries kept for followers sent a snapshot are bounded (#866's
+// review): a follower that stays active and behind holds the compaction
+// at most snapKeepMax entries below the catch-up window, whose records
+// the budget counts; before, they grew with the ring.
+func TestTheEntriesKeptForASnapshotAreBounded(t *testing.T) {
+	const catchup = 5000
+	for _, c := range []struct {
+		name                string
+		keep, applied, want uint64
+	}{
+		{"a follower close behind", 990_000, 1_000_000, 990_000},
+		{"a follower far behind", 40, 1_000_000, 1_000_000 - catchup - snapKeepMax},
+		{"a short log", 40, 9000, 40},
+		{"no follower kept for", 1<<64 - 1, 1_000_000, 1<<64 - 1},
+	} {
+		if got := keepBound(c.keep, c.applied, catchup); got != c.want {
+			t.Errorf("%s: compacts to %d at most, want %d", c.name, got, c.want)
+		}
+	}
+	if keptRecordBytes > 1<<20 {
+		t.Errorf("the kept entries' records take %d bytes, past the 1 MiB the budget counts them within", keptRecordBytes)
+	}
+}

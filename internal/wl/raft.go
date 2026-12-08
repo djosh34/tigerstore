@@ -673,7 +673,7 @@ func (n *node) storageApplyReady(m *pb.Message, from int) error {
 func (n *node) afterApply() error {
 	s := n.storage
 	if first, _ := s.FirstIndex(); !n.wal.ringLow() && n.applied > first+2*n.catchup {
-		s.compact(min(n.applied-n.catchup, n.snapKeep()))
+		s.compact(min(n.applied-n.catchup, keepBound(n.snapKeep(), n.applied, n.catchup)))
 	}
 	if planted.On("B20") && s.lastIndex() > n.applied+1 {
 		// Planted: an entry not yet applied leaves memory.

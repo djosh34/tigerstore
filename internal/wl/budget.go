@@ -70,7 +70,8 @@ func sizeFor(budget int64) sizes {
 // Raft's storage holds, the leader's uncommitted proposals, the kept
 // stream buffers, the client pool and its reserve (#727), the records an
 // install hands the held replies, a reserve's worth more (ownHeld,
-// #896), and the values
+// #896), the records of the entries kept for followers sent a snapshot
+// (keptRecordBytes), and the values
 // fetched off the loop that it keeps (fetchedMax), with the quarter more
 // Go needs to collect in (store.goNeed). A client connection's own
 // buffers are per connection and left out, as etcd leaves them out.
@@ -78,7 +79,7 @@ func (z sizes) worst(budget int64, followers int) int64 {
 	// A send buffer grows to at most four times what waits in it, its
 	// backlog and one message on top (sock.openRec).
 	replication := int64(followers) * (4*(z.peerBacklog(followers)+maxPeerMsg) + maxPlain + recOverhead + 8)
-	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + 2*z.reserve() + fetchedMax(budget)
+	heap := replication + z.held + int64(z.uncommitted) + int64(z.kept)*keptBufMax + z.clientPool + 2*z.reserve() + fetchedMax(budget) + keptRecordBytes
 	return z.mapped() + heap + heap/4
 }
 

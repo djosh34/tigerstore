@@ -4,6 +4,7 @@ import (
 	"math"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"go.etcd.io/raft/v3"
 	"go.etcd.io/raft/v3/tracker"
@@ -65,6 +66,31 @@ func (n *node) snapKeep() uint64 {
 				delete(n.snapSent, id)
 			}
 		}
+	}
+	return keep
+}
+
+// snapKeepMax is the most entries a leader keeps below its catch-up
+// window for the followers sent a snapshot. A follower that stays active
+// and behind held the compaction back for as long as the ring was not
+// low, and each kept entry's record in Raft's storage (storedEnt, 40
+// bytes) stays on the heap though its data is let go: on a large ring of
+// small entries, hundreds of MiB outside the budget's worst case (#866's
+// review). Past the bound the follower takes a fresh snapshot, as before
+// #866. The budget counts the records (sizes.worst).
+const snapKeepMax = 1 << 14
+
+// keptRecordBytes is what snapKeepMax entries' records take in Raft's
+// storage.
+const keptRecordBytes = snapKeepMax * int64(unsafe.Sizeof(storedEnt{}))
+
+// keepBound is the index the storage compacts to at most for the
+// followers sent a snapshot: keep (snapKeep), and no lower than
+// snapKeepMax entries below the catch-up window of a node that applied
+// to applied.
+func keepBound(keep, applied, catchup uint64) uint64 {
+	if applied > catchup+snapKeepMax {
+		return max(keep, applied-catchup-snapKeepMax)
 	}
 	return keep
 }
