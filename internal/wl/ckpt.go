@@ -108,6 +108,8 @@ type ckptMeta struct {
 	// compacted says whether a compaction applied, which tells one at
 	// revision 0 from none (store.compacted).
 	compacted bool
+	// size is the bytes the load read: the whole file, its CRC included.
+	size int64
 }
 
 func ckptName(index uint64) string { return fmt.Sprintf("%016x.ckpt", index) }
@@ -1077,6 +1079,7 @@ func loadCkptChecked(f ckptFile, gen int, st *store, check bool) (ckptMeta, erro
 			if binary.LittleEndian.Uint32(sum) != want && check {
 				return m, fmt.Errorf("%s: %w: its CRC", f.Name(), ErrCorruptCheckpoint)
 			}
+			m.size = cr.off
 			st.rev, st.compactRev, st.compacted = m.rev, m.compactRev, m.compacted
 			if st.grew != nil {
 				st.grew()
