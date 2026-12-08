@@ -452,6 +452,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	}
 	kvs, deleted, err := n.deleteRange(&r, rev, n.kvs[:0])
 	if err != nil {
+		n.putKVs(kvs)
 		return err
 	}
 	if deleted > 0 {
@@ -459,8 +460,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	}
 	if tooLarge > 0 {
 		n.replyTooLarge(c, s, tooLarge)
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return nil
 	}
 	if c != nil {
@@ -470,8 +470,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 			n.holdDel(c, s, deleted, kvs)
 		}
 	}
-	clear(kvs)
-	n.kvs = kvs[:0]
+	n.putKVs(kvs)
 	return nil
 }
 
@@ -667,6 +666,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	t.path = path
 	r0, r1, err := n.runBranch(&t, ops, ok, 0)
 	if err != nil {
+		n.putKVs(t.kvs)
 		return err
 	}
 	if t.changed {
@@ -691,8 +691,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	case c != nil:
 		n.replyTxn(c, s, ok, t.res, r0, r1, t.kvs)
 	}
-	clear(t.kvs)
-	n.kvs = t.kvs[:0]
+	n.putKVs(t.kvs)
 	clear(t.res)
 	n.txnRes = t.res[:0]
 	return nil
