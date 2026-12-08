@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -142,8 +143,8 @@ type node struct {
 	batchOwn    []handle
 	// batchAlarm is the error the alarms up gave the open batch's writes
 	// as they came, nil if they allow them: a batch never holds writes of
-	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn,
-	// taken while an alarm is up, else 0. batchCaller is whether its last
+	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn.
+	// batchCaller is whether its last
 	// op is a caller op, whose write comes next, in the same batch.
 	batchAlarm  error
 	batchFlags  []uint8
@@ -584,8 +585,20 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 			n.refuseNoSpace(c, s)
 			return nil
 		}
-		if err := checkRequest(kTxn, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
+		// etcd proposes no read-only Txn, so only gRPC's limit bounds
+		// one: past the request limit it is served as a linearizable
+		// read, not through the log (serveReads, #1081).
+		hdr, limit := n.headerBytes(c, s), n.requestLimit()
+		readOnly := raftRequestBytes(len(msg), hdr)+len(msg) > limit && !txnWrites(msg, false)
+		if readOnly {
+			limit = math.MaxInt
+		}
+		if err := checkRequest(kTxn, msg, hdr, limit, n.txnOps()); err != nil {
 			n.reject(c, s, err)
+			return nil
+		}
+		if readOnly {
+			n.queueRead(mkHandle(c, s.id), kTxn, msg)
 			return nil
 		}
 		if n.lagRefuses(kTxn, msg) {

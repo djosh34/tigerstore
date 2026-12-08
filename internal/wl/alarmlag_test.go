@@ -278,3 +278,42 @@ func TestAPutAfterADisarmIsTakenByAFollowerThatLags(t *testing.T) {
 	}
 	t.Fatal("in 5 attempts no put came to the follower before it applied the disarm")
 }
+
+// TestARingWithNoRoomAnswersTheAlarmNotBusy is #1141: no test reached
+// the ring's busy refusal of a write that needs more room than is left
+// (ringRefuses' second branch) under an alarm that forbids the write,
+// where the alarm's check is all that stands between the write and a
+// busy answer for good. NOSPACE is up through another member, the node's
+// ring is not short, and a put comes that the ring's room does not take:
+// it gets NOSPACE, and the ring path tells of no busy refusal under the
+// alarm (watchBusy). It fails with that branch's alarmRefusal gone.
+func TestARingWithNoRoomAnswersTheAlarmNotBusy(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	nospace := &etcdpb.AlarmRequest{Action: etcdpb.AlarmRequest_ACTIVATE, MemberID: tc.ids[0] + 1, Alarm: etcdpb.AlarmType_NOSPACE}
+	if _, err := etcdpb.NewMaintenanceClient(c.ActiveConnection()).Alarm(ctx, nospace); err != nil {
+		t.Fatalf("raise NOSPACE for another member: %v", err)
+	}
+	b := watchBusy(t)
+	// The ring's room is pledged away as the put comes, before the ring
+	// judges it: it needs more than is left, and the ring is not short.
+	var short, pledged atomic.Bool
+	admit := func(n *node, kind uint8, _ []byte) {
+		if kind == kPut && pledged.CompareAndSwap(false, true) {
+			short.Store(n.wal.ringShort() || !n.noSpace)
+			n.ringPledged += n.wal.ringRoom()
+		}
+	}
+	testAdmit.Store(&admit)
+	t.Cleanup(func() { testAdmit.Store(nil) })
+	_, err := c.Put(ctx, "/ring/no-room", "v")
+	if !pledged.Load() || short.Load() {
+		t.Fatalf("the put did not reach a ring with room, under NOSPACE: reached %v, short or no alarm %v", pledged.Load(), short.Load())
+	}
+	if !errors.Is(err, rpctypes.ErrNoSpace) {
+		t.Errorf("a put the ring has no room for, under NOSPACE: %v; want %v", err, rpctypes.ErrNoSpace)
+	}
+	b.check(t, -1)
+}
