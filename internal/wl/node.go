@@ -195,8 +195,12 @@ type node struct {
 	wal *wal
 
 	// scratch for replies
-	kvs    [][]byte
-	txnRes []opRes
+	kvs [][]byte
+	// txnLoaded is what a Txn's range sorted by value holds for its
+	// candidates before rangeKVs reads them (txnRange's loaded): rangeKVs
+	// counts it in the room its sort holds within (shapeScratch).
+	txnLoaded int64
+	txnRes    []opRes
 	// txnScratch holds a Txn branch's results while it runs, one per
 	// nesting depth.
 	txnScratch [][]opRes

@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -86,21 +87,14 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 		// Its candidates' records, as rangeKVs reads them all to sort,
 		// past one piece as serveRange finds them: past it before the
 		// next key.
-		cand, past, read, taken := int64(0), false, r.readLimit(), int64(0)
-		loaded := n.selKeys[:0] // the candidates whose records it loads
-		// The scratch is loaded's alone until it ends, so an array it
-		// outgrows goes, not held beside the new one (#980's review).
-		n.selKeys = nil
-		defer func() {
-			clear(loaded)
-			n.selKeys = loaded[:0]
-			// Kept between Txns only while no sorted Range is planned:
-			// outside the room the sorts share, it would sit beside
-			// theirs (#1021's re-check).
-			if cap(loaded) > selKeep || n.sortBytes > 0 {
-				n.selKeys = nil
-			}
-		}()
+		cand, past, read, taken, toLoad := int64(0), false, r.readLimit(), int64(0), int64(0)
+		// What its sort holds, with the slots of the Txn's earlier ops and
+		// the candidates it loads (loaded), within the room: counted first,
+		// past it the range is refused before it loads a record, and
+		// loaded is allocated once. Grown by append, loaded was counted
+		// nowhere, past the room (#999's review).
+		scratch, room := n.shapeScratch(r)
+		crowded := false
 		st.tree.scan(r.key, end, func(id uint32) bool {
 			// As rangeKVs reads them: past one piece before any next key,
 			// a deleted one too, it is refused.
@@ -118,7 +112,11 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			taken++
 			cand += int64(kvSize(int(st.keys[id].klen), int(s.vlen), s.create, s.mod, s.ver, s.lease))
 			if k := &st.keys[id]; k.rec == 0 && (rev == 0 || k.mod <= rev) {
-				loaded = append(loaded, sortedKey{id: id})
+				toLoad++
+			}
+			if scratch > 0 && int64(k0)*slotSize+taken*scratch+toLoad*selKeySize > room {
+				crowded = true
+				return false
 			}
 			return true
 		})
@@ -129,7 +127,50 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			t.big, t.byValue = true, true
 			return 0, false, nil
 		}
-		if t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0); err != nil {
+		if crowded {
+			t.big, t.sortRoom = true, r
+			return 0, false, nil
+		}
+		loaded := n.selKeys[:0] // the candidates whose records it loads
+		// The scratch is loaded's alone until it ends, so an array it
+		// outgrows goes, not held beside the new one (#980's review).
+		n.selKeys = nil
+		if int64(cap(loaded)) < toLoad {
+			loaded = make([]sortedKey, 0, toLoad)
+		}
+		defer func() {
+			clear(loaded)
+			n.selKeys = loaded[:0]
+			// Kept between Txns only while no sorted Range is planned:
+			// outside the room the sorts share, it would sit beside
+			// theirs (#1021's re-check).
+			if cap(loaded) > selKeep || n.sortBytes > 0 {
+				n.selKeys = nil
+			}
+		}()
+		if toLoad > 0 {
+			taken = 0
+			st.tree.scan(r.key, end, func(id uint32) bool {
+				if taken >= read {
+					return false
+				}
+				if _, ok := st.stateAt(id, rev); !ok {
+					return true
+				}
+				taken++
+				if k := &st.keys[id]; k.rec == 0 && (rev == 0 || k.mod <= rev) {
+					loaded = append(loaded, sortedKey{id: id})
+				}
+				return true
+			})
+		}
+		n.txnLoaded = int64(cap(loaded)) * selKeySize
+		t.kvs, count, more, err = n.rangeKVs(r, t.kvs, 0)
+		n.txnLoaded = 0
+		if errors.Is(err, errSortRoom) {
+			t.big, t.sortRoom = true, r
+			return 0, false, nil
+		} else if err != nil {
 			return 0, false, err
 		}
 		size := 0
