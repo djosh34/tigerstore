@@ -124,7 +124,7 @@ fi
 case $server in
 etcd)
 	etcd=${ETCD:-etcd}
-	"$etcd" --version | grep -q '^etcd Version: 3.7.2$' || {
+	grep -q '^etcd Version: 3.7.2$' <<<"$("$etcd" --version)" || {
 		echo "$etcd is not etcd 3.7.2"
 		exit 1
 	}
