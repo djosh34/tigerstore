@@ -17,6 +17,8 @@ import (
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	raftpb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -445,6 +447,40 @@ func TestARawWriteIsCheckedForAuthFirst(t *testing.T) {
 	u := tc.certClient(t, tc.endpoints[0], "x", "u", "upw")
 	if _, err := u.MemberAddAsLearner(ctx, peerURLs(0, 65<<10)); !errors.Is(err, rpctypes.ErrPermissionDenied) {
 		t.Errorf("a learner of 65 KiB of peer URLs, past half the ring, from a user without root: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt is #1092:
+// etcd takes a stream's messages one at a time, so it answers a good
+// keepalive before it ends the stream on the next one's decode error. wl
+// ended the stream as soon as it read the bad one, with the first still
+// in the log, and its answer was never sent.
+func TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l, err := c.Grant(ctx, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ka, err := etcdpb.NewLeaseClient(c.ActiveConnection()).LeaseKeepAlive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x08, 0xff})) // a varint cut short
+	for _, req := range []*etcdpb.LeaseKeepAliveRequest{good, bad, good} {
+		if err := ka.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := ka.Recv(); err != nil || r.GetTTL() <= 0 {
+		t.Fatalf("a keepalive with a malformed one behind it: TTL %d, %v; want its answer first, as etcd sends it", r.GetTTL(), err)
+	}
+	if r, err := ka.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("after a malformed keepalive: %v, %v; want the stream ended as a bad request", r, err)
 	}
 }
 

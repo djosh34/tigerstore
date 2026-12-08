@@ -343,14 +343,40 @@ func (n *node) sawRenewed(id int64) {
 // etcd renews a lease with no proposal (LeaseRenew), so only gRPC's limit
 // applies to a keepalive: the log takes its lease ID alone, whatever else
 // the message held (#988's re-check).
+//
+// etcd takes a stream's messages one at a time: one that does not parse
+// ends the stream after the answers to those before it. So it waits
+// behind the stream's keepalives still in the log (keepAliveAnswered);
+// ending the stream at once lost their answers (#1092).
 func (n *node) leaseKeepAlive(c *client, s *stream, msg []byte) {
+	if s.kaBad {
+		return
+	}
 	e, err := keepAliveEntry(msg)
 	if err != nil {
+		if s.alive != 0 {
+			s.kaBad = true
+			return
+		}
 		n.reject(c, s, badRequest(err))
 		return
 	}
 	n.openStream(c, s)
+	if s.alive < math.MaxUint16 {
+		s.alive++
+	}
 	n.addOp(mkHandle(c, s.id), kLeaseKeepAlive, e)
+}
+
+// keepAliveAnswered counts a keepalive of stream s as answered, and ends
+// the stream if a message that did not parse waited behind it.
+func (n *node) keepAliveAnswered(c *client, s *stream) {
+	if s.alive > 0 {
+		s.alive--
+	}
+	if s.kaBad && s.alive == 0 {
+		n.reject(c, s, badRequest(errProto))
+	}
 }
 
 // keepAliveEntry is what the log takes for a keepalive msg: its lease ID,
@@ -552,6 +578,7 @@ func (n *node) applyLeaseKeepAlive(req []byte, c *client, s *stream) error {
 	}
 	if c != nil {
 		n.replyKeepAlive(c, s, id, ttl)
+		n.keepAliveAnswered(c, s)
 	}
 	return nil
 }
