@@ -93,6 +93,9 @@ type ownFlags struct {
 	// take (#742).
 	UnsafeSegment int64 `json:"unsafe-segment-bytes"`
 	UnsafeLogRing int64 `json:"unsafe-log-ring-bytes"`
+	// UnsafeLogArchive keeps every segment the ring lets go of, so that a
+	// test reads the whole log back, as chaos does (#948).
+	UnsafeLogArchive string `json:"unsafe-log-archive-dir"`
 }
 
 func newConfig(stderr io.Writer) *config {
@@ -121,6 +124,7 @@ func newConfig(stderr io.Writer) *config {
 	fs.Int64Var(&c.own.MemoryBudget, "memory-budget-bytes", 0, "memory this node may use (default GOMEMLIMIT, else the cgroup's memory limit, else the host's memory); at least 161 MiB for a start of three members, more for more; a member add checks the budget of the node asked alone, so give every member the same; past 24 GiB the store's slab reserves twice the budget, at most 64 TiB, so that its records may take what the budget leaves them, only where the address-space (ulimit -v) and data-size (ulimit -d) limits are known unlimited, vm.overcommit_memory reads 0 or 1, and --memory-mlock is off: otherwise it keeps 48 GiB and at most 24 GiB of records")
 	fs.Int64Var(&c.own.UnsafeSegment, "unsafe-segment-bytes", 0, "for tests only: the bytes of a segment of the log, a multiple of 4 KiB, which a data directory keeps from when it is made (0 means 64 MiB)")
 	fs.Int64Var(&c.own.UnsafeLogRing, "unsafe-log-ring-bytes", 0, "for tests only: bytes of the log's ring, formatted when the data directory is made; the node checkpoints at least every quarter of it, and refuses to start on one too small for --max-request-bytes: the ring must hold two requests at the limit with their framing, a segment and a follower's margin, and the refusal names the largest limit it takes; give every member the same --max-request-bytes (0 means half the disk budget, else the quota)")
+	fs.StringVar(&c.own.UnsafeLogArchive, "unsafe-log-archive-dir", "", "for tests only: a directory, off the member's disk, into which the log's ring copies each segment before it reuses its space, so that a test reads the whole log back; a copy that fails stops the node (empty means none)")
 	return c
 }
 

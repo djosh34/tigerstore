@@ -34,10 +34,11 @@ func wlConfig(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Conf
 	}
 }
 
-// runWL runs internal/wl with the node's identity, listeners, TLS and
-// memory budget until a signal or an error stops it.
-func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget, diskBudget, logRing int64, lg *zap.Logger) error {
-	cfg := wlConfig(ec, ident, pcfg, ctls, budget, diskBudget, logRing)
+// runWL runs internal/wl with the node's identity, listeners, TLS, memory
+// budget and tigerstore's own flags until a signal or an error stops it.
+func runWL(ec *embed.Config, ident identity, pcfg peer.Config, ctls *tls.Config, clientLns []clientListener, budget int64, own ownFlags, lg *zap.Logger) error {
+	cfg := wlConfig(ec, ident, pcfg, ctls, budget, own.DiskBudget, own.UnsafeLogRing)
+	cfg.LogArchive = own.UnsafeLogArchive
 	// https and unixs URLs serve TLS; http and unix URLs serve clients
 	// without it, as etcd's do.
 	for _, l := range clientLns {
