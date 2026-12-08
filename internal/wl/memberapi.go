@@ -15,6 +15,7 @@ import (
 
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
 )
 
 // The Cluster service's changes: each is a ConfChange the node proposes,
@@ -167,6 +168,14 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 		n.reject(c, s, err)
 		return nil
 	}
+	// The change is bounded as its entry, the ConfChange with its
+	// context, not as the request, which is smaller (#1090).
+	cc.NodeId = new(mem.id)
+	cc.Context = ccContext(n.id, n.memberSeq+1, &mem)
+	if proto.Size(&cc) > n.rawLimit(s.kind) {
+		n.reject(c, s, invalid(msgTooLarge))
+		return nil
+	}
 	if n.confBlocked() {
 		// A promotion here passed its checks, its one wait for the
 		// leader's applies among them, whether it took any time or not.
@@ -175,8 +184,6 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 	}
 	n.confHold.stepped = n.leading()
 	n.memberSeq++
-	cc.NodeId = new(mem.id)
-	cc.Context = ccContext(n.id, n.memberSeq, &mem)
 	if err := n.rn.ProposeConfChange(&cc); err != nil {
 		// Raft takes no change without a leader: the client gets what a
 		// write that timed out gets, and may try again.

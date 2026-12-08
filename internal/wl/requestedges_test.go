@@ -171,9 +171,10 @@ func TestAMemberChangeIsBoundedByTheRing(t *testing.T) {
 	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, 20<<10)); err != nil {
 		t.Errorf("a learner of 20 KiB of peer URLs, past a --max-request-bytes of 16 KiB: %v; want it taken, as etcd takes it", err)
 	}
+	// Past what the ring of 128 KiB takes of a change, 32 KiB (#1090).
 	// URLs no member has, so that only the size can refuse it.
 	if _, err := c.MemberUpdate(ctx, tc.ids[0], peerURLs(1<<20, 65<<10)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
-		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past half the ring of 128 KiB: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+		t.Errorf("a MemberUpdate of 65 KiB of peer URLs, past what the ring of 128 KiB takes of a change: %v; want %v", err, rpctypes.ErrRequestTooLarge)
 	}
 }
 
@@ -398,8 +399,9 @@ func TestALeaseKeepAliveIsNotSizedAsAProposal(t *testing.T) {
 // TestAMemberChangeCarriesNoHeader is #988's review (Astra 2, Opus 5):
 // etcd proposes a member change as a ConfChange, with no header, so the
 // caller's name adds nothing to it. wl counted the name against the
-// ring's bound: a learner under half the ring of 128 KiB, but not with a
-// name of 300 bytes, was refused. It is taken.
+// ring's bound: a learner under the ring's bound for a change
+// (memberChangeRoom), but not with a name of 300 bytes, was refused. It is
+// taken.
 func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 	tc := halfRingCluster(t)
 	c := tc.client(t)
@@ -410,12 +412,14 @@ func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 	if _, err := c.Put(ctx, "/ready", "v"); err != nil {
 		t.Fatal(err)
 	}
-	limit := int(ringMinSegs * segSize / 2)
-	// The most URLs whose change stays under the limit with no header.
+	limit := int(memberChangeRoom(ringMinSegs, segSize))
+	// The most URLs whose change stays under the limit with no header:
+	// its entry, the ConfChange, is the request and at most 100 bytes
+	// more (#1090).
 	var urls []string
 	for {
 		next := append(slices.Clip(urls), peerURLs(len(urls), 1)...)
-		if m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: next, IsLearner: true}); raftRequestBytes(m, 0)+m > limit {
+		if m := proto.Size(&etcdpb.MemberAddRequest{PeerURLs: next, IsLearner: true}); raftRequestBytes(m, 0)+m+100 > limit {
 			break
 		}
 		urls = next
@@ -425,7 +429,7 @@ func TestAMemberChangeCarriesNoHeader(t *testing.T) {
 		t.Fatalf("a learner of %d bytes stays under the limit of %d with a name of %d bytes", m, limit, len(longName))
 	}
 	if _, err := long.MemberAddAsLearner(ctx, urls); err != nil {
-		t.Errorf("a learner of %d bytes from a name of %d bytes, under half the ring, %d: %v; want it taken", m, len(longName), limit, err)
+		t.Errorf("a learner of %d bytes from a name of %d bytes, under the ring's bound, %d: %v; want it taken", m, len(longName), limit, err)
 	}
 }
 
@@ -595,5 +599,42 @@ func TestACancelPastTheLimitReadsTheClusterFirst(t *testing.T) {
 			v = got.r.Version
 		}
 		t.Errorf("a CANCEL past the limit through node %x, which had not applied the leader's ENABLE: %v, version %q; want 3.6, as etcd answers after its read", held, got.err, v)
+	}
+}
+
+// #1090: on a ring of 128 KiB, two member changes right after each other,
+// each as large as the ring takes of one, are both taken, and a put after
+// them. A change pledges no room in the ring, and its bound was half the
+// ring: the second waited for a segment only its own apply could free,
+// its client timed out, and later writes failed. Changes of that size are
+// now refused as too large, at once.
+func TestTwoMemberChangesAtTheRingsBoundAreBothTaken(t *testing.T) {
+	tc := halfRingCluster(t)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	half := int(ringMinSegs * segSize / 2)
+	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, half-1024)); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Fatalf("a learner of nearly half the ring: %v; want %v", err, rpctypes.ErrRequestTooLarge)
+	}
+	// 600 bytes under the bound: a peer URL is at most 26 bytes, its
+	// field 2 more, and the ConfChange at most 100 past the request.
+	size := (int(memberChangeRoom(ringMinSegs, segSize)) - 600) * 26 / 28
+	if _, err := c.MemberAddAsLearner(ctx, peerURLs(0, size)); err != nil {
+		t.Fatalf("a learner of %d bytes of peer URLs, at the ring's bound: %v", size, err)
+	}
+	if _, err := c.MemberUpdate(ctx, tc.ids[0], peerURLs(1<<20, size)); err != nil {
+		t.Fatalf("an update to %d bytes of peer URLs right after the learner: %v", size, err)
+	}
+	for {
+		_, err := c.Put(ctx, "/after", "v")
+		if err == nil {
+			return
+		}
+		// Brief, while the checkpoint past the changes cuts the ring.
+		if !errors.Is(err, rpctypes.ErrTooManyRequests) {
+			t.Fatalf("a put after the two changes: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
