@@ -303,17 +303,31 @@ func TestReset(t *testing.T) {
 	}
 }
 
+// TestRateMakesOneLinkSlower sets a rate on one of two links to the same
+// echo. A rate has no burst: each chunk waits len/Rate before its write,
+// one after another (Proxy.write), so the rated link's round trip takes at
+// least the message over the rate, however slow the runner. The other
+// link's time is in the message only: that it is much faster is a
+// comparison of wall-clock times, which a slow runner's unlimited round
+// trip, 81 and 94 ms under -race, broke (#791). The hit counts show the
+// fault reaches the rated link alone.
 func TestRateMakesOneLinkSlower(t *testing.T) {
 	addr := echo(t)
 	fast, cf := start(t, addr, 1)
 	slow, cs := start(t, addr, 1)
-	set(t, slow, Fault{Kind: Rate, Dir: Forward, Rate: 256 << 10})
+	f := Fault{Kind: Rate, Dir: Forward, Rate: 256 << 10}
+	set(t, slow, f)
 	msg := make([]byte, 128<<10)
+	// Each chunk's hold, time.Duration(len)*time.Second/Rate, rounds down
+	// by less than a nanosecond, and a chunk carries at least a byte: so
+	// at most len(msg) chunks lose at most len(msg) nanoseconds in all.
+	floor := time.Duration(len(msg))*time.Second/time.Duration(f.Rate) - time.Duration(len(msg))*time.Nanosecond
 	_, df := roundTrip(t, cf, msg)
 	_, ds := roundTrip(t, cs, msg)
-	if ds < 400*time.Millisecond || ds < 10*df {
-		t.Fatalf("128 KiB took %v on the slow link and %v on the fast one", ds, df)
+	if ds < floor {
+		t.Fatalf("128 KiB took %v on the slow link, under the %v its rate of %d B/s holds it at least, and %v on the fast one", ds, floor, f.Rate, df)
 	}
+	t.Logf("128 KiB took %v on the slow link, at least %v by its rate, and %v on the fast one", ds, floor, df)
 	if slow.Stats().Hits == 0 || fast.Stats().Hits != 0 {
 		t.Fatalf("hits slow %d fast %d", slow.Stats().Hits, fast.Stats().Hits)
 	}
