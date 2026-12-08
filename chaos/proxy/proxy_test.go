@@ -339,7 +339,11 @@ func TestRateHoldsALinkToItsRate(t *testing.T) {
 // trip on another link to the same echo completes, with nothing of the
 // held link's sent yet; a heal then releases its bytes (as
 // TestHealReleasesHeldBytes). A writer that paced through state the links
-// share would hold the other link's round trip too, and never complete it.
+// share would hold the other link's round trip too. Its deadline is a
+// guard against that hang only, not a measure: 30 s, where the round trip
+// took at most a second with the runner held to 1% of a CPU. A hang
+// would run ci's test job past its limit, cancelled with no failure
+// record (#1134).
 func TestARateHoldsItsLinkAlone(t *testing.T) {
 	addr := echo(t)
 	free, cf := start(t, addr, 1)
@@ -354,11 +358,12 @@ func TestARateHoldsItsLinkAlone(t *testing.T) {
 		runtime.Gosched()
 	}
 	msg := make([]byte, 64<<10)
+	_ = cf.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := cf.Write(msg); err != nil {
-		t.Fatal(err)
+		t.Fatalf("the unlimited link didn't complete while the rated link held: the rate leaks across links (%v)", err)
 	}
 	if _, err := io.ReadFull(cf, make([]byte, len(msg))); err != nil {
-		t.Fatal(err)
+		t.Fatalf("the unlimited link didn't complete while the rated link held: the rate leaks across links (%v)", err)
 	}
 	if st := held.Stats(); st.ForwardSent != 0 {
 		t.Fatalf("the held link sent %d bytes before the heal: its rate did not hold them", st.ForwardSent)
