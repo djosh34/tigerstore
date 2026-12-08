@@ -179,8 +179,18 @@ report)
 					tail[key] = ""
 				}
 				last[key] = x
-				if (x in replay && replay[x] ~ /SIM_(TWICE|FORK|IMAGE)/ && ++replays <= 200) {
-					extra[replays] = "replay " test " " x " " replay[x]
+				if (x in replay && replay[x] ~ /SIM_(TWICE|FORK|IMAGE)/) {
+					if (++replays <= 200) {
+						extra[replays] = "replay " test " " x " " replay[x]
+					} else if (dropped != "" && x == dlast + 1) {
+						# As ranges too, which parseReport reads.
+						dtail = "-" x
+						dlast = x
+					} else {
+						dropped = dropped (dropped == "" ? "" : dtail ",") x
+						dtail = ""
+						dlast = x
+					}
 				}
 			}
 			/known failure: seed [0-9]+ of [^ ]+ fails because of / {
@@ -202,6 +212,9 @@ report)
 				}
 				for (i = 1; i <= replays && i <= 200; i++) {
 					print extra[i]
+				}
+				if (dropped != "") {
+					print "dropped " test " " dropped dtail
 				}
 			}'
 		done

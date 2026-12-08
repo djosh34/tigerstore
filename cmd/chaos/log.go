@@ -18,43 +18,49 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// nodeEvidence is what one stopped node's WAL holds.
+// nodeEvidence is what one stopped node's WAL holds: one run of it, of
+// entries that follow one another.
 type nodeEvidence struct {
 	Dir              string `json:"dir"`
+	First            uint64 `json:"first"`
 	Commit           uint64 `json:"commit"`
 	Last             uint64 `json:"last"`
 	FirstUncommitted uint64 `json:"first_uncommitted,omitempty"`
 	TailSHA256       string `json:"tail_sha256,omitempty"`
 }
 
-// committedLog reads the logs of the stopped nodes in dirs, checks that
-// their committed prefixes agree, and decodes the longest into requests.
+// committedLog reads the logs of the stopped nodes in dirs, from their
+// first segment on, as -env's merge keeps them past each checkpoint's cut
+// (merged), checks that their committed prefixes agree, and decodes the
+// longest into requests.
 func committedLog(dirs []string) ([]history.Request, []nodeEvidence, error) {
-	return readCommitted(dirs, committed.Read, 1, decodeBatch)
+	return readCommitted(dirs, committed.ReadArchived, 1, decodeBatch)
 }
 
 // readCommitted reads the logs of the stopped nodes in dirs with read,
-// checks that their committed entries from index first agree, and decodes
-// the longest with decode.
-func readCommitted(dirs []string, read func(string) (committed.Node, error), first uint64, decode func([]byte) ([]history.Request, error)) ([]history.Request, []nodeEvidence, error) {
+// one or more runs of each, checks that their committed entries from
+// index first agree, and decodes the committed log they hold with decode.
+func readCommitted(dirs []string, read func(string) ([]committed.Node, error), first uint64, decode func([]byte) ([]history.Request, error)) ([]history.Request, []nodeEvidence, error) {
 	var nodes []committed.Node
 	var evidence []nodeEvidence
 	for _, dir := range dirs {
-		n, err := read(dir)
+		runs, err := read(dir)
 		if err != nil {
 			return nil, evidence, fmt.Errorf("node %s: %w", dir, err)
 		}
-		if err = n.Validate(); err != nil {
-			return nil, evidence, fmt.Errorf("node %s: %w", dir, err)
+		for _, n := range runs {
+			if err = n.Validate(); err != nil {
+				return nil, evidence, fmt.Errorf("node %s: %w", dir, err)
+			}
+			item := nodeEvidence{Dir: dir, First: n.First, Commit: n.Commit, Last: n.Last()}
+			if n.Commit < n.Last() {
+				tail := n.Entries[n.Commit+1-n.First]
+				item.FirstUncommitted = tail.GetIndex()
+				item.TailSHA256 = fmt.Sprintf("%x", sha256.Sum256(tail.Data))
+			}
+			evidence = append(evidence, item)
+			nodes = append(nodes, n)
 		}
-		item := nodeEvidence{Dir: dir, Commit: n.Commit, Last: n.Last()}
-		if n.Commit < n.Last() {
-			tail := n.Entries[n.Commit+1-n.First]
-			item.FirstUncommitted = tail.GetIndex()
-			item.TailSHA256 = fmt.Sprintf("%x", sha256.Sum256(tail.Data))
-		}
-		evidence = append(evidence, item)
-		nodes = append(nodes, n)
 	}
 	canonical, err := committed.Prefix(nodes, first)
 	if err != nil {
@@ -92,8 +98,14 @@ func decodeBatch(data []byte) ([]history.Request, error) {
 			return nil, err
 		}
 		pm, ok := m.(proto.Message)
-		if _, auth := m.(*pb.InternalRaftRequest); !ok || auth {
-			continue // an announcement, a caller or an auth request changes no key
+		if !ok {
+			continue // an announcement or a caller changes no key
+		}
+		switch pm.(type) {
+		case *pb.InternalRaftRequest, *pb.AlarmRequest:
+			// An auth request changes no key, nor does an alarm: a full
+			// disk's NOSPACE, or the harness's disarm of it (#948).
+			continue
 		}
 		q, err := campaignMessage(pm)
 		if err != nil {

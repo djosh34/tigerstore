@@ -41,7 +41,7 @@ func TestASyncsMarkGoesFirstInTheNext(t *testing.T) {
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestAnIdleLogSyncsTheLastMarkOnce(t *testing.T) {
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestAStartReadsAStagePastTheEndWhereMarksGoFirst(t *testing.T) {
 	segSize, maxStage, segChunk = 1<<20, func() int64 { return stage }, 4<<10
 	t.Cleanup(func() { segSize, maxStage, segChunk = wasSeg, wasStage, wasChunk })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestAStartReadsAStagePastTheEndWhereMarksGoFirst(t *testing.T) {
 	start := func(run uint64) int64 {
 		t.Helper()
 		before := readBytes(t)
-		w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, run, nil)
+		w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, run, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestARecordOf977sBinaryIsCheckedTwoStagesPastIt(t *testing.T) {
 	bs := read()
 	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
 	write(bs)
-	if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 2, nil); !errors.Is(err, ErrCorruptLog) {
+	if _, err := openWALRun(dir, stage, 8*segSize, 0, 0, 2, nil); !errors.Is(err, ErrCorruptLog) {
 		t.Fatalf("a start of this binary after #977's: %v, want %v", err, ErrCorruptLog)
 	}
 	if end, err := scanWALBounded(sysEnv{}, dir, 0, ringBound{0, 0}, nil); end != a || err != nil {
@@ -260,7 +260,7 @@ func TestARunsFirstSyncClaimsTheLogItsStartRead(t *testing.T) {
 	dir := t.TempDir()
 	open := func(run uint64) *wal {
 		t.Helper()
-		w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil)
+		w, err := openWALRun(dir, stage, 8*segSize, 0, 0, run, nil)
 		if err != nil {
 			t.Fatalf("run %d: %v", run, err)
 		}
@@ -306,7 +306,7 @@ func TestARunsFirstSyncClaimsTheLogItsStartRead(t *testing.T) {
 	bs := read()
 	bs[(r+recHead+30)/segSize][(r+recHead+30)%segSize] ^= 0xff
 	write(bs)
-	if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 4, nil); !errors.Is(err, ErrCorruptLog) {
+	if _, err := openWALRun(dir, stage, 8*segSize, 0, 0, 4, nil); !errors.Is(err, ErrCorruptLog) {
 		t.Fatalf("run 4, after damage to the record at %d that run 2 synced: %v, want %v", r, err, ErrCorruptLog)
 	}
 }

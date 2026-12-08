@@ -33,10 +33,14 @@ var errUnsupported = &history.Error{Code: "Unimplemented", Message: "check: hist
 var errReplayStopped = &history.Error{Code: "Canceled", Message: "check: witness replay stopped"}
 
 // errRevisionLimit is the model's answer to a write that would take the
-// store's revision past the int64 limit (#768). No server answers so: a
-// history whose write succeeded there is convicted, and an unanswered one
-// cannot have taken effect.
-var errRevisionLimit = &history.Error{Code: "Internal", Message: "check: the write would take the revision past the int64 limit"}
+// store's revision past the int64 limit (#768), or a key's version (#801).
+// A key at version MaxInt64 took MaxInt64 writes, so a consistent start
+// that holds one is at the revision limit already; only an inconsistent
+// start reaches the version check, which keeps the model from wrapping
+// there. No server answers so: a history
+// whose write succeeded there is convicted, and an unanswered one cannot
+// have taken effect.
+var errRevisionLimit = &history.Error{Code: "Internal", Message: "check: the write would take a revision or a version past the int64 limit"}
 
 // modelErrors are the semantic errors the model can decide. A server that
 // returns one of them must agree with the model.
@@ -415,6 +419,13 @@ func (s *state) applyTxn(t *history.TxnRequest, withEvents bool) outcome {
 		}
 		if op.Put != nil && op.Put.Lease != 0 && !s.hasLease(op.Put.Lease) {
 			return outcome{err: errLeaseNotFound}
+		}
+		if op.Put != nil {
+			// A put of a key at the version limit cannot happen either; a
+			// txn writes a key at most once, so its version is this one.
+			if kv, ok := s.get(op.Put.Key); ok && kv.Version == math.MaxInt64 {
+				return outcome{err: errRevisionLimit}
+			}
 		}
 		if op.Range == nil || op.Range.Revision <= 0 || op.Range.Revision == s.rev {
 			continue

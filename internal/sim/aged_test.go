@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -368,8 +369,9 @@ func TestAgedBulkConfig(t *testing.T) {
 // (#775): 160 MB of values under a budget of 161 MiB, the least three wl
 // voters that bootstrap their cluster keep (#760), then one fork of it,
 // every checker on
-// each. It logs the gosim run's peak RSS and the runner's free memory, on
-// the driver's side. It skips unless $SIM_SEEDS is set: it runs on
+// each. It logs the gosim process's peak RSS and the runner's free
+// memory, on the driver's side, after each seed and at its end, a failing
+// seed's too. It skips unless $SIM_SEEDS is set: it runs on
 // Actions (sim-campaign.yml), not on a small host.
 func TestAgedBulk(t *testing.T) {
 	if os.Getenv("SIM_SEEDS") == "" {
@@ -379,6 +381,11 @@ func TestAgedBulk(t *testing.T) {
 	if !simrun.InGosim {
 		before = memAvailable(t)
 	}
+	defer func() {
+		if !simrun.InGosim {
+			t.Logf("%s; free memory %d MiB before, %d MiB after", peakRSSLine(t), before>>20, memAvailable(t)>>20)
+		}
+	}()
 	simrun.ImageSeeds(t, 1, 0, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agedBulkConfig(seed)
 		return agedForks(t, seed, aging, 1, func(aging Config, seed uint64) Config {
@@ -387,13 +394,75 @@ func TestAgedBulk(t *testing.T) {
 			return cfg
 		})
 	}, func(seed uint64, _ Stats) bool {
-		var ru syscall.Rusage
-		if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
-			t.Error(err)
-		}
-		t.Logf("seed %d: peak RSS of a gosim run %d MiB; free memory %d MiB before, %d MiB after", seed, ru.Maxrss>>10, before>>20, memAvailable(t)>>20)
+		t.Logf("seed %d: %s; free memory %d MiB before, %d MiB after", seed, peakRSSLine(t), before>>20, memAvailable(t)>>20)
 		return false
 	})
+}
+
+// gosimPeakRSS is the gosim process's peak RSS: the larger of its peak
+// while it runs (childPeakRSS) and RUSAGE_CHILDREN's, which counts it once
+// it was reaped, as one an OOM kill or the wall limit ended is, and which
+// then leaves /proc.
+func gosimPeakRSS(t *testing.T) int64 {
+	t.Helper()
+	running, reaped := gosimPeaks(t)
+	return max(running, reaped)
+}
+
+// gosimPeaks is the two figures gosimPeakRSS takes the larger of: the
+// largest peak of a child that runs now, and of the children reaped.
+func gosimPeaks(t *testing.T) (running, reaped int64) {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
+		t.Error(err)
+	}
+	return childPeakRSS(t), ru.Maxrss << 10
+}
+
+// peakRSSLine is TestAgedBulk's line of the gosim process's peak RSS,
+// with its two figures apart: a run's line read 7671 MiB where the job's
+// memory.log, sampled every 30 s, showed 4152 MiB at most, and the line
+// did not say which figure it was (#927).
+func peakRSSLine(t *testing.T) string {
+	t.Helper()
+	running, reaped := gosimPeaks(t)
+	return fmt.Sprintf("peak RSS of the gosim process %d MiB (%d MiB of a child that runs now, its VmHWM; %d MiB of the children reaped, RUSAGE_CHILDREN)", max(running, reaped)>>20, running>>20, reaped>>20)
+}
+
+// childPeakRSS is the largest peak RSS (VmHWM) of this process's
+// children: the gosim process that runs the seeds, so far. The driver
+// starts it and waits for it only at its end, so getrusage's
+// RUSAGE_CHILDREN, which counts children waited for, read 23 MiB while it
+// held GBs (#927).
+func childPeakRSS(t *testing.T) int64 {
+	t.Helper()
+	dirs, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Error(err)
+		return 0
+	}
+	parent := fmt.Sprintf("PPid:\t%d\n", os.Getpid())
+	var peak int64
+	for _, d := range dirs {
+		if _, err := strconv.Atoi(d.Name()); err != nil {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join("/proc", d.Name(), "status"))
+		if err != nil || !strings.Contains(string(b), parent) {
+			continue // gone since, or not a child
+		}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if v, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+				kb, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
+				if err != nil {
+					t.Error(err)
+				}
+				peak = max(peak, kb<<10)
+			}
+		}
+	}
+	return peak
 }
 
 // TestBulkLoad loads eight values of 256 KiB, a Txn of four at a time,
@@ -413,6 +482,51 @@ func TestBulkLoad(t *testing.T) {
 		cfg.Faults.DiskCapacity = int(2 * cfg.Faults.DiskBudget)
 		res := run(t, cfg)
 		checkers(t, res)
+		return res.Stats
+	}, nil)
+}
+
+// TestAFaultAtATimeWaitsForTheBulkLoad is #795: a fault set for a time
+// of the run (Config.FenceAt) comes that long after the bulk load, as the
+// faults drawn every so long and the windows' ends do. It fired at once
+// after a load longer than it.
+func TestAFaultAtATimeWaitsForTheBulkLoad(t *testing.T) {
+	simrun.Each(t, []uint64{1}, func(t *testing.T, seed uint64) Stats {
+		cfg := DefaultConfig(seed)
+		cfg.Duration, cfg.BulkBytes = 10*Second, 8*bulkValue
+		cfg.Faults.DiskBudget = 16 << 20
+		cfg.Faults.DiskCapacity = int(2 * cfg.Faults.DiskBudget)
+		cfg.FenceAt = 2 * Second
+		var loaded int64
+		fenced := int64(-1)
+		res, err := runWith(t, cfg, func(s *Sim) error {
+			loaded = s.firstWritten
+			for _, l := range s.trace {
+				if strings.Contains(l, "damage to fence it") {
+					ms, err := strconv.ParseFloat(strings.Fields(l)[0], 64)
+					if err != nil {
+						return err
+					}
+					fenced = int64(ms * float64(Millisecond))
+					break
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded <= cfg.FenceAt {
+			t.Fatalf("the load took %s, no longer than the fault's time: the test shows nothing", seconds(loaded))
+		}
+		if fenced < 0 {
+			t.Fatal("no follower was damaged to fence it")
+		}
+		t.Logf("the load ended at %s, and a follower was damaged to fence it at %s", seconds(loaded), seconds(fenced))
+		// The trace prints its times to the microsecond.
+		if fenced < loaded+cfg.FenceAt-Microsecond {
+			t.Fatalf("a follower was fenced at %s, before %s after the load's end at %s", seconds(fenced), seconds(cfg.FenceAt), seconds(loaded))
+		}
 		return res.Stats
 	}, nil)
 }
