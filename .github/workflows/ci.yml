@@ -91,7 +91,11 @@ jobs:
       # 175 s of a local -race run's 554 s, went to slow-tests-2.txt, so
       # that two minutes are left. At 492.599 s on #1099's ci (run
       # 47480518320) eleven more, 60 s of a local -race run's 489 s, went
-      # there too, for about 440 s.
+      # there too, for about 440 s. It took 440.300 to 489.930 s again
+      # (main's ci 47947929843 to #1144's 47963454561, 464.184 s on main's
+      # 47972213680), and one test job ran past its 15 minutes (#1144's ci
+      # 47961902920): the ten slowest left, 63.13 s of two local -race
+      # runs' 455.5 s, went to the two lists, five each, for about 400 s.
       # The skip applies to internal/wl alone: a test of one of those
       # names in another package runs here. check runs in test-check's
       # two parallel entries; race-test-split.py guards both partitions.
