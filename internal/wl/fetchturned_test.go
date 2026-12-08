@@ -31,9 +31,11 @@ func (g *gateShell) offLoop(work func() func() error) { g.done <- work }
 // now, so the other gets in, and both answer.
 func TestRangesTurnedAwayByEachOthersPinsAreServed(t *testing.T) {
 	loopOf := watchLoops(t)
-	// The loop pins at most fetchedMax, 3.5 MiB at this budget: A's and
-	// B's five values of 350 KiB fit, and 120 KiB more does not.
-	const budget = 96 << 20
+	// The loop pins at most fetchedMax, 3.75 MiB at one member's least
+	// budget: A's and B's five values each, 60 KiB short of it together,
+	// fit, and 120 KiB more does not.
+	budget := leastBudget(startFollowers(1, false))
+	big := int(fetchedMax(budget)-60<<10) / 10
 	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.budget = budget })
 	c := tc.clientOf(t, tc.endpoints[0])
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -42,7 +44,7 @@ func TestRangesTurnedAwayByEachOthersPinsAreServed(t *testing.T) {
 		if strings.HasSuffix(k, "x") {
 			return k + strings.Repeat("v", 120<<10)
 		}
-		return k + strings.Repeat("v", 350<<10)
+		return k + strings.Repeat("v", big)
 	}
 	put := func(k string) {
 		if _, err := c.Put(ctx, "/g/"+k, value(k)); err != nil {
