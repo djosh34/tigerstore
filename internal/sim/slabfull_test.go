@@ -43,7 +43,9 @@ func TestAStoreWithNoBudgetGoesOnPastItsSlab(t *testing.T) {
 			if t.Failed() {
 				explainSim(t, cfg, s)
 			}
-			s.shutdown()
+			if err := s.shutdown(); err != nil {
+				t.Error(err)
+			}
 		}()
 		for _, n := range s.nodes {
 			if err := s.start(n); err != nil {

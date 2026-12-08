@@ -127,6 +127,11 @@ import (
 // the node's goroutine, a new point on gosim's schedule: the trace and
 // the history changed (6761c8cfa333c15a and 53b5aea134b2c010 before; the
 // release itself, without them, gave those).
+// #822 and #913's PR 1 changed both (trace 06362c5d46ac800f, history
+// 19253303ec05fc77 before): a caught-up watcher gets one response a
+// revision of an apply, not one for the whole apply, so the history
+// holds more responses; and a range that waits pins the values it waits
+// for, its pins and its own set of values kept in maps, which draw.
 func TestLeaseFreeForkTrace(t *testing.T) {
 	simrun.ImageEach(t, []uint64{1}, 1, func(t *testing.T, seed uint64) Stats {
 		aging := agingConfig(seed)
@@ -140,7 +145,7 @@ func TestLeaseFreeForkTrace(t *testing.T) {
 			t.Fatalf("lease-free fixture holds %d leases", st.ImageLeases)
 		}
 		if save, _ := forkMode(t, 1); !save && simrun.InGosim {
-			const want = "seed 1000: trace 06362c5d46ac800f history 19253303ec05fc77"
+			const want = "seed 1000: trace 230b53daeb950aee history 33103446c7083719"
 			if got := hashLines[len(hashLines)-1]; !strings.HasPrefix(got, want+" ") {
 				t.Errorf("lease-free fork differs from main:\n got %s\nwant %s", got, want)
 			}
