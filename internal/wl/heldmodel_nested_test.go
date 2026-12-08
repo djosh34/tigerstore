@@ -27,7 +27,7 @@ func (m *heldModel) nested() {
 	for b == a {
 		b = m.key()
 	}
-	v := fmt.Sprintf("%s@%d", a, st.rev+1)
+	v := heldValue(fmt.Sprintf("%s@%d", a, st.rev+1))
 	rangeOp := func(rev int64) *pb.RequestOp {
 		return &pb.RequestOp{Request: &pb.RequestOp_RequestRange{RequestRange: &pb.RangeRequest{Key: []byte("/"), RangeEnd: []byte{0}, Revision: rev}}}
 	}
@@ -154,10 +154,14 @@ func (m *heldModel) checkIndexes(step int) {
 				m.fail("step %d held refs count %d want %d", step, len(h.hr.refs), len(h.reads))
 				return
 			}
+			kept := h.hr.kept
 			for i, ref := range h.hr.refs {
-				rec, err := st.putAt(ref.id, ref.mod)
-				if ref.rec != nil {
-					rec, err = ref.rec, nil
+				var rec []byte
+				var err error
+				if ref.n > 0 {
+					rec, kept = kept[:ref.n], kept[ref.n:]
+				} else {
+					rec, err = st.putAt(ref.id, ref.mod)
 				}
 				if err != nil || string(rec) != h.reads[i].record {
 					m.fail("step %d held reply ref %d (%s@%d): got %x want %x: %v", step, i, h.reads[i].key, h.reads[i].rev, rec, h.reads[i].record, err)

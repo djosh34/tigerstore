@@ -81,6 +81,45 @@ type testCluster struct {
 	// held are each node's listeners from portPair, until its first
 	// start takes them.
 	held [][2]net.Listener
+	// logs are the ends of each node's log, for a failed test (explain).
+	logs []*logTail
+}
+
+// logTail keeps the last logTailMax bytes a node logged.
+type logTail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+const logTailMax = 32 << 10
+
+func (l *logTail) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b = append(l.b, p...)
+	if len(l.b) > 2*logTailMax {
+		l.b = append(l.b[:0], l.b[len(l.b)-logTailMax:]...)
+	}
+	return len(p), nil
+}
+
+func (l *logTail) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return string(l.b[max(len(l.b)-logTailMax, 0):])
+}
+
+// explain is what a failed test's cluster did: the end of each node's
+// log, with its stats lines, and every goroutine's stack while the nodes
+// still run. A put loop that stalled 3 minutes on CI left neither, and
+// its cause was not found (#1057).
+func (tc *testCluster) explain() string {
+	var s string
+	for i, l := range tc.logs {
+		s += fmt.Sprintf("node %d's log, its last %d bytes at most:\n%s\n", i+1, logTailMax, l)
+	}
+	buf := make([]byte, 1<<20)
+	return s + fmt.Sprintf("goroutines:\n%s\n", buf[:runtime.Stack(buf, true)])
 }
 
 // newTestCluster starts a 3-node cluster in this process; the test's end
@@ -128,6 +167,12 @@ func newTestClusterOf(t testing.TB, nodes int, before func(tc *testCluster)) *te
 	}
 	tc.start(t)
 	t.Cleanup(func() { tc.stop(t) })
+	// Registered last, it runs first, before the nodes stop.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(tc.explain())
+		}
+	})
 	return tc
 }
 
@@ -150,6 +195,7 @@ func (tc *testCluster) addPorts(t testing.TB, id uint64, join bool) int {
 	tc.endpoints = append(tc.endpoints, fmt.Sprintf("127.0.0.1:%d", p-1))
 	tc.cancels, tc.stopped = append(tc.cancels, nil), append(tc.stopped, nil)
 	tc.ids, tc.joins = append(tc.ids, id), append(tc.joins, join)
+	tc.logs = append(tc.logs, &logTail{})
 	i := len(tc.ids) - 1
 	tc.members = append(tc.members, Member{ID: id, Name: fmt.Sprintf("n%d", i+1), PeerURLs: []string{tc.peers[i]}})
 	return i
@@ -168,9 +214,9 @@ func (tc *testCluster) startNode(t testing.TB, i int) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	tc.cancels[i], tc.stopped[i] = cancel, make(chan error, 1)
-	out := io.Discard
+	var out io.Writer = tc.logs[i]
 	if os.Getenv("WL_TEST_LOG") != "" {
-		out = os.Stderr
+		out = io.MultiWriter(os.Stderr, tc.logs[i])
 	}
 	cfg := Config{
 		Name: fmt.Sprintf("n%d", i+1), ID: tc.ids[i], ClusterID: 0x7769726531, DataDir: tc.dataDir(i), Join: tc.joins[i],

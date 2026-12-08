@@ -47,6 +47,29 @@ func TestTheTablesLineFitsTheBudget(t *testing.T) {
 	}
 }
 
+// The line scales its room without overflow (#1104): room*1000 passed
+// int64 at a room of 9,223,372,036,854,775 bytes, about 8 PiB, so a
+// budget past about 11,927 TiB got a line of 0, a key cap of 1, and kept
+// nothing a smaller one did. At the budgets on each side of that, and at
+// 1 EiB, the line is the room scaled, and the budget keeps.
+func TestTheTablesLineHoldsPastItsOldOverflow(t *testing.T) {
+	const per = 1000 + goPerTableMilli*5/4
+	for _, f := range []int{0, 2, 8, 95} {
+		for _, b := range []int64{16 << 30, 13_114_648_382_406_656, 13_114_648_382_406_656 + 1<<30, 14_753_554_258_460_672, 1 << 60} {
+			room := b - sizeFor(b).worst(b, f) - slabFloor(b) - slabSlack(b)
+			// The same quotient in floating point, to a part in 2^50.
+			want := float64(room) * 1000 / per
+			line := tablesLineOf(b, f)
+			if d := float64(line) - want; d > want/(1<<50)+1 || -d > want/(1<<50)+1 {
+				t.Errorf("%d followers at %d bytes: a line of %d, want %.0f", f, b, line, want)
+			}
+			if !keeps(b, f) {
+				t.Errorf("%d followers: a budget of %d bytes does not keep, with a key cap of %d", f, b, keyCapOf(b, f))
+			}
+		}
+	}
+}
+
 func who(members int, join bool) string {
 	if join {
 		return fmt.Sprintf("a node joining %d members", members-1)

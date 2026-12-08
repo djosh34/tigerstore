@@ -49,6 +49,7 @@ suites=(
 	"TestTLSStrict|--tls-min-version TLS1.3 --client-cert-allowed-hostname localhost"
 	"TestUnix|--listen-client-urls https://127.0.0.1:@CLIENT@,unixs://localhost:@CLIENT@"
 	"TestSortByValue|"
+	"TestWatchGrouping|"
 )
 work=$(mktemp -d)
 active_suite=

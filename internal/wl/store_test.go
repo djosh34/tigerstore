@@ -53,12 +53,20 @@ func (l *memLog) durableEnd() int64 {
 }
 func (l *memLog) readDurable(p []byte, off int64) error { return l.read(p, off) }
 
+// newTestStore is a store over a log in memory. Its mappings go back when
+// the test ends: left mapped, each test's stayed until the binary's exit
+// (#1101). A test may close it sooner; close unmaps once.
 func newTestStore(t *testing.T) (*store, *memLog) {
 	t.Helper()
 	st, err := newStore()
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := st.close(); err != nil {
+			t.Error(err)
+		}
+	})
 	l := &memLog{}
 	st.log = l
 	return st, l
