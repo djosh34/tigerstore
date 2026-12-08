@@ -1,8 +1,8 @@
 //go:build !(sim || simio)
 
-// Native tests moved out of rot_test.go: each hands wl a file the OS opened, or
-// stubs statfs (freeSpaceOf), which the simulator's builds, whose files are
-// its own descriptors, do not have (#1131).
+// A native test moved out of rot_test.go (#1131). It hands selfContained
+// a file the OS opened, as wl's file, which the simulator's builds make the
+// simulator's descriptor, *simFile.
 
 package wl
 

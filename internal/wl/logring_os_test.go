@@ -1,8 +1,7 @@
 //go:build !(sim || simio)
 
-// Native tests moved out of logring_model_test.go: each hands wl a file the OS opened, or
-// stubs statfs (freeSpaceOf), which the simulator's builds, whose files are
-// its own descriptors, do not have (#1131).
+// Native tests moved out of logring_model_test.go (#1131). Both stub
+// statfs through freeSpaceOf, which only the native build defines.
 
 package wl
 

@@ -1,8 +1,9 @@
 //go:build !(sim || simio)
 
-// Native tests moved out of ckpt_test.go: each hands wl a file the OS opened, or
-// stubs statfs (freeSpaceOf), which the simulator's builds, whose files are
-// its own descriptors, do not have (#1131).
+// Native tests moved out of ckpt_test.go (#1131). One hands selfContained
+// a file the OS opened, as wl's file; the other calls Stat on wl's own
+// file. The simulator's builds make that file the simulator's descriptor,
+// *simFile, which has no Stat.
 
 package wl
 
