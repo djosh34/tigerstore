@@ -5,13 +5,13 @@ package wl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -181,9 +181,9 @@ var tempSeq atomic.Uint64
 // its last "*".
 func (e sysEnv) createTemp(dir, pattern string) (file, error) {
 	for {
-		name := pattern + fmt.Sprint(tempSeq.Add(1))
-		if i := strings.LastIndex(pattern, "*"); i >= 0 {
-			name = pattern[:i] + fmt.Sprint(tempSeq.Add(1)) + pattern[i+1:]
+		name := pattern + strconv.FormatUint(tempSeq.Add(1), 10)
+		if before, after, ok := strings.CutLast(pattern, "*"); ok {
+			name = before + strconv.FormatUint(tempSeq.Add(1), 10) + after
 		}
 		f, err := e.openFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
