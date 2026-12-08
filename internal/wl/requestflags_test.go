@@ -359,3 +359,53 @@ func TestTheConfigBoundsTheTxnLimit(t *testing.T) {
 		t.Fatalf("a Txn limit of %d: %v; want a configuration error", past.MaxTxnOps, err)
 	}
 }
+
+// TestARangeStreamsRoomCountsItsChunks is #1084: a RangeStream's admission
+// took the room of its records and of a few bytes for each chunk of ten
+// keys. Under a very low --max-request-bytes, here an explicit 0, etcd's
+// chunks shrink to one key each, and the messages built passed the room
+// taken for them. The room taken, past the client's share, covers every
+// byte of the messages sent.
+func TestARangeStreamsRoomCountsItsChunks(t *testing.T) {
+	n, c, l := capNode(t, 1<<20)
+	n.maxRequest, n.limitsSet = 0, true
+	st := n.st
+	for i := range 100 {
+		st.rev++
+		id, err := st.intern(fmt.Appendf(nil, "/a/%03d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.put(id, []byte("v"), 0, st.rev, l.add("v"), false); err != nil {
+			t.Fatal(err)
+		}
+		st.endApply()
+	}
+	msg, err := proto.Marshal(&etcdpb.RangeRequest{Key: []byte("/a/"), RangeEnd: []byte("/a0"), Serializable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r rangeReq
+	if err := parseRange(msg, &r); err != nil {
+		t.Fatal(err)
+	}
+	s := c.newStream(1, kRangeStream)
+	c.flow.conn, s.win = 1<<30, 1<<30
+	n.connOut = 0 // every byte of the reply is past the client's share
+	n.serveRange(c, s, &r, msg)
+	sent, msgs := int64(0), 0
+	for f := c.out; len(f) > 0; {
+		k := int(f[0])<<16 | int(f[1])<<8 | int(f[2])
+		if f[3] == frData {
+			sent += int64(k)
+			msgs++
+		}
+		f = f[9+k:]
+	}
+	if msgs < 50 {
+		t.Fatalf("100 keys came in %d messages; want chunks of one key at a request limit of 0", msgs)
+	}
+	if c.roomHeld < sent {
+		t.Errorf("a RangeStream of 100 keys in %d messages of %d bytes took room for %d bytes", msgs, sent, c.roomHeld)
+	}
+}
