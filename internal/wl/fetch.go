@@ -214,7 +214,7 @@ func (n *node) takeFetched(st *store, ckpts [2]ckptFile, vs []logValue, got []fe
 	}
 	// The ranges and watches that waited took what they needed: past
 	// fetchedMax, the oldest values go, those of this fetch last.
-	n.st.trimFetched(n.now.Add(-fetchedFor), fetchedMax(n.st.budget))
+	n.dropFetched()
 	return nil
 }
 
@@ -229,9 +229,17 @@ func (st *store) setCkpt(gen int, f ckptFile) {
 	st.ckpts[gen] = f
 }
 
-// dropFetched lets go of the values fetched more than fetchedFor ago.
+// dropFetched lets go of the values fetched more than fetchedFor ago, and
+// of the oldest past fetchedMax. While a fetch is under way, only of those
+// past fetchedMax: a watch's catch-up may need the values of one fetch
+// with those of the next, and trimmed by age before the next came, it
+// fetched them again, and the next again, for good (#895).
 func (n *node) dropFetched() {
-	n.st.trimFetched(n.now.Add(-fetchedFor), fetchedMax(n.st.budget))
+	since := n.now.Add(-fetchedFor)
+	if len(n.fetching) > 0 {
+		since = time.Time{}
+	}
+	n.st.trimFetched(since, fetchedMax(n.st.budget))
 }
 
 // fetchEntries reads off the loop the records of the let-go entries Raft
