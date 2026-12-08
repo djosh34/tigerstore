@@ -717,14 +717,26 @@ jobs:
   # Here the job takes its setup, the build, and at most the 20 minutes
   # of -test.timeout, which the tests themselves come nearer: they ran
   # about 15.5 minutes of it, and at least 16.8 on main's ci 48032520500
-  # (#1152).
-  # The limits come in order, as sim's (#1134, #1151): the build in a step
-  # of its own, at most 8 minutes; -test.timeout 20; the step's 22, so
-  # that a stuck run fails the step and its replay and upload below still
-  # run; the job's 35.
+  # (#1152). The largest share of it, 426 s of main's ci 48054824650's
+  # 1030 (41%), was two tests: TestEachFaultTakesEffect about 322 s and
+  # TestAllLinkMasks about 104 s.
+  # So they run in a part of their own, faults, and the rest in another:
+  # SIM_OTHERS_FAULTS names them once, for the one part's -test.run and
+  # the other's -test.skip, so that each test runs in exactly one part.
+  # Each part's limits come in order, as sim's (#1134, #1151): the build
+  # in a step of its own, at most 8 minutes; -test.timeout 20; the step's
+  # 22, so that a stuck run fails the step and its replay and upload
+  # below still run; the job's 35.
   sim-others:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [faults, rest]
+    name: sim-others (${{ matrix.part }})
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
+    env:
+      SIM_OTHERS_FAULTS: TestEachFaultTakesEffect|TestAllLinkMasks
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -735,21 +747,47 @@ jobs:
       - name: Build the simulator's tests
         timeout-minutes: 8
         run: scripts/sim.sh ./internal/sim '^$'
+      # The faults part runs the tests SIM_OTHERS_FAULTS names, and the rest
+      # part skips them: a name that matches no test, as after a rename,
+      # would leave the faults part green with no test run and the rest
+      # part as long as before (#1154's review). So the built binary must
+      # list exactly those names, each once.
+      - name: Check the faults part's names
+        if: matrix.part == 'faults'
+        shell: bash
+        run: |
+          want=$(tr '|' '\n' <<<"$SIM_OTHERS_FAULTS" | sort)
+          dups=$(uniq -d <<<"$want")
+          got=$(cd internal/sim && "$GITHUB_WORKSPACE/.gosim/bin/sim.test" -test.list "^($SIM_OTHERS_FAULTS)\$" | grep -E '^(Test|Fuzz|Example)' | sort)
+          missing=$(comm -23 <(uniq <<<"$want") <(echo "$got"))
+          extra=$(comm -13 <(uniq <<<"$want") <(echo "$got"))
+          status=0
+          if [ -n "$dups" ]; then echo "::error::SIM_OTHERS_FAULTS names more than once: $(paste -sd' ' <<<"$dups")"; status=1; fi
+          if [ -n "$missing" ]; then echo "::error::SIM_OTHERS_FAULTS names no test of the binary: $(paste -sd' ' <<<"$missing")"; status=1; fi
+          if [ -n "$extra" ]; then echo "::error::the binary lists tests SIM_OTHERS_FAULTS does not name: $(paste -sd' ' <<<"$extra")"; status=1; fi
+          if [ "$status" = 0 ]; then echo "the faults part runs: $(paste -sd' ' <<<"$got")"; fi
+          exit "$status"
       - name: The other simulator tests under gosim
         id: run
         shell: bash
         timeout-minutes: 22
         env:
           SIM_OUT: ${{ runner.temp }}/sim-out
+          PART: ${{ matrix.part }}
         run: |
           export GOSIMTOOL="$GITHUB_WORKSPACE/.gosim/bin/gosim"
-          (cd internal/sim && "$GITHUB_WORKSPACE/.gosim/bin/sim.test" -test.run . -test.skip '^(TestSeeds|TestLinearizable|TestMembershipFaults)$' -test.timeout 20m) 2>&1 | tee "$RUNNER_TEMP/sim-tests.log"
+          case "$PART" in
+            faults) sel=(-test.run "^($SIM_OTHERS_FAULTS)\$") ;;
+            rest) sel=(-test.run . -test.skip "^(TestSeeds|TestLinearizable|TestMembershipFaults|$SIM_OTHERS_FAULTS)\$") ;;
+            *) echo "unknown part $PART"; exit 1 ;;
+          esac
+          (cd internal/sim && "$GITHUB_WORKSPACE/.gosim/bin/sim.test" "${sel[@]}" -test.timeout 20m) 2>&1 | tee "$RUNNER_TEMP/sim-tests.log"
       - if: failure() && steps.run.outcome == 'failure'
         run: PKG=./internal/sim scripts/replay.sh "$RUNNER_TEMP/sim-tests.log" -gosim
       - if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: sim-others
+          name: sim-others-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/sim-tests.log
             ${{ runner.temp }}/sim-out
