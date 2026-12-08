@@ -201,6 +201,22 @@ func TestSyncsPerWrite(t *testing.T) {
 			if d.stateOnly > w {
 				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes, want one a write at most", name, i+1, d.stateOnly, w)
 			}
+			// A follower acks the entries of an append once a sync made
+			// them durable. Unlike the leader's skips, how often it syncs
+			// is set by the writes' spacing, not the load: two appends
+			// share a sync only within one pair of back-to-back writes, as
+			// the writes are 150 ms apart. So a follower syncs entries
+			// once a write when they come alone, and once a pair at least
+			// when they come in pairs: half the writes in either case. One
+			// that acked appends unsynced whenever nothing was pending
+			// took none or one in ten in the sparse case, and passed
+			// (#990).
+			// In pairs it took one a pair, which is what a follower that
+			// rightly shares a sync within each pair takes, so the paired
+			// case can't tell the two apart; the sparse case does.
+			if entries*2 < w {
+				t.Errorf("%s, node %d: %d syncs for entries in %d writes, want half at least", name, i+1, entries, w)
+			}
 		}
 	}
 	put := func(key string) time.Duration {
