@@ -109,6 +109,18 @@ func (fs *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the worker's stats.
 func fakeRun(t *testing.T, fs *fakeServer, path string, valueSize int, rate float64, d time.Duration) *stats {
 	t.Helper()
+	s, err := fakeRunErr(t, fs, path, valueSize, rate, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// fakeRunErr is fakeRun, returning the run's error with its stats: a run
+// that ends with requests never sent or never answered counts them in the
+// cohort's failures as it returns its error.
+func fakeRunErr(t *testing.T, fs *fakeServer, path string, valueSize int, rate float64, d time.Duration) (*stats, error) {
+	t.Helper()
 	// Everything is built before the dial, as the generator does: nothing
 	// answers the server's pings until wk.run starts, and building the
 	// value pool takes over 50 ms under -race (#102).
@@ -130,10 +142,8 @@ func fakeRun(t *testing.T, fs *fakeServer, path string, valueSize int, rate floa
 	}
 	start := now()
 	wk.stats.winStart, wk.stats.winStop = start, start+int64(d)
-	if err := wk.run(&putLoad{base: b}, phase{rate: rate, start: start, stop: start + int64(d), drain: 5 * time.Second, limit: 64}); err != nil {
-		t.Fatal(err)
-	}
-	return &wk.stats
+	err = wk.run(&putLoad{base: b}, phase{rate: rate, start: start, stop: start + int64(d), drain: 5 * time.Second, limit: 64})
+	return &wk.stats, err
 }
 
 func TestFakeServerOK(t *testing.T) {
@@ -159,11 +169,28 @@ func TestFakeServerFlowControl(t *testing.T) {
 	}
 }
 
+// TestFakeServerOpenLoop runs the open loop at 2000/s for 0.5 s: about
+// 1000 arrivals, each of which must go out and be answered, late if the
+// runner is slow. Arrivals come from the worker's seeded arrival RNG, so
+// the cohort, the requests that arrived in the window, is the same however
+// fast the runner is, and is checked exactly; the completions inside the
+// window are not (ops), and a slow runner's fell below a floor on them with
+// no error (#1146). So it checks that every arrival was counted, sent and
+// answered, not how many completed per second of real time.
 func TestFakeServerOpenLoop(t *testing.T) {
+	const rate, d = 2000, 500 * time.Millisecond
+	// The arrivals the worker draws: its gaps from the same seed, until the
+	// phase ends.
+	want := int64(0)
+	gaps := &worker{arrivals: newArrivalRNG(1)}
+	for at := gaps.gap(rate); at < int64(d); at += gaps.gap(rate) {
+		want++
+	}
 	fs := startFake(t, 0, time.Second)
-	s := fakeRun(t, fs, "/ok", 1024, 2000, 500*time.Millisecond)
-	if len(s.errs) > 0 || s.ops < 700 || s.ops > 1300 {
-		t.Fatalf("ops %d at 2000/s for 0.5s, errors %v", s.ops, s.errs)
+	s, err := fakeRunErr(t, fs, "/ok", 1024, rate, d)
+	t.Logf("cohort %d of %d arrivals, failed %d, ops %d in the window, errors %v, run error %v", s.cohort, want, s.cohortFailed, s.ops, s.errs, err)
+	if err != nil || len(s.errs) > 0 || s.cohortFailed != 0 || s.ops == 0 || s.cohort != want {
+		t.Fatalf("cohort %d of %d arrivals at %d/s for %v, failed %d, ops %d, errors %v, run error %v", s.cohort, want, rate, d, s.cohortFailed, s.ops, s.errs, err)
 	}
 }
 
