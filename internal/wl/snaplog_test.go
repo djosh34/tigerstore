@@ -42,7 +42,7 @@ func TestASnapshotInstallLogsItsKeysBytesAndStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := ckptNode(t)
-	if m.wal, err = openWAL(sysEnv{}, t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
+	if m.wal, err = openWAL(t.TempDir(), sizeFor(0).stage, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.wal.close)
