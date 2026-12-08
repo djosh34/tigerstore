@@ -3,9 +3,11 @@
 package sim
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -134,5 +136,10 @@ func reapedParent(t *testing.T, test string) {
 	if got := gosimPeakRSS(t); got < rssSize {
 		t.Fatalf("gosimPeakRSS read %d MiB after a child of %d MiB was killed and reaped", got>>20, rssSize>>20)
 	}
-	t.Logf("a child of %d MiB killed and reaped: gosimPeakRSS %d MiB", rssSize>>20, gosimPeakRSS(t)>>20)
+	// The line gives the two figures apart (#927).
+	running, reaped := gosimPeaks(t)
+	if line := peakRSSLine(t); !strings.Contains(line, fmt.Sprintf("(%d MiB of a child that runs now, its VmHWM; %d MiB of the children reaped, RUSAGE_CHILDREN)", running>>20, reaped>>20)) {
+		t.Fatalf("the peak's line does not give its two figures, %d and %d MiB: %s", running>>20, reaped>>20, line)
+	}
+	t.Logf("a child of %d MiB killed and reaped: %s", rssSize>>20, peakRSSLine(t))
 }

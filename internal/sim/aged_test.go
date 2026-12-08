@@ -383,7 +383,7 @@ func TestAgedBulk(t *testing.T) {
 	}
 	defer func() {
 		if !simrun.InGosim {
-			t.Logf("peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
+			t.Logf("%s; free memory %d MiB before, %d MiB after", peakRSSLine(t), before>>20, memAvailable(t)>>20)
 		}
 	}()
 	simrun.ImageSeeds(t, 1, 0, 1, func(t *testing.T, seed uint64) Stats {
@@ -394,7 +394,7 @@ func TestAgedBulk(t *testing.T) {
 			return cfg
 		})
 	}, func(seed uint64, _ Stats) bool {
-		t.Logf("seed %d: peak RSS of the gosim process %d MiB; free memory %d MiB before, %d MiB after", seed, gosimPeakRSS(t)>>20, before>>20, memAvailable(t)>>20)
+		t.Logf("seed %d: %s; free memory %d MiB before, %d MiB after", seed, peakRSSLine(t), before>>20, memAvailable(t)>>20)
 		return false
 	})
 }
@@ -405,11 +405,29 @@ func TestAgedBulk(t *testing.T) {
 // then leaves /proc.
 func gosimPeakRSS(t *testing.T) int64 {
 	t.Helper()
+	running, reaped := gosimPeaks(t)
+	return max(running, reaped)
+}
+
+// gosimPeaks is the two figures gosimPeakRSS takes the larger of: the
+// largest peak of a child that runs now, and of the children reaped.
+func gosimPeaks(t *testing.T) (running, reaped int64) {
+	t.Helper()
 	var ru syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_CHILDREN, &ru); err != nil {
 		t.Error(err)
 	}
-	return max(childPeakRSS(t), ru.Maxrss<<10)
+	return childPeakRSS(t), ru.Maxrss << 10
+}
+
+// peakRSSLine is TestAgedBulk's line of the gosim process's peak RSS,
+// with its two figures apart: a run's line read 7671 MiB where the job's
+// memory.log, sampled every 30 s, showed 4152 MiB at most, and the line
+// did not say which figure it was (#927).
+func peakRSSLine(t *testing.T) string {
+	t.Helper()
+	running, reaped := gosimPeaks(t)
+	return fmt.Sprintf("peak RSS of the gosim process %d MiB (%d MiB of a child that runs now, its VmHWM; %d MiB of the children reaped, RUSAGE_CHILDREN)", max(running, reaped)>>20, running>>20, reaped>>20)
 }
 
 // childPeakRSS is the largest peak RSS (VmHWM) of this process's
