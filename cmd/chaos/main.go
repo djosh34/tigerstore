@@ -192,6 +192,9 @@ func run(c config, dir string) (err error) {
 	}
 	defer func() { fail("close proxies", cl.closeProxies()) }()
 	if e != nil {
+		for i, n := range cl.nodes {
+			n.args = append(n.args, "--unsafe-log-archive-dir", logArchive(dir, i))
+		}
 		cl.started = func(i, pid int) error { return e.groups[i].Add(pid) }
 		if ne := e.network(cl, c.Seed); ne != nil {
 			fail("netem", ne)
@@ -231,12 +234,6 @@ func run(c config, dir string) (err error) {
 		return
 	}
 	r := &runner{c: cl, t: t, e: e, start: t.r.origin, logf: logf}
-	var archived <-chan error
-	stopArchive := func() {}
-	if e != nil {
-		actx, cancel := context.WithCancel(ctx)
-		archived, stopArchive = e.archive(actx, dir), cancel
-	}
 	_ = pause(ctx, 2*time.Second)
 	records, schedErr := r.run(ctx, steps)
 	fail("schedule", schedErr)
@@ -274,8 +271,6 @@ func run(c config, dir string) (err error) {
 		dirs = append(dirs, filepath.Join(dir, "data", fmt.Sprintf("node%d", i+1)))
 	}
 	if e != nil {
-		stopArchive()
-		fail("archive the logs", <-archived)
 		fail("keep data", e.keep(dir))
 		for i := range dirs {
 			d, me := merged(dir, i)
