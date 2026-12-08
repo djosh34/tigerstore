@@ -20,6 +20,32 @@ func (a walCounts) minus(b walCounts) walCounts {
 	return walCounts{a.all - b.all, a.marks - b.marks, a.stateOnly - b.stateOnly, a.skipped - b.skipped, a.flushes - b.flushes}
 }
 
+// logState is node l's last log index, and whether it has an
+// announcement to make (announces): its own, which it proposes every
+// publishEvery until the member list has it, or a newer format's
+// confirmation.
+func logState(t *testing.T, l *loop) (last uint64, announcing bool) {
+	t.Helper()
+	type state struct {
+		last       uint64
+		announcing bool
+	}
+	got := make(chan state, 1)
+	l.post(func() error {
+		n := l.n
+		i := n.memberAt(n.id)
+		got <- state{n.storage.lastIndex(), i >= 0 && n.announces(&n.members[i])}
+		return nil
+	})
+	select {
+	case s := <-got:
+		return s.last, s.announcing
+	case <-time.After(5 * time.Second):
+		t.Fatal("a node's loop runs nothing posted to it in 5 s")
+	}
+	return 0, false
+}
+
 // walSyncs is node l's log counts.
 func walSyncs(t *testing.T, l *loop) walCounts {
 	t.Helper()
@@ -54,6 +80,13 @@ func walSyncs(t *testing.T, l *loop) walCounts {
 //
 // The idle mark is apart: it syncs once the log goes idle, off the path
 // of a write.
+//
+// A window counts only its writes' entries: it starts once no member has
+// an announcement to make, and takes as many entries as writes. A member
+// announces itself, and confirms a newer format, by entries of its own,
+// one a second until each applies: on a loaded host they ran past the
+// second the test waited, into the first window, three more entries than
+// its writes, whose syncs counted as the writes' (#956).
 func TestSyncsPerWrite(t *testing.T) {
 	loopOf := watchLoops(t)
 	was := segSize
@@ -64,10 +97,24 @@ func TestSyncsPerWrite(t *testing.T) {
 	ctx := context.Background()
 	measure := func(name string, writes int, do func(i int) time.Duration) {
 		time.Sleep(time.Second)
+		for {
+			announcing := 0
+			for i := range 3 {
+				if _, a := logState(t, loopOf(tc.ids[i])); a {
+					announcing++
+				}
+			}
+			if announcing == 0 {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		lead := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
 		var before [3]walCounts
+		var lastBefore [3]uint64
 		for i := range 3 {
 			before[i] = walSyncs(t, loopOf(tc.ids[i]))
+			lastBefore[i], _ = logState(t, loopOf(tc.ids[i]))
 		}
 		var worst, total time.Duration
 		for i := range writes {
@@ -81,6 +128,9 @@ func TestSyncsPerWrite(t *testing.T) {
 		}
 		w := uint64(writes)
 		for i := range 3 {
+			if last, _ := logState(t, loopOf(tc.ids[i])); last-lastBefore[i] != w {
+				t.Errorf("%s, node %d: the window took %d entries for %d writes: its syncs are not the writes' alone", name, i+1, last-lastBefore[i], w)
+			}
 			d := walSyncs(t, loopOf(tc.ids[i])).minus(before[i])
 			role := "follower"
 			if i == lead {
