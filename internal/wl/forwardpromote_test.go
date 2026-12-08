@@ -351,3 +351,51 @@ func TestAForwardStopsAtItsDeadline(t *testing.T) {
 		}
 	}
 }
+
+// A forward whose leader stopped before the dial goes to the leader the
+// node finds next, within the one deadline (#1070): the first address
+// takes no connection, the second is a leader that answers. Before, the
+// follower forwarded once and answered its client with a timeout.
+func TestAForwardFindsTheNextLeader(t *testing.T) {
+	ca, err := testcert.NewCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _, _, err := ca.IssueFor("leader", 1, []net.IP{net.IPv4(127, 0, 0, 1)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = gone.Close() // the leader that stopped: nothing listens there now
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		// The hello and the frame come in one write; then the answer: code
+		// 0 and the reply.
+		if _, err := c.Read(make([]byte, 4096)); err == nil {
+			_, _ = c.Write([]byte{3, 0, 0, 0, 0, 'o', 'k'})
+		}
+	}()
+	l := &loop{n: &node{}, logger: log.New(io.Discard, "", 0), peerTLS: &tls.Config{RootCAs: ca.Pool, MinVersion: tls.VersionTLS13}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	asked := 0
+	reply, err := l.promoteThrough(ctx, 2, gone.Addr().String(), func(context.Context) (uint64, string) {
+		asked++
+		return 3, ln.Addr().String()
+	}, []byte("req"))
+	if err != nil || string(reply) != "ok" || asked != 1 {
+		t.Fatalf("a forward to a stopped leader, with another up: reply %q, error %v, after %d looks for the leader; want the next leader's answer", reply, err, asked)
+	}
+}

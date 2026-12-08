@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -459,6 +460,87 @@ func TestAWatchCanceledBetweenItsFragmentsLosesNoOtherWatchsEvent(t *testing.T) 
 	}
 	if !got || !canceled {
 		t.Fatalf("watch 2's event reached the client %v, watch 1's cancel %v; want both", got, canceled)
+	}
+}
+
+// TestALargeWatchResponseUnderTheLimitIsSentWhole is #1085: etcd's
+// sendFragments fragments no response under the limit, which carries no
+// fragment flag. The large-watch path counted the flag's 2 bytes before
+// it knew it fragmented, and split a response of two events up to 2 bytes
+// under the limit. One a byte under the limit goes whole; one at the
+// limit goes as two fragments.
+func TestALargeWatchResponseUnderTheLimitIsSentWhole(t *testing.T) {
+	// responses sends a revision of two puts, the second's value of v2
+	// bytes, to a watch with fragment, and returns the response's size
+	// sent whole and each response's events and fragment flag.
+	responses := func(v2 int) (int, []string) {
+		c, _ := flowClient(t)
+		n := c.node
+		st, l := newTestStore(t)
+		defer func() { _ = st.close() }()
+		n.st = st
+		n.connOut = 1 << 30
+		c.plain = true
+		c.idx, c.gen = 0, 1
+		n.socks, n.gens = []any{c}, []uint16{1}
+		s := c.newStream(3, kWatch)
+		s.watch = true
+		c.flow.conn, s.win = 1<<30, 1<<30
+		st.rev++
+		for i, key := range []string{"/a/1", "/a/2"} {
+			id, err := st.intern([]byte(key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := strings.Repeat("v", []int{1 << 20, v2}[i])
+			if _, err := st.put(id, []byte(value), 0, st.rev, l.add(value), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st.endApply()
+		i := n.w.add(watcher{sock: 0, gen: 1, sid: s.id, id: 1, key: []byte("/a/"), end: []byte("/a0"), syncRev: st.rev, fragment: true})
+		s.wids = append(s.wids, i)
+		j := revStart(st, st.rev)
+		size, err := n.revSize(&n.w.ws[i], j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !n.startBigWatch(i, &n.w.ws[i], c, s, j) {
+			t.Fatal("the watch's response did not start")
+		}
+		b := n.bigWatches[len(n.bigWatches)-1]
+		for n.stepBigWatch(b) {
+		}
+		n.endBigWatch(b)
+		var data []byte
+		for f := c.out; len(f) > 0; {
+			k := int(f[0])<<16 | int(f[1])<<8 | int(f[2])
+			if f[3] == frData && binary.BigEndian.Uint32(f[5:9]) == s.id {
+				data = append(data, f[9:9+k]...)
+			}
+			f = f[9+k:]
+		}
+		var got []string
+		for len(data) > 0 {
+			k := int(binary.BigEndian.Uint32(data[1:5]))
+			r := new(pb.WatchResponse)
+			if err := proto.Unmarshal(data[5:5+k], r); err != nil {
+				t.Fatal(err)
+			}
+			data = data[5+k:]
+			got = append(got, fmt.Sprintf("%d events, fragment %v", len(r.Events), r.Fragment))
+		}
+		return size, got
+	}
+	const v2 = 1 << 20
+	limit := (&node{}).msgLimit()
+	size, _ := responses(v2)
+	under := v2 + limit - 1 - size
+	if size, got := responses(under); size != limit-1 || !slices.Equal(got, []string{"2 events, fragment false"}) {
+		t.Errorf("a response of %d bytes, the limit %d: %q; want it whole, as etcd sends it", size, limit, got)
+	}
+	if size, got := responses(under + 1); size != limit || !slices.Equal(got, []string{"1 events, fragment true", "1 events, fragment false"}) {
+		t.Errorf("a response of %d bytes, the limit %d: %q; want two fragments", size, limit, got)
 	}
 }
 

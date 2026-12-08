@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -13,11 +14,17 @@ import (
 // node that proposed it answers its clients. An error here is one the
 // node cannot go on from, such as a full store: the loop stops.
 
+// ErrNotABatch is a committed entry with data that is not a batch. Every
+// proposal with data is one (batch.go), so its bytes were damaged, and a
+// node that skipped it would serve a store without a committed write
+// (#1044).
+var ErrNotABatch = errors.New("wl: a committed entry's data is not a batch")
+
 // applyBatch applies one entry's batch; walOff is where its data lies in
 // the WAL.
 func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 	if !isBatch(data) {
-		return nil
+		return fmt.Errorf("%w: index %d, %d bytes", ErrNotABatch, index, len(data))
 	}
 	if err := n.checkFormat(data[16]); err != nil {
 		return err

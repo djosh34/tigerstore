@@ -8,8 +8,8 @@ case $(uname -m) in
   *) exit 1 ;;
 esac
 archive="hydrophone_Linux_$arch.tar.gz"
-curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/hydrophone/releases/download/v0.8.0/$archive" -o "$root/$archive"
-curl -fsSL --retry 3 https://github.com/kubernetes-sigs/hydrophone/releases/download/v0.8.0/hydrophone_0.8.0_checksums.txt -o "$root/hydrophone.sha256"
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -w '%{stderr}%{url_effective}: HTTP %{http_code}\n' "https://github.com/kubernetes-sigs/hydrophone/releases/download/v0.8.0/$archive" -o "$root/$archive"
+curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -w '%{stderr}%{url_effective}: HTTP %{http_code}\n' https://github.com/kubernetes-sigs/hydrophone/releases/download/v0.8.0/hydrophone_0.8.0_checksums.txt -o "$root/hydrophone.sha256"
 expected=$(awk -v file="$archive" '$2==file {print $1}' "$root/hydrophone.sha256")
 test -n "$expected"
 echo "$expected  $root/$archive" | sha256sum -c

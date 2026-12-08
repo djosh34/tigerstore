@@ -518,12 +518,27 @@ func watchHistory(r *run, from int64) *keyHistory {
 	}}}); err != nil {
 		r.t.Fatal(err)
 	}
-	h := &keyHistory{stream: stream, done: make(chan struct{})}
+	// The sequence starts once etcd created the watch: sent and not yet
+	// created, the watch came after a compaction of the sequence's past
+	// its start revision once, under the race detector, and etcd canceled
+	// it, so its header never reached the end (#774).
+	created, err := stream.Recv()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if !created.Created || created.Canceled {
+		r.t.Fatalf("etcd's history watch from revision %d: created %v, canceled %v (%s, compacted at %d)", from, created.Created, created.Canceled, created.CancelReason, created.CompactRevision)
+	}
+	h := &keyHistory{stream: stream, done: make(chan struct{}), header: created.Header.GetRevision()}
 	go func() {
 		defer close(h.done)
 		for {
 			resp, err := stream.Recv()
 			h.mu.Lock()
+			if err == nil && resp.Canceled {
+				// No event or progress comes after a cancel.
+				err = fmt.Errorf("etcd canceled the history watch: %s, compacted at %d", resp.CancelReason, resp.CompactRevision)
+			}
 			if err != nil {
 				h.err = err
 				h.mu.Unlock()

@@ -5,13 +5,13 @@ package wl
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -103,11 +103,6 @@ func (e sysEnv) epollWait(ep int, events []unix.EpollEvent, ms int) (int, error)
 	return e.s.EpollWait(ep, events, ms)
 }
 
-// hooked reports whether the simulator's hooks watch the node
-// (Config.Hooks): the log then keeps its stage as the run returns
-// (wal.shut, #1143).
-func (e sysEnv) hooked() bool { return e.h != nil }
-
 func (e sysEnv) eventfd(nonblock bool) (int, error) { return e.s.Eventfd(nonblock) }
 
 func (e sysEnv) open(path string, flags int, mode uint32) (int, error) {
@@ -181,9 +176,9 @@ var tempSeq atomic.Uint64
 // its last "*".
 func (e sysEnv) createTemp(dir, pattern string) (file, error) {
 	for {
-		name := pattern + fmt.Sprint(tempSeq.Add(1))
-		if i := strings.LastIndex(pattern, "*"); i >= 0 {
-			name = pattern[:i] + fmt.Sprint(tempSeq.Add(1)) + pattern[i+1:]
+		name := pattern + strconv.FormatUint(tempSeq.Add(1), 10)
+		if before, after, ok := strings.CutLast(pattern, "*"); ok {
+			name = before + strconv.FormatUint(tempSeq.Add(1), 10) + after
 		}
 		f, err := e.openFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {

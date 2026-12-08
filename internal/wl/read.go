@@ -158,6 +158,12 @@ func (n *node) serveReads() {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")
 					}
 					continue
+				case kTxn:
+					// A read-only Txn past the request limit (request).
+					if err := n.applyTxn(msg, 0, c, s); err != nil {
+						n.reject(c, s, err)
+					}
+					continue
 				}
 				var req rangeReq
 				if err := parseRange(msg, &req); err != nil {
@@ -289,8 +295,13 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		body += sizeBytesField(2, len(kv))
 	}
 	if s.kind == kRangeStream {
-		// Its chunks' own fields: a few bytes each, of at least 10 keys.
-		body += 32 * (len(kvs)/initialStreamChunk + 1)
+		// Its chunks' own fields: a few bytes each. The chunks are
+		// counted as streamRange cuts them: under a low
+		// --max-request-bytes they shrink to one key each, where ten
+		// keys a chunk were assumed (#1084).
+		chunks := 0
+		n.streamChunks(r, kvs, count, more, func([][]byte, bool, bool, int64) { chunks++ })
+		body += 32 * chunks
 	}
 	if err == nil && !n.msgRoom(c, int64(5+body)) {
 		n.putKVs(kvs)
@@ -338,11 +349,19 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 // header, more and the count. count and more are the whole range's.
 func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, count int64, more bool) {
 	n.openStream(c, s)
+	n.streamChunks(r, kvs, count, more, func(chunk [][]byte, last, more bool, count int64) {
+		n.rangeChunk(c, s, chunk, last, more, count)
+	})
+	n.stats.replies++
+	n.callEnded(s, 0)
+	n.endStreamOK(c, s)
+}
+
+// streamChunks calls f with each chunk streamRange sends of kvs, in
+// order: its records, and for the last, more and the count.
+func (n *node) streamChunks(r *rangeReq, kvs [][]byte, count int64, more bool, f func(chunk [][]byte, last, more bool, count int64)) {
 	if r.countOnly {
-		n.rangeChunk(c, s, nil, true, false, count)
-		n.stats.replies++
-		n.callEnded(s, 0)
-		n.endStreamOK(c, s)
+		f(nil, true, false, count)
 		return
 	}
 	total := r.limit // the keys the stream sends at most
@@ -364,10 +383,10 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		chunk := kvs[sent : sent+take]
 		sent += take
 		if done := !chunkMore || sent == total; done {
-			n.rangeChunk(c, s, chunk, true, chunkMore, sent+max(rest-take, 0)*b2i(chunkMore))
-			break
+			f(chunk, true, chunkMore, sent+max(rest-take, 0)*b2i(chunkMore))
+			return
 		}
-		n.rangeChunk(c, s, chunk, false, false, 0)
+		f(chunk, false, false, 0)
 		// The size of the RangeResponse etcd's chunk range returned: its
 		// header with the revision, its records, more, and its count of
 		// the keys it read, one past its limit.
@@ -378,9 +397,6 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		limit = nextChunk(limit, size, n.requestBytes())
 		limit = min(limit, total-sent)
 	}
-	n.stats.replies++
-	n.callEnded(s, 0)
-	n.endStreamOK(c, s)
 }
 
 func b2i(b bool) int64 {

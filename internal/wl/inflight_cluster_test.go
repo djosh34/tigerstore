@@ -626,7 +626,7 @@ func slowLoops(t *testing.T) {
 // busyLog is every refusal as too many requests the nodes gave, by path
 // (testBusy), and those an alarm the node applied forbade: its error was
 // the answer due, as #1039's bug did not give it (refuseBusy). On the
-// forwarded path, forbidden as of the write's admission (refused).
+// forwarded path, forbidden by the alarms up at the refusal (refused).
 type busyLog struct {
 	mu          sync.Mutex
 	seen, blind map[string]int

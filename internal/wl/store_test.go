@@ -509,6 +509,36 @@ func TestWritesAreRefusedBeforeTheArenasFill(t *testing.T) {
 	}
 }
 
+// TestTheQuotaCountsNestedPuts is #1080: a Txn of 64 nested Txns of 64
+// one-byte puts costs about 1 MiB as etcd counts it, in about 40 KB on
+// the wire. The quota's fast path, which took --max-txn-ops as the most
+// puts a Txn holds, let it in with less than that left.
+func TestTheQuotaCountsNestedPuts(t *testing.T) {
+	inner := &pb.TxnRequest{}
+	for range 64 {
+		inner.Success = append(inner.Success, &pb.RequestOp{Request: &pb.RequestOp_RequestPut{RequestPut: &pb.PutRequest{Key: []byte("k"), Value: []byte("v")}}})
+	}
+	outer := &pb.TxnRequest{}
+	for range 64 {
+		outer.Success = append(outer.Success, &pb.RequestOp{Request: &pb.RequestOp_RequestTxn{RequestTxn: inner}})
+	}
+	msg, err := proto.Marshal(outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := newTestStore(t)
+	n := &node{st: st}
+	cost := int64(64 * 64 * (kvCost + 2))
+	n.quota = st.quotaSize() + cost
+	if n.quotaLeft(kTxn, msg) {
+		t.Fatalf("a Txn of %d bytes that costs %d let in with %d left of the quota", len(msg), cost, cost)
+	}
+	n.quota++
+	if !n.quotaLeft(kTxn, msg) {
+		t.Fatalf("a Txn that costs %d refused with %d left of the quota", cost, cost+1)
+	}
+}
+
 // A delete of a range, or a lease's revoke, reads no value back when
 // nothing asks for the values before (no prevKV, no watcher that wants
 // them): with every record let go of, deleting a range of keys read each

@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,6 +92,11 @@ type entry interface{ close() error }
 func (o *OS) add(e entry) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.addLocked(e)
+}
+
+// addLocked is add with o.mu held.
+func (o *OS) addLocked(e entry) int {
 	fd := o.next
 	o.next++
 	o.fds[fd] = e
@@ -114,6 +120,65 @@ type Node struct {
 	root string
 	disk wal.FS
 	net  Net
+	// opened are the descriptors this start opened, some closed since,
+	// which Exited lets go of; at prune, those closed go (add).
+	opened []int
+	prune  int
+}
+
+// add is OS.add, which also keeps fd as one of n's (Exited).
+func (n *Node) add(e entry) int {
+	o := n.OS
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(n.opened) >= max(n.prune, 64) {
+		n.opened = slices.DeleteFunc(n.opened, func(fd int) bool {
+			_, ok := o.fds[fd]
+			return !ok
+		})
+		n.prune = 2 * len(n.opened)
+	}
+	fd := o.addLocked(e)
+	n.opened = append(n.opened, fd)
+	return fd
+}
+
+// Exited is the end of n's start, which opens nothing again: each
+// descriptor it left open holds nothing from then on, as the system
+// closes a process's files when it ends (#813). The table kept them for
+// good, and with them each file's handle, its writes not synced yet and,
+// through the disk, the run the node ran in: a cold restart's node,
+// stopped while it took a snapshot of 160 MB, kept that snapshot's
+// writes to the process's end, and so did each crash of a run's node,
+// for the files it had open. Each such descriptor's entry is replaced in
+// place, nothing closed and no key deleted: a close is a call to the
+// disk, and under gosim a map's new key draws from the run's random
+// stream, the number of which a delete would change.
+func (n *Node) Exited() {
+	o := n.OS
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, fd := range n.opened {
+		if _, ok := o.fds[fd]; ok {
+			o.fds[fd] = exited{}
+		}
+	}
+	n.opened, n.prune = nil, 0
+}
+
+// exited is a descriptor its start left open when it ended (Exited).
+type exited struct{}
+
+func (exited) close() error { return nil }
+
+// Eventfd is OS.Eventfd, kept as one of n's (Exited).
+func (n *Node) Eventfd(nonblock bool) (int, error) {
+	return n.add(&eventfd{nonblock: nonblock}), nil
+}
+
+// EpollCreate is OS.EpollCreate, kept as one of n's (Exited).
+func (n *Node) EpollCreate() (int, error) {
+	return n.add(&epoll{o: n.OS, regs: map[int]reg{}, wake: make(chan struct{}, 1)}), nil
 }
 
 var _ wl.Sys = (*Node)(nil)

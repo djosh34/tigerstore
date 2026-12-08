@@ -182,20 +182,40 @@ func TestSyncsPerWrite(t *testing.T) {
 				t.Errorf("%s, node %d: %d syncs for entries in %d writes, want about one a write", name, i+1, entries, w)
 			}
 			if i == lead {
-				// A leader's commit that comes while its own entries' sync
-				// runs owes Raft the ack of those entries, and is held, not
-				// skipped: more often the slower its syncs. Before, each of
-				// its writes took a sync for the commit alone.
-				if d.stateOnly*4 > w {
-					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want a quarter at most", name, d.stateOnly, w)
+				// A leader's commit that only moves the commit owes Raft no
+				// response, and its sync is skipped (#802); one that comes
+				// while its own entries' sync runs is held instead. How many
+				// are skipped depends on the load: 14 of 20 in a coverage
+				// build on a loaded runner (#1145). Before #802 each of its
+				// writes took a sync for the commit alone and none was
+				// skipped: that is what tells the two apart at any load, so
+				// the test asks for one skipped, not a share.
+				if d.stateOnly*2 > w {
+					t.Errorf("%s, the leader: %d syncs for hard states alone in %d writes, want half at most", name, d.stateOnly, w)
 				}
-				if d.skipped*4 < 3*w {
-					t.Errorf("%s, the leader: %d commits skipped in %d writes, want three quarters at least", name, d.skipped, w)
+				if d.skipped == 0 {
+					t.Errorf("%s, the leader: no commit's sync skipped in %d writes, want at least one", name, w)
 				}
 				continue
 			}
 			if d.stateOnly > w {
 				t.Errorf("%s, node %d: %d syncs for hard states alone in %d writes, want one a write at most", name, i+1, d.stateOnly, w)
+			}
+			// A follower acks the entries of an append once a sync made
+			// them durable. Unlike the leader's skips, how often it syncs
+			// is set by the writes' spacing, not the load: two appends
+			// share a sync only within one pair of back-to-back writes, as
+			// the writes are 150 ms apart. So a follower syncs entries
+			// once a write when they come alone, and once a pair at least
+			// when they come in pairs: half the writes in either case. One
+			// that acked appends unsynced whenever nothing was pending
+			// took none or one in ten in the sparse case, and passed
+			// (#990).
+			// In pairs it took one a pair, which is what a follower that
+			// rightly shares a sync within each pair takes, so the paired
+			// case can't tell the two apart; the sparse case does.
+			if entries*2 < w {
+				t.Errorf("%s, node %d: %d syncs for entries in %d writes, want half at least", name, i+1, entries, w)
 			}
 		}
 	}

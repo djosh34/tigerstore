@@ -43,6 +43,7 @@ type heldPromote struct {
 var (
 	errBadURLs          = requestErr(codeInvalidArgument, "etcdserver: given member URLs are invalid")
 	errNotEnoughStarted = requestErr(codeFailedPrecondition, "etcdserver: re-configuration failed due to not enough started members")
+	errUnhealthy        = requestErr(codeUnavailable, "etcdserver: unhealthy cluster")
 	errLearnerNotReady  = requestErr(codeFailedPrecondition, "etcdserver: can only promote a learner member which is in sync with leader")
 	errNotLeader        = requestErr(codeFailedPrecondition, "etcdserver: not leader")
 	errLearner          = requestErr(codeFailedPrecondition, "etcdserver: rpc not supported for learner")
@@ -110,7 +111,7 @@ func (n *node) memberRequestOf(c *client, s *stream, msg []byte, at time.Time, w
 			cc.Type = pb.ConfChangeAddLearnerNode.Enum()
 		} else {
 			cc.Type = pb.ConfChangeAddNode.Enum()
-			err = n.readyForVoters(1)
+			err = n.readyToAddVoter()
 		}
 		// An add the apply refuses anyway, past the learners or on a
 		// peer URL taken, gets etcd's error there, not the budget's.
@@ -224,15 +225,33 @@ func (n *node) newMemberID(urls []string) uint64 {
 	return id
 }
 
-// started counts the voters that published their name and that the node
-// reaches: itself, or one it has a connection to.
+// started counts the voters that published their name, as etcd's
+// IsStarted: a name alone, whatever the node reaches. Before, a voter
+// counted only with a live connection from this node, and a node with few
+// links answered "not enough started members" where etcd proposes (#1069).
 func (n *node) started(skip uint64) int {
 	k := 0
 	for _, m := range n.members {
-		if m.learner || m.id == skip || m.name == "" {
-			continue
+		if !m.learner && m.id != skip && m.name != "" {
+			k++
 		}
-		if p := n.peersOut[m.id]; m.id == n.id || p != nil && !p.dead {
+	}
+	return k
+}
+
+// connected reports whether the node reaches member id: itself, or one it
+// has a connection to. etcd's transport asks whether the peer was active
+// for its health interval; a live connection stands for that here.
+func (n *node) connected(id uint64) bool {
+	p := n.peersOut[id]
+	return id == n.id || p != nil && !p.dead
+}
+
+// connectedVoters counts the voters the node reaches, itself among them.
+func (n *node) connectedVoters() int {
+	k := 0
+	for _, m := range n.members {
+		if !m.learner && n.connected(m.id) {
 			k++
 		}
 	}
@@ -243,17 +262,22 @@ func (n *node) voters() int {
 	return len(n.members) - n.learners()
 }
 
-// readyForVoters is etcd's strict check before more voters: the voters
-// started must make a quorum of the voters there would be. As etcd's
-// isReadyToAddVotingMember, a cluster of one voter may add its second,
-// as a restored cluster grows.
-func (n *node) readyForVoters(more int) error {
-	started, voters := n.started(0), n.voters()+more
+// readyToAddVoter is etcd's strict check before one more voter: the
+// voters started must make a quorum of the voters there would be. As
+// etcd's isReadyToAddVotingMember, a cluster of one voter may add its
+// second, as a restored cluster grows.
+func (n *node) readyToAddVoter() error {
+	started, voters := n.started(0), n.voters()+1
 	if started == 1 && voters == 2 {
 		return nil
 	}
 	if started < voters/2+1 {
 		return errNotEnoughStarted
+	}
+	// etcd's mayAddMember then asks for a connection to every voter
+	// (isConnectedFullySince).
+	if n.connectedVoters() < n.voters() {
+		return errUnhealthy
 	}
 	return nil
 }
@@ -358,9 +382,12 @@ func (n *node) forwardPromote(c *client, s *stream, msg []byte, at time.Time) er
 }
 
 // readyToRemove is etcd's strict check before a voter is removed
-// (IsReadyToRemoveVotingMember): the other voters started must make a
-// quorum of those left. A member this node has not applied yet leaves
-// every voter it knows.
+// (mayRemoveMember). The other voters started must make a quorum of those
+// left (IsReadyToRemoveVotingMember); a member this node has not applied
+// yet leaves every voter it knows. Then connectivity, apart (#1069): a
+// member the node does not reach, as one down or one it does not know, is
+// outside the active quorum and goes; removing another, the voters the
+// node reaches besides it must still make a quorum.
 func (n *node) readyToRemove(id uint64) error {
 	left := n.voters()
 	if i := n.memberAt(id); i >= 0 && !n.members[i].learner {
@@ -368,6 +395,12 @@ func (n *node) readyToRemove(id uint64) error {
 	}
 	if n.started(id) < left/2+1 {
 		return errNotEnoughStarted
+	}
+	if id != n.id && !n.connected(id) {
+		return nil
+	}
+	if voters := n.voters(); n.connectedVoters()-1 < 1+(voters-1)/2 {
+		return errUnhealthy
 	}
 	return nil
 }

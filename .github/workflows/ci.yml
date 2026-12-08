@@ -56,6 +56,12 @@ jobs:
       # or through Stat, or stubs statfs (freeSpaceOf), goes in a file of
       # its own, tagged !(sim || simio) (#1131).
       - run: go vet -tags sim ./internal/wl && go vet -tags simio ./internal/wl
+      # And lint there: the simulator's files, and what only the native
+      # build uses, are seen under no other tag (#1148).
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.14.0
+          args: --build-tags simio ./internal/wl/...
       # The Codex Cloud campaign script's planner and report parser.
       - run: node --test scripts/codex-campaign.test.mjs
 
@@ -183,11 +189,16 @@ jobs:
   # A name that no longer names a test fails the job, so that none is
   # left out of both. Each list is a job of its own: with #1038's and
   # #1039's floods one list came to some 770 s of its 13 minutes.
+  # slow-tests.txt took 419.253 s of them on main's ci 47990911103, and on
+  # a slow runner ran past them, three tests failing their own deadlines
+  # first (#1157, ci run 48123805364): half of it went to
+  # slow-tests-3.txt, so that a list of some 210 s keeps its 13 minutes
+  # on a runner three times as slow.
   test-wl-slow:
     strategy:
       fail-fast: false
       matrix:
-        list: [slow-tests.txt, slow-tests-2.txt]
+        list: [slow-tests.txt, slow-tests-2.txt, slow-tests-3.txt]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:

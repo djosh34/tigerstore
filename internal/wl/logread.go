@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -79,6 +80,88 @@ func readLog(sys Sys, dir string, whole bool) (Log, error) {
 	return l, err
 }
 
+// ReadArchivedLog reads the log of the stopped node whose data dir is dir
+// from its offset 0, below the newest checkpoint too, when the log's
+// first segment is there, as in a copy of the log that keeps the segments
+// its node cut: chaos's archive (#948). It returns the log as runs of
+// entries that follow one another: a node that installed a snapshot past
+// its last entry writes the next after it, with none between, so a run
+// ends there, and one that began from a snapshot, as a member that joined
+// does, starts after it. Each run's Base is the index before its first
+// entry, and its Commit the newest the node kept while the run was its
+// log's end, at most its last entry. Without the first segment it reads
+// as ReadLog, one run.
+func ReadArchivedLog(dir string) ([]Log, error) {
+	env := envOf(nil)
+	names, err := env.readDir(filepath.Join(dir, "wal"))
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(names, filepath.Base(segPath("", 0))) {
+		l, err := ReadLog(nil, dir)
+		return []Log{l}, err
+	}
+	p, err := readPointer(env, filepath.Join(dir, "ckpt"))
+	if err != nil {
+		return nil, err
+	}
+	var runs []Log
+	// A commit past the run's last entry is a snapshot's, which the next
+	// run starts after: a node commits no entry it lacks.
+	var ahead uint64
+	if p != nil {
+		ahead = p.hs.GetCommit()
+	}
+	commit := func(c uint64) {
+		if n := len(runs); n > 0 && c <= runs[n-1].Base+uint64(len(runs[n-1].Entries)) {
+			runs[n-1].Commit = max(runs[n-1].Commit, c)
+			return
+		}
+		ahead = max(ahead, c)
+	}
+	_, err = scanWAL(env, filepath.Join(dir, "wal"), 0, func(r *walRecord) error {
+		switch r.kind {
+		case recHardState:
+			hs := &pb.HardState{}
+			if err := proto.Unmarshal(r.data, hs); err != nil {
+				return fmt.Errorf("the log's hard state at %d: %w", r.off, err)
+			}
+			commit(hs.GetCommit())
+		case recEntry:
+			n := len(runs)
+			if n == 0 || r.index > runs[n-1].Base+uint64(len(runs[n-1].Entries))+1 {
+				runs = append(runs, Log{Base: r.index - 1, Commit: r.index - 1})
+				n++
+			}
+			l := &runs[n-1]
+			if r.index <= l.Base {
+				return fmt.Errorf("the log has entry %d before its run from %d", r.index, l.Base+1)
+			}
+			// A later entry replaces the ones from its index on, as the
+			// append that wrote it did.
+			l.Entries = append(l.Entries[:r.index-l.Base-1], &pb.Entry{Index: new(r.index), Term: new(r.term), Type: r.typ.Enum(), Data: append([]byte(nil), r.data...)})
+			l.Commit = min(l.Commit, l.Base+uint64(len(l.Entries)))
+		}
+		return nil
+	})
+	// The newest commit the node kept, which the checkpoint's pointer may
+	// hold past the log's last hard state, is the last run's.
+	commit(ahead)
+	return runs, err
+}
+
+// LogStart is where a start of the stopped node whose data dir is dir
+// reads its log from, as a log offset: its newest checkpoint's, 0 without
+// one. A record there is one the start must read: chaos damages it, and
+// the node must refuse the log (#948).
+func LogStart(dir string) (int64, error) {
+	p, err := readPointer(envOf(nil), filepath.Join(dir, "ckpt"))
+	if p == nil || err != nil {
+		return 0, err
+	}
+	return p.logFrom, nil
+}
+
 // ckptIndex reads the index and term of the checkpoint in path.
 func ckptIndex(env sysEnv, path string) (index, term uint64, err error) {
 	f, err := env.openFile(path, os.O_RDONLY, 0)
@@ -119,6 +202,10 @@ type Op struct {
 
 // Auth reports whether op is an auth request.
 func (o Op) Auth() bool { return o.Kind == kAuthOp }
+
+// OpAlarm is the Kind of an alarm's op, which raises or disarms an alarm,
+// for tools and their tests that build or read batches.
+const OpAlarm = kAlarm
 
 // ErrNotBatch is an entry's data that is not a batch.
 var ErrNotBatch = errors.New("not a batch")

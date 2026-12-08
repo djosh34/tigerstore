@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -142,8 +143,8 @@ type node struct {
 	batchOwn    []handle
 	// batchAlarm is the error the alarms up gave the open batch's writes
 	// as they came, nil if they allow them: a batch never holds writes of
-	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn,
-	// taken while an alarm is up, else 0. batchCaller is whether its last
+	// both (batchApart). batchFlags are its ops' alarmFlags, by batchOwn.
+	// batchCaller is whether its last
 	// op is a caller op, whose write comes next, in the same batch.
 	batchAlarm  error
 	batchFlags  []uint8
@@ -185,7 +186,11 @@ type node struct {
 	// the ranges whose replies wait for room in it, served again once
 	// roomFreed (reserve.go).
 	reserved int64
-	roomWait []roomRead
+	// heldOwned is what the held replies' own records take (ownHeld):
+	// bytes read out of a store an install closed, at most a reserve's
+	// worth in all.
+	heldOwned int64
+	roomWait  []roomRead
 	// roomClients are local wakes: their own output changed without
 	// returning any shared reserve room. roomFreed still wakes all.
 	roomClients []*client
@@ -285,6 +290,10 @@ type node struct {
 	ckptDir string
 	// recvSnap is a snapshot received and not installed yet.
 	recvSnap string
+	// snapSent are the followers this leader sent a snapshot whose
+	// entries after it it keeps (snapKeep), with when each was last seen
+	// active.
+	snapSent map[uint64]time.Time
 	// shell does what takes other goroutines: waking the loop, and
 	// sending a snapshot to a follower.
 	shell shell
@@ -401,11 +410,11 @@ type node struct {
 	nudgedAt   uint64
 	nudgedWhen time.Time
 	// appendPledged is the log bytes of the appends this follower took
-	// that Raft has not handed to the log yet, and appendLast the last
-	// index they hold (followerDrops).
-	appendPledged  int64
-	appendLast     uint64
-	appendLastTerm uint64
+	// that Raft has not handed to the log yet, and appendTerms the terms
+	// of their entries, from index appendFrom on (followerDrops, taken).
+	appendPledged int64
+	appendFrom    uint64
+	appendTerms   []uint64
 	// sharePinned is Config.tablesShare, 0 for tablesShare's own.
 	sharePinned int64
 	// oldPeerWire makes the node act as a release before the refusal frame
@@ -584,16 +593,30 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		}
 		n.queueRead(mkHandle(c, s.id), s.kind, msg)
 	case kTxn:
-		if err := checkRequest(kTxn, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
+		// etcd's order: the quota, then what the request holds, then its
+		// size (#1082).
+		if !n.quotaLeft(kTxn, msg) {
+			n.refuseNoSpace(c, s)
+			return nil
+		}
+		// etcd proposes no read-only Txn, so only gRPC's limit bounds
+		// one: past the request limit it is served as a linearizable
+		// read, not through the log (serveReads, #1081).
+		hdr, limit := n.headerBytes(c, s), n.requestLimit()
+		readOnly := raftRequestBytes(len(msg), hdr)+len(msg) > limit && !txnWrites(msg, false)
+		if readOnly {
+			limit = math.MaxInt
+		}
+		if err := checkRequest(kTxn, msg, hdr, limit, n.txnOps()); err != nil {
 			n.reject(c, s, err)
+			return nil
+		}
+		if readOnly {
+			n.queueRead(mkHandle(c, s.id), kTxn, msg)
 			return nil
 		}
 		if n.lagRefuses(kTxn, msg) {
 			n.refuseBusy(c, s, kTxn, msg, &n.stats.lagRefusals, busyLag)
-			return nil
-		}
-		if !n.quotaLeft(kTxn, msg) {
-			n.refuseNoSpace(c, s)
 			return nil
 		}
 		h, refuse := n.keyCapRefuses(kTxn, msg)
@@ -623,16 +646,16 @@ func (n *node) request(c *client, s *stream, msg []byte) error {
 		if s.kind == kLeaseGrant {
 			msg = n.withLeaseID(msg)
 		}
+		if !n.quotaLeft(s.kind, msg) {
+			n.refuseNoSpace(c, s)
+			return nil
+		}
 		if err := checkRequest(s.kind, msg, n.headerBytes(c, s), n.requestLimit(), n.txnOps()); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
 		if n.lagRefuses(s.kind, msg) {
 			n.refuseBusy(c, s, s.kind, msg, &n.stats.lagRefusals, busyLag)
-			return nil
-		}
-		if !n.quotaLeft(s.kind, msg) {
-			n.refuseNoSpace(c, s)
 			return nil
 		}
 		h, refuse := n.keyCapRefuses(s.kind, msg)

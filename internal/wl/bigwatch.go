@@ -359,17 +359,30 @@ func (n *node) beginBigWatchMsg(b *bigWatch, x *watcher, c *client, s *stream) b
 	hdr := sizeBytesField(1, n.hdrSizeTerm(b.hdrRev, b.hdrTerm)) + sizeVarintField(2, uint64(b.id))
 	size, events, end := hdr, 0, b.next
 	more := false
+	// cut is where the first fragment ends, kept while the events past it
+	// may still make a whole response under the limit.
+	var cut struct{ size, events, end int }
+	limit := n.msgLimit()
 	err := n.eachRevEvent(st, &b.x, j, b.next, func(off int, ev bigEv) bool {
 		add := sizeBytesField(11, ev.size)
-		if b.x.fragment && events > 0 && size+2+add >= n.msgLimit() {
-			more = true
-			return false
+		if b.x.fragment && events > 0 && size+2+add >= limit {
+			// The flag's 2 bytes count only once fragmenting: a whole
+			// response under the limit carries none, and etcd's
+			// sendFragments, as writeEvents, sends it whole (#1085).
+			if b.next != 0 || cut.events != 0 || size+add >= limit {
+				more = true
+				return false
+			}
+			cut.size, cut.events, cut.end = size, events, end
 		}
 		size += add
 		events++
 		end = off + 1
 		return true
 	})
+	if more && cut.events != 0 {
+		size, events, end = cut.size, cut.events, cut.end
+	}
 	if err != nil {
 		n.abortBigWatch(c, s)
 		return false

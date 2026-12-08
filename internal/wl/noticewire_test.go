@@ -71,12 +71,12 @@ func TestANoticeListsEveryRemovedIDAcrossDials(t *testing.T) {
 	if !n.selfRemoval.ready {
 		t.Fatalf("node 1 stayed fenced after its second dial of voter 2, whose removed set of %d has old voters 5001 to 5003 past its first page", len(removed))
 	}
-	// A removal resets the pages: a notice after it starts at the lowest
-	// ID again, though the last one took the first page.
+	// A removal keeps a member's place (#1078): the notice after it goes
+	// on past the first page, which the last one took, 1 and 10 to 1008.
 	two.noticeBytes(n.id)
 	two.removed[9] = true
-	if b := two.noticeBytes(n.id); binary.LittleEndian.Uint64(b[24:]) != 1 {
-		t.Fatalf("a notice after the removed set changed started at %d, not its lowest ID", binary.LittleEndian.Uint64(b[24:]))
+	if b := two.noticeBytes(n.id); binary.LittleEndian.Uint64(b[24:]) != 1009 {
+		t.Fatalf("a notice after the removed set changed started at %d, not at 1009, past the page before", binary.LittleEndian.Uint64(b[24:]))
 	}
 }
 
@@ -107,5 +107,28 @@ func TestANoticeOffersEveryRemovedIDOnce(t *testing.T) {
 	}
 	if again := page(); len(again) != noticePage || again[0] != removed[0] {
 		t.Fatalf("the fourth notice did not start again at the lowest ID: %d IDs from %v", len(again), again[:min(1, len(again))])
+	}
+}
+
+// A member's place in the pages outlives a change to the removed set
+// (#1078): with a removal between each of its dials, its notices still
+// reach the IDs past the first page. Before, each change sent it back to
+// the first page, and it never saw them.
+func TestANoticesPagesGoOnAsTheRemovedSetGrows(t *testing.T) {
+	var removed []uint64
+	for id := uint64(7); len(removed) < 2*noticePage+500; id += 3 {
+		removed = append(removed, id)
+	}
+	two := notifier(t, 2, removed...)
+	high := removed[len(removed)-1]
+	seen := false
+	for i := range 3 {
+		ids, _ := noticeRemoved(two.noticeBytes(1)[16:])
+		seen = seen || slices.Contains(ids, high)
+		// Another member goes, sorted first, between the dials.
+		two.removed[uint64(1+i)] = true
+	}
+	if !seen {
+		t.Fatalf("three notices, a removal between each, never offered ID %d of the last page", high)
 	}
 }

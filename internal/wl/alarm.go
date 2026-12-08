@@ -214,8 +214,15 @@ func (st *store) arenasFull() bool {
 		int64(st.nkeys)-int64(len(st.keyFree)) > maxKeys/8*of8 || int64(st.nhist)-int64(st.nfree) > maxHist/8*of8
 }
 
-// quotaLeft reports whether a request of kind fits the quota. A request
-// whose bytes and every op's metadata fit is let in without reading it.
+// putWire is the fewest bytes a put takes in a Txn on the wire: the tag
+// and length of its branch's field and of its RequestOp.
+const putWire = 4
+
+// quotaLeft reports whether a request of kind fits the quota. A Txn is
+// let in without reading it when the most its bytes can cost fits: all of
+// them as keys and values, and a put's metadata for every putWire of
+// them. --max-txn-ops bounds no such thing: it holds for each nesting
+// level, and nested Txns' puts count too (#1080).
 func (n *node) quotaLeft(kind uint8, msg []byte) bool {
 	switch kind {
 	case kPut, kLeaseGrant, kTxn:
@@ -232,7 +239,7 @@ func (n *node) quotaLeft(kind uint8, msg []byte) bool {
 	case kLeaseGrant:
 		return size+leaseCost < n.quota
 	case kTxn:
-		if size+int64(len(msg))+kvCost*int64(n.txnOps()+1) < n.quota {
+		if size+int64(len(msg))*(1+kvCost/putWire) < n.quota {
 			return true
 		}
 		cost := txnCost(msg)
@@ -324,16 +331,15 @@ const (
 )
 
 // alarmFlags are the alarms that would forbid a write of kind, whether up
-// or not.
+// or not. What NOSPACE forbids, CORRUPT forbids too.
 func alarmFlags(kind uint8, req []byte) uint8 {
-	var f uint8
 	if noSpaceForbids(kind, req) {
-		f |= forbidNoSpace
+		return forbidNoSpace | forbidCorrupt
 	}
 	if corruptForbids(kind, req) {
-		f |= forbidCorrupt
+		return forbidCorrupt
 	}
-	return f
+	return 0
 }
 
 // alarmErr is the error the alarms up now give a write whose alarmFlags

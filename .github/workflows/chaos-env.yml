@@ -26,6 +26,9 @@ on:
       seed:
         description: The seed to run, in place of one from the run ID
         default: ""
+      faults:
+        description: Comma-separated faults to run, in place of all of them, as -faults takes, such as disk-full
+        default: ""
 
 permissions:
   contents: read
@@ -60,11 +63,14 @@ jobs:
         env:
           RUN_ID: ${{ github.run_id }}
           SEED: ${{ inputs.seed }}
+          FAULTS: ${{ inputs.faults }}
         run: |
           seed=${SEED:-$(( (RUN_ID % 1000000000) * 8 + 1 ))}
-          echo "seed $seed"
-          "$RUNNER_TEMP/chaos" -tigerstore "$RUNNER_TEMP/tigerstore" -seed "$seed" -out "$RUNNER_TEMP/chaos-out" -env
-      - if: failure()
+          echo "seed $seed${FAULTS:+, faults $FAULTS}"
+          "$RUNNER_TEMP/chaos" -tigerstore "$RUNNER_TEMP/tigerstore" -seed "$seed" -out "$RUNNER_TEMP/chaos-out" -env ${FAULTS:+-faults "$FAULTS"}
+      # A run of chosen faults keeps its evidence when it passes too: its
+      # faults.json is what it was run for.
+      - if: failure() || inputs.faults != ''
         uses: actions/upload-artifact@v6
         with:
           name: chaos-env-evidence

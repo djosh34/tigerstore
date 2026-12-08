@@ -11,11 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/authpb"
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	raftpb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -225,6 +228,68 @@ func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
 	}
 }
 
+// TestAUserAddIsSizedWithTheRevisionAfterItsHash is #1089: etcd hashes a
+// UserAdd's password, then builds its header from the caller as of the
+// proposal. wl sized it with the auth revision from before the hash. A
+// UserAdd from a certificate, the limit exactly at revision 127, is a
+// byte past it at 128: with a role added while its hash runs, etcd
+// refuses it as too large.
+func TestAUserAddIsSizedWithTheRevisionAfterItsHash(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.logRing = ringMinSegs * segSize
+		tc.config = func(c *Config) { c.BcryptCost = 14 } // a hash of about a second
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	st, err := c.AuthStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rev := st.AuthRevision; rev < 127; rev++ {
+		if _, err := c.RoleAdd(ctx, fmt.Sprintf("r%d", rev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err = c.AuthStatus(ctx); err != nil || st.AuthRevision != 127 {
+		t.Fatalf("the auth status: %v, %v; want revision 127", st, err)
+	}
+	limit := RingRequestLimit(ringMinSegs * segSize)
+	sized := func(name int, rev uint64) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header:      &etcdpb.RequestHeader{ID: math.MaxUint64, Username: "node", AuthRevision: rev},
+			AuthUserAdd: &etcdpb.AuthUserAddRequest{Name: strings.Repeat("u", name), HashedPassword: strings.Repeat("h", 80), Options: &authpb.UserAddOptions{}},
+		})
+	}
+	name := limit - 256
+	for sized(name, 127) < limit {
+		name++
+	}
+	if sized(name, 127) != limit || sized(name, 128) != limit+1 {
+		t.Fatalf("no user name makes the request %d bytes at revision 127 and a byte more at 128", limit)
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := c.UserAdd(ctx, strings.Repeat("u", name), "pw")
+		added <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // the UserAdd is in, its hash under way
+	if _, err := c.RoleAdd(ctx, "while-hashing"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-added:
+		t.Fatalf("the UserAdd was answered before the role added while its hash ran: %v", err)
+	default:
+	}
+	if err := <-added; !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a UserAdd of %d bytes as etcd replicates it at revision 128, which the store reached while its hash ran, past the limit of %d: %v; want %v", limit+1, limit, err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
 // peerURLs are distinct peer URLs from the from'th on, size bytes of them
 // at least.
 func peerURLs(from, size int) []string {
@@ -299,8 +364,10 @@ func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
 	if r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || !downgrading() {
 		t.Errorf("a CANCEL past the limit of %d, with a downgrade on: %v, version %q, downgrade on %v; want version 3.6, as etcd answers it, and the downgrade on", limit, err, version(r), downgrading())
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || downgrading() {
-		t.Errorf("a CANCEL under the limit: %v, downgrade on %v; want it taken", err, downgrading())
+	// etcd answers the cluster version, which its monitor raises back only
+	// later: never an empty one (#1093).
+	if r, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || downgrading() {
+		t.Errorf("a CANCEL under the limit: %v, version %q, downgrade on %v; want it taken and version 3.6, as etcd answers it", err, version(r), downgrading())
 	}
 }
 
@@ -380,6 +447,40 @@ func TestARawWriteIsCheckedForAuthFirst(t *testing.T) {
 	u := tc.certClient(t, tc.endpoints[0], "x", "u", "upw")
 	if _, err := u.MemberAddAsLearner(ctx, peerURLs(0, 65<<10)); !errors.Is(err, rpctypes.ErrPermissionDenied) {
 		t.Errorf("a learner of 65 KiB of peer URLs, past half the ring, from a user without root: %v; want %v", err, rpctypes.ErrPermissionDenied)
+	}
+}
+
+// TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt is #1092:
+// etcd takes a stream's messages one at a time, so it answers a good
+// keepalive before it ends the stream on the next one's decode error. wl
+// ended the stream as soon as it read the bad one, with the first still
+// in the log, and its answer was never sent.
+func TestAMalformedKeepAliveEndsItsStreamAfterTheAnswersBeforeIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	l, err := c.Grant(ctx, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ka, err := etcdpb.NewLeaseClient(c.ActiveConnection()).LeaseKeepAlive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad := &etcdpb.LeaseKeepAliveRequest{ID: int64(l.ID)}
+	bad.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x08, 0xff})) // a varint cut short
+	for _, req := range []*etcdpb.LeaseKeepAliveRequest{good, bad, good} {
+		if err := ka.Send(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := ka.Recv(); err != nil || r.GetTTL() <= 0 {
+		t.Fatalf("a keepalive with a malformed one behind it: TTL %d, %v; want its answer first, as etcd sends it", r.GetTTL(), err)
+	}
+	if r, err := ka.Recv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("after a malformed keepalive: %v, %v; want the stream ended as a bad request", r, err)
 	}
 }
 

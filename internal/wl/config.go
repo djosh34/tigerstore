@@ -76,9 +76,11 @@ type Config struct {
 	// the node; nil otherwise (sys.go).
 	Hooks Hooks
 	// CORS and HostWhitelist are etcd's --cors and --host-whitelist; Pprof
-	// serves /debug/pprof/, as --enable-pprof.
+	// serves /debug/pprof/, as --enable-pprof. NoGRPCGateway is
+	// --enable-grpc-gateway=false: /v3/ is not served (#1097).
 	CORS, HostWhitelist map[string]struct{}
 	Pprof               bool
+	NoGRPCGateway       bool
 	// Metrics is the node's set of etcd's metrics, a new one if nil;
 	// ExtensiveMetrics is --metrics extensive.
 	Metrics          *metrics.Set
@@ -99,6 +101,11 @@ type Config struct {
 	// has no ring.
 	DiskBudget int64
 	LogRing    int64
+	// LogArchive, for tests only (--unsafe-log-archive-dir), is a
+	// directory into which the log's ring copies each segment it lets go
+	// of, before its space is reused, so that a test reads the whole log
+	// back, as chaos does (#948); "" for none. It needs a ring.
+	LogArchive string
 	// JWT signs and checks auth tokens (--auth-token jwt,...); nil for
 	// etcd's simple tokens. TokenTTL is --auth-token-ttl, BcryptCost
 	// --bcrypt-cost; 0 for etcd's defaults.
@@ -196,6 +203,8 @@ func (c *Config) check() error {
 	switch {
 	case c.LogRing > 0 && c.LogRing < least:
 		return fmt.Errorf("%w: a log ring of %d bytes holds fewer than %d segments of %d bytes", errConfig, c.LogRing, ringMinSegs, segSize)
+	case c.LogArchive != "" && logRing(c) == 0:
+		return fmt.Errorf("%w: a log archive needs a log ring", errConfig)
 	case c.LogRing == 0 && c.DiskBudget > 0 && c.DiskBudget/2 < least:
 		return fmt.Errorf("%w: a disk budget of %d bytes is too small: the log's ring takes half of it, and needs at least %d bytes", errConfig, c.DiskBudget, least)
 	case c.MemoryBudget > 0 && c.MemoryBudget < leastBudget(startFollowers(len(c.Members), c.Join)):

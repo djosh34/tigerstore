@@ -78,7 +78,9 @@ func (s *Sim) restoreImage(spec *synthSpec) (*image, error) {
 	}
 	for i, n := range s.nodes[:s.cfg.voters()] {
 		sys := s.os.NewNode(wlDataDir, n.disk, nil)
-		if _, _, _, err := wl.RestoreSys(sys, bytes.NewReader(snap.Bytes()), int64(snap.Len()), wlDataDir, ms, false); err != nil {
+		_, _, _, err := wl.RestoreSys(sys, bytes.NewReader(snap.Bytes()), int64(snap.Len()), wlDataDir, ms, false)
+		sys.Exited()
+		if err != nil {
 			return nil, fmt.Errorf("restoring member %d's disk: %w", ms[i].ID, err)
 		}
 		img.disks = append(img.disks, n.disk.Durable())

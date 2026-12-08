@@ -238,49 +238,6 @@ const (
 
 func newStore() (*store, error) { return newStoreFor(0, false) }
 
-// slabMax is the most a slab reserves, 64 TiB, for a budget of 32 TiB
-// or more: a 128 TiB slab never maps on x86-64 with four-level page
-// tables, whose user space is 128 TiB less a page (#1121's review).
-const slabMax = 64 << 40
-
-// slabSize is the room a slab reserves for a node of budget bytes, and
-// why: twice the budget past 24 GiB, so that the records, which are kept
-// within half the slab lest it fill (relimit, #776), may take what the
-// budget leaves them; a fixed 48 GiB kept at most 24 GiB of records
-// (#778). Only where nothing limits the room: with limit set, why a limit
-// counts the slab against it (slabLimit), or with its pages locked
-// (locked), whose every reservation counts against the limit on locked
-// memory (#1118), it is the fixed slabBytes, and no fallback guesses what
-// a limit leaves (the manager's rulings (d) on #778 and (a) on #1121). A
-// budget too small to double says so first, whatever limits there are.
-// The budget is compared before it doubles: a budget past 2^62 bytes, or
-// below -2^62, wrapped.
-func slabSize(budget int64, locked bool, limit string) (int, string) {
-	switch {
-	case budget <= 0:
-		return slabBytes, "the fixed slab: no budget"
-	case budget <= slabBytes/2:
-		return slabBytes, "the fixed slab: the budget is half of it or less"
-	case locked:
-		return slabBytes, "the fixed slab: memory is locked (--memory-mlock), and every reservation counts against the limit on locked memory (#1118)"
-	case limit != "":
-		return slabBytes, "the fixed slab: " + limit
-	case budget >= slabMax/2:
-		return slabMax, "the most a slab reserves, for a budget of half of it or more"
-	default:
-		return int(2 * budget), "twice the budget"
-	}
-}
-
-// slabLine is the line a node logs for the slab its store reserves for a
-// budget, and why (slabSize): at start and at an install (logSlab).
-func slabLine(st *store, budget int64) string {
-	if budget <= 0 {
-		return fmt.Sprintf("store: a slab of %d MiB with no budget", len(st.slab.mem)>>20)
-	}
-	return fmt.Sprintf("store: a slab of %d MiB for a budget of %d MiB, %s: its records are kept within half of it", len(st.slab.mem)>>20, budget>>20, st.slabWhy)
-}
-
 // newStoreFor makes a store for a node of budget bytes, 0 for none, whose
 // pages are locked or not (--memory-mlock): its slab reserves the room
 // slabFor gives, which slabWhy says why (#778).

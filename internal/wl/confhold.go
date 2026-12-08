@@ -3,6 +3,7 @@ package wl
 import (
 	"time"
 
+	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
 )
@@ -48,12 +49,23 @@ type heldMember struct {
 
 func (h *confHold) waiting() bool { return len(h.props) > 0 || len(h.reqs) > 0 }
 
-// confBlocked reports whether the leader's Raft would drop a membership
-// change now. A follower's never does: its Raft hands the change to the
-// leader.
+// confBlocked reports whether the node's Raft would drop a membership
+// change now. The leader's does while a change it holds is not applied.
+// The node's lead trails Raft's until ready, so a node that does not
+// lead by its own note asks Raft: one that won its term this turn has
+// not appended that term's first entry, and Raft put an empty entry in
+// the place of a change that came with the winning vote (#1068). A
+// follower's Raft hands the change to its leader, and drops it while it
+// knows none: the change is held until it does, as etcd serves no client
+// before it has a leader; before, a change in a start's first moments was
+// answered as timed out (#1091).
 func (n *node) confBlocked() bool {
 	h := &n.confHold
-	return n.leading() && (h.stepped || h.leadFirst == 0 || n.applied < max(h.lastConf, h.leadFirst))
+	if n.leading() {
+		return h.stepped || h.leadFirst == 0 || n.applied < max(h.lastConf, h.leadFirst)
+	}
+	st := n.rn.BasicStatus()
+	return st.RaftState == raft.StateLeader || st.Lead == 0
 }
 
 // proposesConfChange reports whether proposal m carries a membership

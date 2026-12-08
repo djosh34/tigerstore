@@ -225,19 +225,21 @@ const noticePage = 1000
 // noticePages is where the next notice to each member takes up the
 // sorted removed IDs (noticeBytes), and sorted those IDs, taken when the
 // removed set last changed: a member removed that dials again gets the
-// next page. While the set is unchanged, one sender's notices to a member
-// offer every removed ID within ceil(len/noticePage) of them, whatever
-// the set's size (#1006's review); offered, not delivered, as a cut write
-// delivers only the notice's first 16 bytes. A change to the set starts
-// the pages again (#1078), and each sender keeps its own.
-// The bound: every page goes when the removed set changes, and a member's
-// entry goes once its pages wrap; a notice goes only to a member in
-// removed, never in members nor heard, so it holds at most one entry for
-// each removed member part-way through its pages (#1006's ruling).
+// next page. One sender's notices to a member offer every removed ID
+// within ceil(len/noticePage) of them, whatever the set's size (#1006's
+// review); offered, not delivered, as a cut write delivers only the
+// notice's first 16 bytes. A member's place is the last ID it was sent,
+// so a change to the set keeps it: before, each change sent every member
+// back to the first page, and steady removals kept a member from the
+// pages after it (#1078). Each sender keeps its own.
+// The bound: a member's entry goes once its pages wrap; a notice goes
+// only to a member in removed, never in members nor heard, so it holds at
+// most one entry for each removed member part-way through its pages
+// (#1006's ruling).
 type noticePages struct {
 	sorted []uint64
 	of     int // len(removed) when sorted was taken
-	next   map[uint64]int
+	last   map[uint64]uint64
 }
 
 // noticeBytes is the notice this node sends member to, which it removed:
@@ -250,19 +252,23 @@ func (n *node) noticeBytes(to uint64) []byte {
 	p := &n.notices
 	if p.sorted == nil || p.of != len(n.removed) {
 		// The removed set only grows: a removed ID never comes back.
-		p.sorted, p.of, p.next = slices.Sorted(maps.Keys(n.removed)), len(n.removed), nil
+		p.sorted, p.of = slices.Sorted(maps.Keys(n.removed)), len(n.removed)
 	}
 	from := 0
-	if len(p.sorted) > noticePage {
-		from = p.next[to]
-		if p.next == nil {
-			p.next = map[uint64]int{}
+	if last, ok := p.last[to]; ok {
+		// The page after the last ID sent; 0 is no member's ID.
+		from, _ = slices.BinarySearch(p.sorted, last+1)
+		if from >= len(p.sorted) {
+			from = 0
 		}
-		if from+noticePage >= len(p.sorted) {
-			delete(p.next, to)
-		} else {
-			p.next[to] = from + noticePage
+	}
+	if end := from + noticePage; end >= len(p.sorted) {
+		delete(p.last, to)
+	} else {
+		if p.last == nil {
+			p.last = map[uint64]uint64{}
 		}
+		p.last[to] = p.sorted[end-1]
 	}
 	ids := p.sorted[from:min(from+noticePage, len(p.sorted))]
 	b = binary.LittleEndian.AppendUint64(b, uint64(len(ids)))
