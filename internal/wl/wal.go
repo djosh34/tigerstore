@@ -821,13 +821,12 @@ func (w *wal) shut() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closeFiles()
-	// The node's store and rings go as its run returns in every build
-	// (release, #1130); the stage alone the simulator's builds still keep,
-	// as they kept every mapping before #1130, until #1143 finds whether
-	// the simulator reads it after the run returns.
-	if !w.sys.hooked() {
-		w.releaseStage()
-	}
+	// The stage goes with the log in every build, as the node's store and
+	// rings go when its run returns (release, #1130): the log's goroutines
+	// ended above, and nothing reads the stage after them. Before, the
+	// simulator's builds kept one stage mapped for every stopped process
+	// (#1143).
+	w.releaseStage()
 }
 
 // closeFiles closes the log's files and descriptors: once its goroutines

@@ -103,11 +103,6 @@ func (e sysEnv) epollWait(ep int, events []unix.EpollEvent, ms int) (int, error)
 	return e.s.EpollWait(ep, events, ms)
 }
 
-// hooked reports whether the simulator's hooks watch the node
-// (Config.Hooks): the log then keeps its stage as the run returns
-// (wal.shut, #1143).
-func (e sysEnv) hooked() bool { return e.h != nil }
-
 func (e sysEnv) eventfd(nonblock bool) (int, error) { return e.s.Eventfd(nonblock) }
 
 func (e sysEnv) open(path string, flags int, mode uint32) (int, error) {
