@@ -1006,8 +1006,36 @@ func TestLinearizable(t *testing.T) {
 	}) {
 		return
 	}
-	if least := atLeast(n); !t.Failed() && short < least {
-		t.Fatalf("Porcupine ran on %d of %d histories, want %d at least: the others were longer than %d operations", short, n, least, check.ShortOps)
+	if err := enoughShort(short, n, simrun.Race); !t.Failed() && err != nil {
+		t.Fatal(err)
+	}
+}
+
+// enoughShort checks that Porcupine ran on nearly all of n histories,
+// short of which were short enough for it. Not under the race detector
+// (race): there the runs are not gosim's, and how many operations a
+// history has follows the runner's speed and what else its shard runs, so
+// 14 of 16 were short once, with every seed passing (#1079). There every
+// seed must pass, and gosim's runs keep the count.
+func enoughShort(short, n int, race bool) error {
+	if least := atLeast(n); !race && short < least {
+		return fmt.Errorf("Porcupine ran on %d of %d histories, want %d at least: the others were longer than %d operations", short, n, least, check.ShortOps)
+	}
+	return nil
+}
+
+// TestTheShortHistoryCountIsGosims is #1079: under the race detector a
+// history's length is the runner's, and the count of short ones fails no
+// run; in gosim it does.
+func TestTheShortHistoryCountIsGosims(t *testing.T) {
+	if err := enoughShort(14, 16, true); err != nil {
+		t.Errorf("under the race detector: %v", err)
+	}
+	if err := enoughShort(14, 16, false); err == nil {
+		t.Error("in gosim, 14 short histories of 16 passed")
+	}
+	if err := enoughShort(15, 16, false); err != nil {
+		t.Errorf("in gosim, 15 short histories of 16: %v", err)
 	}
 }
 
