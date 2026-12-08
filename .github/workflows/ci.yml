@@ -716,7 +716,8 @@ jobs:
   # after 21m18s, 5m49s of it building the tests (2m33s on the rerun).
   # Here the job takes its setup, the build, and at most the 20 minutes
   # of -test.timeout, which the tests themselves come nearer: they ran
-  # about 15.5 minutes of it, and 16.7 on main's ci 48032520500 (#1152).
+  # about 15.5 minutes of it, and at least 16.8 on main's ci 48032520500
+  # (#1152).
   # The limits come in order, as sim's (#1134, #1151): the build in a step
   # of its own, at most 8 minutes; -test.timeout 20; the step's 22, so
   # that a stuck run fails the step and its replay and upload below still
