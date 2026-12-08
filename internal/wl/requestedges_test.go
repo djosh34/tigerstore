@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.etcd.io/etcd/api/v3/authpb"
 	etcdpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/membershippb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
@@ -222,6 +223,68 @@ func TestACertClientIsSizedWithTheAuthRevision(t *testing.T) {
 	}
 	if _, err := c.Put(ctx, key, string(make([]byte, v+1))); !errors.Is(err, rpctypes.ErrRequestTooLarge) {
 		t.Errorf("a put of %d bytes as etcd replicates it, past the limit of %d, at auth revision %d: %v; want %v", sized(key, v+1), limit, st.AuthRevision, err, rpctypes.ErrRequestTooLarge)
+	}
+}
+
+// TestAUserAddIsSizedWithTheRevisionAfterItsHash is #1089: etcd hashes a
+// UserAdd's password, then builds its header from the caller as of the
+// proposal. wl sized it with the auth revision from before the hash. A
+// UserAdd from a certificate, the limit exactly at revision 127, is a
+// byte past it at 128: with a role added while its hash runs, etcd
+// refuses it as too large.
+func TestAUserAddIsSizedWithTheRevisionAfterItsHash(t *testing.T) {
+	was := segSize
+	segSize = 16 << 10
+	t.Cleanup(func() { segSize = was })
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) {
+		tc.logRing = ringMinSegs * segSize
+		tc.config = func(c *Config) { c.BcryptCost = 14 } // a hash of about a second
+	})
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	st, err := c.AuthStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rev := st.AuthRevision; rev < 127; rev++ {
+		if _, err := c.RoleAdd(ctx, fmt.Sprintf("r%d", rev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err = c.AuthStatus(ctx); err != nil || st.AuthRevision != 127 {
+		t.Fatalf("the auth status: %v, %v; want revision 127", st, err)
+	}
+	limit := RingRequestLimit(ringMinSegs * segSize)
+	sized := func(name int, rev uint64) int {
+		return proto.Size(&etcdpb.InternalRaftRequest{
+			Header:      &etcdpb.RequestHeader{ID: math.MaxUint64, Username: "node", AuthRevision: rev},
+			AuthUserAdd: &etcdpb.AuthUserAddRequest{Name: strings.Repeat("u", name), HashedPassword: strings.Repeat("h", 80), Options: &authpb.UserAddOptions{}},
+		})
+	}
+	name := limit - 256
+	for sized(name, 127) < limit {
+		name++
+	}
+	if sized(name, 127) != limit || sized(name, 128) != limit+1 {
+		t.Fatalf("no user name makes the request %d bytes at revision 127 and a byte more at 128", limit)
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := c.UserAdd(ctx, strings.Repeat("u", name), "pw")
+		added <- err
+	}()
+	time.Sleep(200 * time.Millisecond) // the UserAdd is in, its hash under way
+	if _, err := c.RoleAdd(ctx, "while-hashing"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-added:
+		t.Fatalf("the UserAdd was answered before the role added while its hash ran: %v", err)
+	default:
+	}
+	if err := <-added; !errors.Is(err, rpctypes.ErrRequestTooLarge) {
+		t.Errorf("a UserAdd of %d bytes as etcd replicates it at revision 128, which the store reached while its hash ran, past the limit of %d: %v; want %v", limit+1, limit, err, rpctypes.ErrRequestTooLarge)
 	}
 }
 
