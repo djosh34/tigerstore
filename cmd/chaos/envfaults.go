@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -20,6 +19,8 @@ import (
 	"github.com/djosh34/tigerstore/chaos/env"
 	"github.com/djosh34/tigerstore/chaos/proxy"
 	"github.com/djosh34/tigerstore/history"
+	"github.com/djosh34/tigerstore/internal/wl"
+	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/mvccpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -71,18 +72,30 @@ const livenessBound = 2 * requestTimeout
 const memberRetry = 20 * time.Second
 
 // nodeArgs are the arguments every node gets under -env: a log ring of
-// 128 segments of 1 MiB, which the node's small disk holds with room left
-// to fill (#751's CI: a ring of 512 MiB did not fit its 512 MiB disk). A
-// node checkpoints every quarter of its ring, which a run does not reach:
-// the committed log's reader (internal/committed) reads a wl log only
-// from its start, which a checkpoint's cut takes away (#740). A smaller
-// ring is how chaos gets checkpoints, cuts and wraps back, once that
-// reader reads a cut log.
-var nodeArgs = []string{"--unsafe-segment-bytes", strconv.Itoa(envSegment), "--unsafe-log-ring-bytes", "134217728"}
+// the fewest segments a ring holds, eight of 256 KiB, 2 MiB. A run writes
+// about 5 MiB of log on each node, so the ring wraps, and a node
+// checkpoints every quarter of it, whose cut gives segments back: the
+// archive keeps them, and the checkers read each log from its first
+// segment (merged, committed.ReadArchived, #948). A ring takes a request
+// limit it holds two requests of, with a segment and a follower's margin
+// (wl.RingRequestLimit, #949): some 890 KiB for this ring, below etcd's
+// default limit of 1.5 MiB, on which a node refuses to start. So the
+// nodes take requests of envRequestLimit, far past -env's largest.
+var nodeArgs = []string{
+	"--unsafe-segment-bytes", strconv.Itoa(envSegment), "--unsafe-log-ring-bytes", strconv.Itoa(envRing),
+	"--max-request-bytes", strconv.Itoa(envRequestLimit),
+}
+
+// envRing is the log ring of -env's nodes, and envRequestLimit their
+// --max-request-bytes.
+const (
+	envRing         = 8 * envSegment
+	envRequestLimit = 512 << 10
+)
 
 // envSegment is the size of a segment of -env's nodes' logs, which this
 // process reads its logs with too (wl.SetSegmentSize).
-const envSegment = 1 << 20
+const envSegment = 256 << 10
 
 // environment is what -env adds to a run.
 type environment struct {
@@ -91,31 +104,40 @@ type environment struct {
 	netem   *env.Netem
 	latency map[string]time.Duration
 	tag     string
-	// archiving is held by each pass of archive, by erase and by repair,
-	// which change the files the archive reads: a file the archive holds
-	// open keeps the disk from unmounting, and the repair failed with
-	// "target is busy" (#288).
-	archiving sync.Mutex
+	// dir is the run's directory, which holds the nodes' log archives
+	// (logArchive), and erased how many of them erase set aside.
+	dir    string
+	erased int
 }
 
-// erase erases d while no archive pass reads it.
+// logArchive is the directory node i's log copies each segment its ring
+// lets go of into (--unsafe-log-archive-dir), in the run's directory, off
+// the node's disk, so that the checkers read its log from its first
+// entry (#948).
+func logArchive(dir string, i int) string {
+	return filepath.Join(dir, "log-archive", fmt.Sprintf("node%d", i+1))
+}
+
+// erase erases d, and sets its node's log archive aside, as
+// log-archive/node<i>-erased-<n>: the member that starts on it next writes
+// its segments under the same names, and the archive would mix its log
+// with the erased one's. The checkers do not read the erased log: a quorum
+// appended each committed entry, so another node holds it.
 func (e *environment) erase(d *env.Disk) error {
-	e.archiving.Lock()
-	defer e.archiving.Unlock()
+	if i := slices.Index(e.disks[:], d); i >= 0 {
+		arch := logArchive(e.dir, i)
+		e.erased++
+		if err := os.Rename(arch, fmt.Sprintf("%s-erased-%d", arch, e.erased)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	return d.Erase()
-}
-
-// repair repairs d while no archive pass reads it.
-func (e *environment) repair(d *env.Disk) error {
-	e.archiving.Lock()
-	defer e.archiving.Unlock()
-	return d.Repair()
 }
 
 // newEnvironment makes a disk and a cgroup for each node, the disks
 // under dir.
 func newEnvironment(dir string, seed uint64, size int64) (*environment, error) {
-	e := &environment{tag: fmt.Sprintf("chaos-%d-%d", seed, os.Getpid())}
+	e := &environment{tag: fmt.Sprintf("chaos-%d-%d", seed, os.Getpid()), dir: dir}
 	for i := range 3 {
 		d, err := env.NewDisk(filepath.Join(dir, "disks"), fmt.Sprintf("%s-n%d", e.tag, i+1), size)
 		if err != nil {
@@ -244,6 +266,10 @@ type probe struct {
 	Took    time.Duration `json:"took"`
 	Error   string        `json:"error,omitempty"`
 	StartAt time.Duration `json:"start_at"`
+	// NoSpace: the write was refused with NOSPACE, as etcd refuses every
+	// write while a member's full disk keeps the alarm up: an answer in
+	// time during a disk-full.
+	NoSpace bool `json:"no_space,omitempty"`
 }
 
 // probeClient is the history client of the prober on node i.
@@ -253,7 +279,7 @@ func probeClient(i int) int { return 40 + i }
 // stop. A client retries: a probe is one write, sent again after an
 // error, as a new call, until one commits or livenessBound passed since
 // the first.
-func (r *runner) probes(healthy []int, stop <-chan struct{}, count *atomic.Int64) []probe {
+func (r *runner) probes(healthy []int, stop <-chan struct{}, count *atomic.Int64, noSpaceOK bool) []probe {
 	var out []probe
 	n := 0
 	for {
@@ -278,6 +304,10 @@ func (r *runner) probes(healthy []int, stop <-chan struct{}, count *atomic.Int64
 				break
 			}
 			p.Error = op.Err.Message
+			if noSpaceOK && p.Error == rpctypes.ErrNoSpace.Error() {
+				p.NoSpace = true
+				break
+			}
 			time.Sleep(50 * time.Millisecond)
 		}
 		out = append(out, p)
@@ -291,13 +321,13 @@ func (r *runner) probes(healthy []int, stop <-chan struct{}, count *atomic.Int64
 }
 
 // live checks the probes of a gray fault: at least three, every one
-// answered within livenessBound.
+// answered within livenessBound, taken or refused with NOSPACE.
 func live(ps []probe) error {
 	if len(ps) < 3 {
 		return fmt.Errorf("only %d writes through healthy nodes during the fault", len(ps))
 	}
 	for _, p := range ps {
-		if p.Error != "" || p.Took > livenessBound {
+		if p.Error != "" && !p.NoSpace || p.Took > livenessBound {
 			return fmt.Errorf("a write through %s at %v took %v: %s", p.Node, p.StartAt, p.Took, p.Error)
 		}
 	}
@@ -311,7 +341,10 @@ func (r *runner) withProbes(healthy []int, rec *record, inject func() error) err
 	done := make(chan []probe, 1)
 	var count atomic.Int64
 	start := time.Now()
-	go func() { done <- r.probes(healthy, stop, &count) }()
+	// A full disk raises NOSPACE once a checkpoint finds no room on it,
+	// and etcd refuses every write while the alarm is up (#948).
+	noSpaceOK := rec.Planned.Fault == diskFull
+	go func() { done <- r.probes(healthy, stop, &count, noSpaceOK) }()
 	err := inject()
 	// Probe for 3 s and three probes at least, also after a short fault.
 	waitUntil(context.Background(), 3*livenessBound, func() bool { return time.Since(start) >= 3*time.Second && count.Load() >= 3 })
@@ -498,16 +531,50 @@ func (r *runner) diskError(ctx context.Context, s step, target int, rec *record)
 		healErr = errors.Join(healErr, err)
 	}
 	if s.Fault == fsyncFail {
-		healErr = errors.Join(healErr, r.e.repair(d))
+		healErr = errors.Join(healErr, d.Repair())
 	}
 	if err := r.c.start(n); err != nil {
 		healErr = errors.Join(healErr, err)
+	}
+	if s.Fault == diskFull {
+		healErr = errors.Join(healErr, r.disarmNoSpace(ctx, others(target)[0]))
 	}
 	rec.Healed, rec.HealedAt = healErr == nil, r.since()
 	text := logSince(n, logBefore)
 	rec.Effect = strings.Contains(text, "input/output error") || strings.Contains(text, "read-only file system") ||
 		strings.Contains(text, "no space left on device") || strings.Contains(text, "database space exceeded")
 	return errors.Join(holdErr, healErr)
+}
+
+// disarmNoSpace disarms the NOSPACE alarm through node i once the full
+// disk has room again, as an operator would: the alarm stays up until
+// disarmed, as etcd's, and the run's writes after the fault were refused
+// to its end. A node that raised it again meanwhile is disarmed again,
+// for up to memberRetry.
+func (r *runner) disarmNoSpace(ctx context.Context, i int) error {
+	c := r.c.nodes[i].control
+	var err error
+	for deadline := time.Now().Add(memberRetry); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		var list *clientv3.AlarmResponse
+		if list, err = c.AlarmList(cctx); err == nil {
+			up := false
+			for _, a := range list.Alarms {
+				if a.Alarm == etcdserverpb.AlarmType_NOSPACE {
+					up = true
+					if _, err = c.AlarmDisarm(cctx, &clientv3.AlarmMember{MemberID: a.MemberID, Alarm: a.Alarm}); err != nil {
+						break
+					}
+				}
+			}
+			if !up && err == nil {
+				cancel()
+				return nil
+			}
+		}
+		cancel()
+	}
+	return fmt.Errorf("disarm NOSPACE through node%d, tried for %v: %w", i+1, memberRetry, err)
 }
 
 func logSize(n *node) int64 {
@@ -524,26 +591,6 @@ func logSince(n *node, from int64) string {
 		return ""
 	}
 	return string(b[from:])
-}
-
-// segments are the log segments under data, oldest first: wl's (*.seg),
-// or main's engine's (*.wal) under TIGERSTORE_MAIN.
-func segments(data string) ([]string, error) {
-	var segs []string
-	err := filepath.WalkDir(data, func(path string, de os.DirEntry, err error) error {
-		if err == nil && !de.IsDir() && (strings.HasSuffix(path, ".seg") || strings.HasSuffix(path, ".wal")) {
-			segs = append(segs, path)
-		}
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(segs) == 0 {
-		return nil, fmt.Errorf("no log segment under %s", data)
-	}
-	slices.Sort(segs)
-	return segs, nil
 }
 
 func waitUntil(ctx context.Context, d time.Duration, cond func() bool) bool {
@@ -877,85 +924,32 @@ func (r *runner) several(ctx context.Context, s step, lead, target int, rec *rec
 	return err
 }
 
-// archive copies every file of each node's log, but spares, into
-// dir/wal-archive, every 100 ms until ctx ends and once more after: with
-// the small sizes of -env, segments go below each checkpoint, and the
-// checkers need the log from its first entry. A copy is refreshed while
-// its file changes, and kept after the file is gone.
-func (e *environment) archive(ctx context.Context, dir string) <-chan error {
-	done := make(chan error, 1)
-	go func() {
-		seen := map[string]time.Time{}
-		tick := time.NewTicker(100 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				done <- e.archiveOnce(dir, seen)
-				return
-			case <-tick.C:
-				if err := e.archiveOnce(dir, seen); err != nil {
-					done <- err
-					return
-				}
-			}
-		}
-	}()
-	return done
+// spare reports whether a log file is a spare, of no segment yet: wl's
+// (*.spare) or main's engine's (spare-*).
+func spare(name string) bool {
+	return strings.HasSuffix(name, ".spare") || strings.HasPrefix(name, "spare-")
 }
 
-func (e *environment) archiveOnce(dir string, seen map[string]time.Time) error {
-	e.archiving.Lock()
-	defer e.archiving.Unlock()
-	for i, d := range e.disks {
-		src := filepath.Join(d.Data, "wal")
-		to := filepath.Join(dir, "wal-archive", fmt.Sprintf("node%d", i+1), "wal")
-		if err := os.MkdirAll(to, 0o755); err != nil {
-			return err
-		}
-		ents, err := os.ReadDir(src)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			// A disk being repaired or remounted is skipped this time.
-			continue
-		}
-		for _, ent := range ents {
-			if strings.HasPrefix(ent.Name(), "spare-") || ent.IsDir() {
-				continue
-			}
-			info, err := ent.Info()
-			if err != nil {
-				continue
-			}
-			key := filepath.Join(to, ent.Name())
-			if t, ok := seen[key]; ok && !info.ModTime().After(t) {
-				continue
-			}
-			b, err := os.ReadFile(filepath.Join(src, ent.Name()))
-			if err != nil {
-				continue
-			}
-			if err := os.WriteFile(key, b, 0o644); err != nil {
-				return err
-			}
-			seen[key] = info.ModTime()
-		}
-	}
-	return nil
+// segment reports whether a log file is a segment: wl's (*.seg) or main's
+// engine's (*.wal).
+func segment(name string) bool {
+	return strings.HasSuffix(name, ".seg") || strings.HasSuffix(name, ".wal")
 }
 
 // merged builds, for node i, the log the checkers read: the node's own
-// files as kept in dir/data, and from the archive the segments below its
-// oldest one, which it removed below a checkpoint. Archived copies of
-// newer segments may be of files that recovery cut or replaced, as after
-// a failed write.
+// files as kept in dir/data, with its checkpoints, and from its log
+// archive (logArchive) the segments below its oldest one, which its ring
+// let go of (#948).
 func merged(dir string, i int) (string, error) {
-	own := filepath.Join(dir, "data", fmt.Sprintf("node%d", i+1), "wal")
-	arch := filepath.Join(dir, "wal-archive", fmt.Sprintf("node%d", i+1), "wal")
+	data := filepath.Join(dir, "data", fmt.Sprintf("node%d", i+1))
+	own := filepath.Join(data, "wal")
+	arch := logArchive(dir, i)
 	to := filepath.Join(dir, "wal-merged", fmt.Sprintf("node%d", i+1), "wal")
 	if err := os.MkdirAll(to, 0o755); err != nil {
+		return "", err
+	}
+	// The newest checkpoint's pointer gives the commit index it kept.
+	if err := os.CopyFS(filepath.Join(filepath.Dir(to), "ckpt"), os.DirFS(filepath.Join(data, "ckpt"))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 	ents, err := os.ReadDir(own)
@@ -971,10 +965,10 @@ func merged(dir string, i int) (string, error) {
 		return os.WriteFile(filepath.Join(to, name), b, 0o644)
 	}
 	for _, e := range ents {
-		if e.IsDir() || strings.HasPrefix(e.Name(), "spare-") {
+		if e.IsDir() || spare(e.Name()) {
 			continue
 		}
-		if strings.HasSuffix(e.Name(), ".wal") && (oldest == "" || e.Name() < oldest) {
+		if segment(e.Name()) && (oldest == "" || e.Name() < oldest) {
 			oldest = e.Name()
 		}
 		if err := copyFile(own, e.Name()); err != nil {
@@ -986,7 +980,7 @@ func merged(dir string, i int) (string, error) {
 		return "", err
 	}
 	for _, e := range archived {
-		if strings.HasSuffix(e.Name(), ".wal") && oldest != "" && e.Name() < oldest {
+		if segment(e.Name()) && oldest != "" && e.Name() < oldest {
 			if err := copyFile(arch, e.Name()); err != nil {
 				return "", err
 			}
@@ -1006,7 +1000,7 @@ func mayHaveApplied(err error) bool {
 // or whose log a restart refuses (#161). Erased: every node is killed
 // at once, the target's disk is erased, and the other two start again
 // from their disks, which must elect a leader and commit writes within
-// livenessBound. Fenced: the target's oldest segment gets a corrupt byte
+// livenessBound. Fenced: the first record its start reads gets a corrupt byte
 // while it is down, and its restart must refuse the log. Then, as an
 // operator would, the target is removed from the cluster through a
 // healthy node and added again as a new member, which starts on an empty
@@ -1047,15 +1041,19 @@ func (r *runner) replaceMember(ctx context.Context, s step, target int, rec *rec
 		if _, _, err := n.signal(syscall.SIGKILL); err != nil {
 			return err
 		}
-		segs, err := segments(d.Data)
+		// The first record the start reads, at the newest checkpoint's
+		// log offset: with a ring that checkpoints, the oldest segment's
+		// bytes may lie before it, which no start reads, and the node
+		// started (#948).
+		start, err := wl.LogStart(d.Data)
 		if err != nil {
 			return err
 		}
-		seg := segs[0]
-		if err := flipByte(seg); err != nil {
+		seg := filepath.Join(d.Data, "wal", fmt.Sprintf("%016x.seg", start/envSegment))
+		if err := flipByte(seg, start%envSegment); err != nil {
 			return err
 		}
-		rec.Env.Disk = filepath.Base(seg)
+		rec.Env.Disk = fmt.Sprintf("%s at %d", filepath.Base(seg), start%envSegment)
 		rec.Installed = true
 		from := logSize(n)
 		if err := r.c.startExpecting(n, true); err != nil {
@@ -1163,18 +1161,13 @@ func lastLine(text, with string) string {
 	return ""
 }
 
-// flipByte flips one bit in the middle of a file and syncs it.
-func flipByte(path string) error {
+// flipByte flips one bit of the byte at offset at of a file and syncs it.
+func flipByte(path string, at int64) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	st, err := f.Stat()
-	if err != nil {
-		return errors.Join(err, f.Close())
-	}
 	b := make([]byte, 1)
-	at := st.Size() / 2
 	if _, err := f.ReadAt(b, at); err != nil {
 		return errors.Join(err, f.Close())
 	}

@@ -27,7 +27,9 @@ import (
 
 // httpAPI serves the client port's HTTP requests.
 type httpAPI struct {
-	m       *nodeMetrics
+	m *nodeMetrics
+	// gateway serves /v3/; nil with --enable-grpc-gateway=false, which
+	// serves no such path, as etcd's (#1097).
 	gateway http.Handler
 	prom    http.Handler
 	cors    map[string]struct{}
@@ -67,7 +69,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, errCVE20185702(host), http.StatusMisdirectedRequest)
 			return
 		}
-	} else if a.clientCertAuth && a.authOn.Load() && strings.HasPrefix(r.URL.Path, "/v3/") {
+	} else if a.clientCertAuth && a.gateway != nil && a.authOn.Load() && strings.HasPrefix(r.URL.Path, "/v3/") {
 		// etcd's: the gateway shows the node's certificate, so with
 		// --client-cert-auth and auth on, a client's certificate with a
 		// name is refused rather than ignored (#1095's review).
@@ -88,7 +90,7 @@ func (a *httpAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch p := r.URL.Path; {
-	case strings.HasPrefix(p, "/v3/"):
+	case a.gateway != nil && strings.HasPrefix(p, "/v3/"):
 		a.gateway.ServeHTTP(w, r)
 	case p == "/metrics":
 		a.prom.ServeHTTP(w, r)

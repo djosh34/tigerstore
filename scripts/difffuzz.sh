@@ -21,7 +21,7 @@ set -euo pipefail
 # format no gigabytes (#602's ruling).
 export ETCD_UNSAFE_LOG_RING_BYTES=${ETCD_UNSAFE_LOG_RING_BYTES:-536870912}
 etcd=${ETCD:-etcd}
-"$etcd" --version | grep -q '^etcd Version: 3.7.2$' || {
+grep -q '^etcd Version: 3.7.2$' <<<"$("$etcd" --version)" || {
 	echo "$etcd is not etcd 3.7.2"
 	exit 1
 }

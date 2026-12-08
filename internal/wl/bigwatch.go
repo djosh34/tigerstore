@@ -359,17 +359,30 @@ func (n *node) beginBigWatchMsg(b *bigWatch, x *watcher, c *client, s *stream) b
 	hdr := sizeBytesField(1, n.hdrSizeTerm(b.hdrRev, b.hdrTerm)) + sizeVarintField(2, uint64(b.id))
 	size, events, end := hdr, 0, b.next
 	more := false
+	// cut is where the first fragment ends, kept while the events past it
+	// may still make a whole response under the limit.
+	var cut struct{ size, events, end int }
+	limit := n.msgLimit()
 	err := n.eachRevEvent(st, &b.x, j, b.next, func(off int, ev bigEv) bool {
 		add := sizeBytesField(11, ev.size)
-		if b.x.fragment && events > 0 && size+2+add >= n.msgLimit() {
-			more = true
-			return false
+		if b.x.fragment && events > 0 && size+2+add >= limit {
+			// The flag's 2 bytes count only once fragmenting: a whole
+			// response under the limit carries none, and etcd's
+			// sendFragments, as writeEvents, sends it whole (#1085).
+			if b.next != 0 || cut.events != 0 || size+add >= limit {
+				more = true
+				return false
+			}
+			cut.size, cut.events, cut.end = size, events, end
 		}
 		size += add
 		events++
 		end = off + 1
 		return true
 	})
+	if more && cut.events != 0 {
+		size, events, end = cut.size, cut.events, cut.end
+	}
 	if err != nil {
 		n.abortBigWatch(c, s)
 		return false
@@ -443,15 +456,20 @@ func (n *node) buildWatchPiece(b *bigWatch, c *client, s *stream, target int) bo
 	// goes on from a part sent already or is cut short here (bigpart.go).
 	split := b.part > 0 || size > target
 	writeFirst := func(w *msgW, get partGet) { writeEventPart(w, st, &evs[0].ev, get) }
+	// The piece goes straight into the socket, within the share and the
+	// windows: target bytes of its events at most, from the part of the
+	// first sent already.
+	kept := min(target, size)
 	recs := make([]event, len(evs))
 	away := false
+	var sum partSum
 	st.noWait = true
 	for i, pe := range evs {
 		ch := pe.ev.ch
 		recs[i] = event{del: ch.del, key: ch.key, rev: ch.rev}
 		var err error
 		if i == 0 && split {
-			if err = st.probePart(b.sum, b.part, target, writeFirst); errors.Is(err, errAway) {
+			if sum, err = st.probePart(b.sum, b.part, kept, writeFirst); errors.Is(err, errAway) {
 				away = true
 			} else if err != nil {
 				st.noWait = false
@@ -487,16 +505,14 @@ func (n *node) buildWatchPiece(b *bigWatch, c *client, s *stream, target int) bo
 		n.fetchAway()
 		return true
 	}
-	// The piece goes straight into the socket, within the share and the
-	// windows: target bytes of its events at most, from the part of the
-	// first sent already.
-	kept := min(target, size)
+	if split {
+		b.sum = sum
+	}
 	w := msgW{s: &c.sock, sid: s.id, left: kept, view: true, skip: b.part, room: kept}
 	end, at := b.part+kept, 0
-	var werr error
 	for i := range recs {
 		if i == 0 && split {
-			werr = st.writePart(&w, &b.sum, writeFirst)
+			st.writePart(&w, writeFirst)
 		} else {
 			n.writeEvent(&w, &b.x, &recs[i])
 		}
@@ -509,9 +525,9 @@ func (n *node) buildWatchPiece(b *bigWatch, c *client, s *stream, target int) bo
 		b.part = 0
 		b.next = evs[i].off + 1
 	}
-	if werr != nil || w.left != 0 {
-		// A value that did not check, or an event of another size than its
-		// state said: the frames are cut short.
+	if w.left != 0 {
+		// An event of another size than its state said: the frames are cut
+		// short.
 		c.broken = true
 		n.abortBigWatch(c, s)
 		return false

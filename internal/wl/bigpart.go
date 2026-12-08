@@ -120,31 +120,34 @@ func writeEventPart(w *msgW, st *store, ev *bigEv, get partGet) {
 }
 
 // probePart reads, with the store's noWait, the value bytes that a part
-// of room bytes from skip of what write writes takes, so that the part
-// is written only once they are all in memory: errAway if one is not.
-// It sums them on a copy of ps.
-func (st *store) probePart(ps partSum, skip, room int, write func(*msgW, partGet)) error {
+// of room bytes from skip of what write writes takes, into st.parts, so
+// that the part is written only once they are all in memory: errAway if
+// one is not. It returns ps summed on over them, which a value that does
+// not check fails before any of its last part is sent.
+func (st *store) probePart(ps partSum, skip, room int, write func(*msgW, partGet)) (partSum, error) {
 	var err error
+	st.parts = st.parts[:0]
 	w := msgW{view: true, dry: true, skip: skip, room: room}
 	write(&w, func(id uint32, s *ckptState, a, b int) []byte {
 		if err == nil {
-			_, err = st.readPart(id, s, a, b, &ps)
+			var p []byte
+			if p, err = st.readPart(id, s, a, b, &ps); err == nil {
+				st.parts = append(st.parts, p...)
+			}
 		}
 		return nil
 	})
-	return err
+	return ps, err
 }
 
-// writePart writes what write writes through w, its value bytes read and
-// summed on ps; it reports the first error a read met.
-func (st *store) writePart(w *msgW, ps *partSum, write func(*msgW, partGet)) error {
-	var err error
-	write(w, func(id uint32, s *ckptState, a, b int) []byte {
-		p, e := st.readPart(id, s, a, b, ps)
-		if e != nil && err == nil {
-			err = e
-		}
+// writePart writes what write writes through w, its value bytes those
+// probePart read: read again, blocking, a page that left the cache between
+// the two reads made the loop wait on the disk (#944).
+func (st *store) writePart(w *msgW, write func(*msgW, partGet)) {
+	parts := st.parts
+	write(w, func(_ uint32, _ *ckptState, a, b int) []byte {
+		p := parts[:b-a]
+		parts = parts[b-a:]
 		return p
 	})
-	return err
 }

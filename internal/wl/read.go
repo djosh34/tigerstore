@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
+	"unsafe"
 
 	"go.etcd.io/raft/v3"
 
@@ -156,6 +158,12 @@ func (n *node) serveReads() {
 						n.replyError(c, s.id, codeInvalidArgument, "bad request")
 					}
 					continue
+				case kTxn:
+					// A read-only Txn past the request limit (request).
+					if err := n.applyTxn(msg, 0, c, s); err != nil {
+						n.reject(c, s, err)
+					}
+					continue
 				}
 				var req rangeReq
 				if err := parseRange(msg, &req); err != nil {
@@ -228,10 +236,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		// is a range planBig refuses: its records pass oneShot at every
 		// budget, so it always goes in pieces, where planBig refused it
 		// only after reading (TestASortPastItsRoomGoesInPieces). One
-		// within selRoom reads its values, and if it is past what the
-		// sorted Ranges being sent leave of it (#981), or grows past that
-		// while it waits behind its connection's large reply, planBig
-		// refuses it then (#1136).
+		// within selRoom but past what the sorted Ranges being sent leave
+		// of it (#981) is refused here too, when it goes in pieces, its
+		// records past oneShot by their states (pastOneShot): planBig
+		// refused it only once its values were read (#1136). One that
+		// grows past the room while it waits behind its connection's
+		// large reply is still refused by planBig, its values read.
 		end := r.end
 		if len(end) == 1 && end[0] == 0 {
 			end = nil
@@ -241,7 +251,11 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 			rev = r.rev
 		}
 		if room := n.selRoom(); room > 0 {
-			if _, full := n.sortHeld(r, end, rev, room, true); full {
+			held, full := n.sortHeld(r, end, rev, room, true)
+			if left, _ := n.sortRoom(); !full && held*selKeySize > left && n.pastOneShot(r, end, rev) {
+				room, full = left, true
+			}
+			if full {
 				n.gs.rangesN++
 				n.refuseSortFull(c, s, room)
 				return
@@ -249,18 +263,23 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		}
 	}
 	st.noWait = true
+	a0 := len(st.away)
 	kvs, count, more, err := n.rangeKVs(r, n.kvs[:0], n.oneShot())
 	st.noWait = false
-	if errors.Is(err, errBig) {
-		clear(kvs)
-		n.kvs = kvs[:0]
+	if errors.Is(err, errSortRoom) && r.sortTarget == sortByValue {
+		n.putKVs(kvs)
+		n.gs.rangesN++
+		n.refuseSortRoom(c, s, r)
+		return
+	}
+	if errors.Is(err, errBig) || errors.Is(err, errSortRoom) {
+		n.putKVs(kvs)
 		n.startBig(c, s, msg)
 		return
 	}
 	if errors.Is(err, errAway) {
-		clear(kvs)
-		n.kvs = kvs[:0]
-		n.awaitValues(mkHandle(c, s.id), msg)
+		n.putKVs(kvs)
+		n.awaitValues(mkHandle(c, s.id), msg, st.away[a0:])
 		return
 	}
 	if err == nil && r.keysOnly {
@@ -276,12 +295,16 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		body += sizeBytesField(2, len(kv))
 	}
 	if s.kind == kRangeStream {
-		// Its chunks' own fields: a few bytes each, of at least 10 keys.
-		body += 32 * (len(kvs)/initialStreamChunk + 1)
+		// Its chunks' own fields: a few bytes each. The chunks are
+		// counted as streamRange cuts them: under a low
+		// --max-request-bytes they shrink to one key each, where ten
+		// keys a chunk were assumed (#1084).
+		chunks := 0
+		n.streamChunks(r, kvs, count, more, func([][]byte, bool, bool, int64) { chunks++ })
+		body += 32 * chunks
 	}
 	if err == nil && !n.msgRoom(c, int64(5+body)) {
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		if n.cannotFit(int64(5 + body)) {
 			// It could never fit: it goes in pieces (reserve.go).
 			n.startBig(c, s, msg)
@@ -294,14 +317,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	n.gs.rangesN++
 	if err != nil {
 		n.replyError(c, s.id, codeInternal, err.Error())
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return
 	}
 	if s.kind == kRangeStream {
 		n.streamRange(c, s, r, kvs, count, more)
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return
 	}
 	if !s.began.IsZero() {
@@ -318,8 +339,7 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 	}
 	writeVarintNZ(&w, 4, uint64(count))
 	n.endReply(c, s, &w)
-	clear(kvs)
-	n.kvs = kvs[:0]
+	n.putKVs(kvs)
 }
 
 // streamRange answers a RangeStream with the records of its range as
@@ -329,11 +349,19 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 // header, more and the count. count and more are the whole range's.
 func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, count int64, more bool) {
 	n.openStream(c, s)
+	n.streamChunks(r, kvs, count, more, func(chunk [][]byte, last, more bool, count int64) {
+		n.rangeChunk(c, s, chunk, last, more, count)
+	})
+	n.stats.replies++
+	n.callEnded(s, 0)
+	n.endStreamOK(c, s)
+}
+
+// streamChunks calls f with each chunk streamRange sends of kvs, in
+// order: its records, and for the last, more and the count.
+func (n *node) streamChunks(r *rangeReq, kvs [][]byte, count int64, more bool, f func(chunk [][]byte, last, more bool, count int64)) {
 	if r.countOnly {
-		n.rangeChunk(c, s, nil, true, false, count)
-		n.stats.replies++
-		n.callEnded(s, 0)
-		n.endStreamOK(c, s)
+		f(nil, true, false, count)
 		return
 	}
 	total := r.limit // the keys the stream sends at most
@@ -355,10 +383,10 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		chunk := kvs[sent : sent+take]
 		sent += take
 		if done := !chunkMore || sent == total; done {
-			n.rangeChunk(c, s, chunk, true, chunkMore, sent+max(rest-take, 0)*b2i(chunkMore))
-			break
+			f(chunk, true, chunkMore, sent+max(rest-take, 0)*b2i(chunkMore))
+			return
 		}
-		n.rangeChunk(c, s, chunk, false, false, 0)
+		f(chunk, false, false, 0)
 		// The size of the RangeResponse etcd's chunk range returned: its
 		// header with the revision, its records, more, and its count of
 		// the keys it read, one past its limit.
@@ -369,9 +397,6 @@ func (n *node) streamRange(c *client, s *stream, r *rangeReq, kvs [][]byte, coun
 		limit = nextChunk(limit, size, n.requestBytes())
 		limit = min(limit, total-sent)
 	}
-	n.stats.replies++
-	n.callEnded(s, 0)
-	n.endStreamOK(c, s)
 }
 
 func b2i(b bool) int64 {
@@ -477,6 +502,32 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 	var count, taken, size int64
 	var err error
 	away, big := false, false
+	if scratch, room := n.shapeScratch(r); scratch > 0 && read > 0 {
+		// A range that sorts or filters reads every candidate: it counts
+		// them first, and allocates their slots once, within its room, with
+		// the slots it holds already (a Txn's earlier ops) and what its
+		// caller holds for it (txnLoaded). Grown by append, the slots ran a
+		// quarter past their count, past the room (#999's review).
+		held := int64(len(kvs))*slotSize + n.txnLoaded
+		cand, crowded := int64(0), false
+		st.tree.scan(r.key, end, func(id uint32) bool {
+			if !st.liveAt(id, rev) {
+				return true
+			}
+			cand++
+			if held+cand*scratch > room {
+				crowded = true
+				return false
+			}
+			return true
+		})
+		if crowded {
+			return kvs, 0, false, errSortRoom
+		}
+		if need := len(kvs) + int(cand); cap(kvs) < need {
+			kvs = append(make([][]byte, 0, need), kvs...)
+		}
+	}
 	st.tree.scan(r.key, end, func(id uint32) bool {
 		if most > 0 && size > most {
 			big = true
@@ -539,6 +590,82 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 	return kvs, count, more, nil
 }
 
+// pastOneShot reports whether the records range r reads up to end at
+// rev pass oneShot, where rangeKVs stops and the range goes in pieces:
+// from their states, with no value read, and stopping once past it.
+func (n *node) pastOneShot(r *rangeReq, end []byte, rev int64) bool {
+	st := n.st
+	var taken, size int64
+	read, most := r.readLimit(), n.oneShot()
+	st.tree.scan(r.key, end, func(id uint32) bool {
+		ks, ok := st.stateAt(id, rev)
+		if !ok {
+			return true
+		}
+		if taken >= read {
+			return false
+		}
+		taken++
+		vlen := int(ks.vlen)
+		if r.keysOnly {
+			vlen = 0
+		}
+		size += int64(kvSize(int(st.keys[id].klen), vlen, ks.create, ks.mod, ks.ver, ks.lease))
+		return size <= most
+	})
+	return size > most
+}
+
+// slotSize is what a range holds for each candidate's slot: its record's
+// slice.
+const slotSize = int64(unsafe.Sizeof([]byte(nil)))
+
+// errSortRoom is a range that sorts or filters more candidates than the
+// node holds at once (shapeScratch).
+var errSortRoom = errors.New("a range's candidates are past what the node sorts at once")
+
+// shapeScratch is what shapeKVs holds for each candidate of range r, its
+// place and, if it sorts, its sortKey, and the most it may hold for them
+// together: the client pool and its reserve, a client's whole budget
+// (#908). Past it a Range sorted by value is refused, as its sort needs
+// every value at once, and one sorted otherwise or filtered goes in
+// pieces (refuseSortRoom). A node of a test that sets no sizes holds any.
+func (n *node) shapeScratch(r *rangeReq) (scratch, room int64) {
+	room = n.sizes.clientPool + n.sizes.reserve()
+	switch {
+	case n.sizes.clientPool == 0:
+		return 0, room
+	case r.sortsOther():
+		return int64(unsafe.Sizeof([]byte(nil)) + unsafe.Sizeof(sortKey{})), room
+	case r.filters():
+		return int64(unsafe.Sizeof([]byte(nil))), room
+	}
+	return 0, room
+}
+
+// refuseSortRoom refuses the reply of stream s, a range sorted by value
+// past the candidates the node holds at once (shapeScratch).
+func (n *node) refuseSortRoom(c *client, s *stream, r *rangeReq) {
+	scratch, room := n.shapeScratch(r)
+	n.replyError(c, s.id, codeResourceExhausted, fmt.Sprintf("etcdserver: a range sorted by value is refused past %d keys at this node's memory budget: its sort holds %d bytes a key at once, within %d bytes", room/scratch, scratch, room))
+}
+
+// kvsKeep is the most slots n.kvs keeps for the next reply once one is
+// sent: a range of many keys took a slot array of 24 bytes a candidate,
+// and kept it for good, counted nowhere (#1002).
+const kvsKeep = 4096
+
+// putKVs hands kvs back, n.kvs's array, emptied: kept for the next reply
+// up to kvsKeep slots, and let go past that.
+func (n *node) putKVs(kvs [][]byte) {
+	clear(kvs)
+	if cap(kvs) > kvsKeep {
+		n.kvs = nil
+		return
+	}
+	n.kvs = kvs[:0]
+}
+
 // readLimit is how many of its keys, in key order, range r reads, as
 // etcd's rangeLimit asks mvcc for: one more than its limit in etcd's
 // default ordering, which a sort order of none is whatever the target,
@@ -578,14 +705,22 @@ const (
 
 // shapeKVs filters kvs[k0:] by r's revision filters and sorts them as
 // etcd does, with the same sort, so that keys that tie come out in the
-// same order. A range that does neither keeps them as they are.
+// same order. A range that does neither keeps them as they are. It sorts
+// a sortKey a candidate, the field it sorts by and its place, not the
+// candidates' parsed records: those took 96 bytes a candidate, past the
+// client pool and its reserve for a range of 65,536 tiny keys (#908). The
+// same comparisons on the same order make the same swaps, so ties come
+// out in etcd's order still.
 func shapeKVs(kvs [][]byte, k0 int, r *rangeReq) [][]byte {
-	order := r.order()
-	sorts := order != sortNone && (r.sortTarget != sortByKey || order != sortAscend)
+	sorts := r.sortsOther()
 	if !sorts && !r.filters() {
 		return kvs
 	}
-	recs := make(kvRecs, 0, len(kvs)-k0)
+	var keys []sortKey
+	if sorts {
+		keys = make([]sortKey, 0, len(kvs)-k0)
+	}
+	k := k0
 	for _, rec := range kvs[k0:] {
 		kv := parseKV(rec)
 		switch {
@@ -595,30 +730,76 @@ func shapeKVs(kvs [][]byte, k0 int, r *rangeReq) [][]byte {
 			r.minCreate != 0 && kv.create < r.minCreate:
 			continue
 		}
-		recs = append(recs, kv)
-	}
-	if sorts {
-		var s sort.Interface = kvSort{recs, r.sortTarget}
-		if order == sortDescend {
-			s = sort.Reverse(s)
+		if sorts {
+			sk := sortKey{i: int32(k - k0)}
+			switch r.sortTarget {
+			case sortByVersion:
+				sk.v = kv.version
+			case sortByCreate:
+				sk.v = kv.create
+			case sortByMod:
+				sk.v = kv.mod
+			case sortByValue:
+				sk.b = kv.value
+			default:
+				sk.b = kv.key
+			}
+			keys = append(keys, sk)
 		}
-		sort.Sort(s)
+		kvs[k] = rec
+		k++
 	}
-	clear(kvs[k0:])
-	kvs = kvs[:k0]
-	for _, kv := range recs {
-		kvs = append(kvs, kv.rec)
+	clear(kvs[k:])
+	kvs = kvs[:k]
+	if !sorts {
+		return kvs
+	}
+	var x sort.Interface = sortKeys{keys, r.sortTarget}
+	if r.order() == sortDescend {
+		x = sort.Reverse(x)
+	}
+	sort.Sort(x)
+	// The records in the keys' order: each read before any is written.
+	for j := range keys {
+		keys[j].b = kvs[k0+int(keys[j].i)]
+	}
+	for j := range keys {
+		kvs[k0+j] = keys[j].b
 	}
 	return kvs
 }
 
-// kvRec is a record with the fields a sort or filter reads.
+// sortKey is a candidate of a range shapeKVs sorts: the field it sorts by,
+// its key or value (b), or its version, create or mod revision (v), and
+// its place among the candidates (i).
+type sortKey struct {
+	b []byte
+	v int64
+	i int32
+}
+
+// sortKeys is etcd's kvSortBy*, by target, on the candidates' sortKeys.
+type sortKeys struct {
+	ks     []sortKey
+	target uint64
+}
+
+func (s sortKeys) Len() int      { return len(s.ks) }
+func (s sortKeys) Swap(i, j int) { s.ks[i], s.ks[j] = s.ks[j], s.ks[i] }
+
+func (s sortKeys) Less(i, j int) bool {
+	a, b := &s.ks[i], &s.ks[j]
+	switch s.target {
+	case sortByVersion, sortByCreate, sortByMod:
+		return a.v-b.v < 0
+	}
+	return bytes.Compare(a.b, b.b) < 0
+}
+
 type kvRec struct {
 	rec, key, value      []byte
 	create, mod, version int64
 }
-
-type kvRecs []kvRec
 
 func parseKV(rec []byte) kvRec {
 	kv := kvRec{rec: rec}
@@ -642,30 +823,6 @@ func parseKV(rec []byte) kvRec {
 		m = rest
 	}
 	return kv
-}
-
-// kvSort is etcd's kvSortBy*, by target.
-type kvSort struct {
-	kvs    kvRecs
-	target uint64
-}
-
-func (s kvSort) Len() int      { return len(s.kvs) }
-func (s kvSort) Swap(i, j int) { s.kvs[i], s.kvs[j] = s.kvs[j], s.kvs[i] }
-
-func (s kvSort) Less(i, j int) bool {
-	a, b := &s.kvs[i], &s.kvs[j]
-	switch s.target {
-	case sortByVersion:
-		return a.version-b.version < 0
-	case sortByCreate:
-		return a.create-b.create < 0
-	case sortByMod:
-		return a.mod-b.mod < 0
-	case sortByValue:
-		return bytes.Compare(a.value, b.value) < 0
-	}
-	return bytes.Compare(a.key, b.key) < 0
 }
 
 // keysOnly is a record as etcd answers it to a keys-only range: without

@@ -18,14 +18,20 @@ case $(uname -m) in
   x86_64) arch=amd64 ;;
   *) echo 'unsupported architecture' >&2; exit 1 ;;
 esac
-curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch" -o "$root/bin/kind"
-curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch.sha256sum" -o "$root/kind.sha256"
+# fetch <url> <file> downloads url, trying again after any failure: curl's
+# --retry alone leaves an HTTP 618 from github.com's releases, which failed
+# three boots, at the first try (#1052). A failure names its URL and code.
+fetch() {
+  curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -w '%{stderr}%{url_effective}: HTTP %{http_code}\n' "$1" -o "$2"
+}
+fetch "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch" "$root/bin/kind"
+fetch "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch.sha256sum" "$root/kind.sha256"
 echo "$(awk '{print $1}' "$root/kind.sha256")  $root/bin/kind" | sha256sum -c
-curl -fsSL --retry 3 "https://dl.k8s.io/release/v1.37.0/bin/linux/$arch/kubectl" -o "$root/bin/kubectl"
-curl -fsSL --retry 3 "https://dl.k8s.io/release/v1.37.0/bin/linux/$arch/kubectl.sha256" -o "$root/kubectl.sha256"
+fetch "https://dl.k8s.io/release/v1.37.0/bin/linux/$arch/kubectl" "$root/bin/kubectl"
+fetch "https://dl.k8s.io/release/v1.37.0/bin/linux/$arch/kubectl.sha256" "$root/kubectl.sha256"
 echo "$(<"$root/kubectl.sha256")  $root/bin/kubectl" | sha256sum -c
-curl -fsSL --retry 3 "https://github.com/etcd-io/etcd/releases/download/v3.7.2/etcd-v3.7.2-linux-$arch.tar.gz" -o "$root/etcd.tgz"
-curl -fsSL --retry 3 https://github.com/etcd-io/etcd/releases/download/v3.7.2/SHA256SUMS -o "$root/etcd.sha256"
+fetch "https://github.com/etcd-io/etcd/releases/download/v3.7.2/etcd-v3.7.2-linux-$arch.tar.gz" "$root/etcd.tgz"
+fetch https://github.com/etcd-io/etcd/releases/download/v3.7.2/SHA256SUMS "$root/etcd.sha256"
 expected=$(awk -v file="etcd-v3.7.2-linux-$arch.tar.gz" '$2==file {print $1}' "$root/etcd.sha256")
 test -n "$expected"
 echo "$expected  $root/etcd.tgz" | sha256sum -c

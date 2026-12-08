@@ -343,12 +343,12 @@ func TestSideCallRequestsCountInTheClientsShare(t *testing.T) {
 // (#912): once the client holds past its share, a progress waits, one for
 // any number asked, and goes out once the client reads. Main held every
 // one, 22 bytes and an entry of 56 in held's backing array, which no
-// counter saw: one input turn's 250,000 requests at 83 MiB held 5.9 MB of
+// counter saw: one input turn's 250,000 requests at 85 MiB held 5.9 MB of
 // the client pool's 5.4 MB, and 16 MB more of backing array.
 func TestWatchProgressWithTheWindowsShutStaysWithinTheClientPool(t *testing.T) {
 	c, s, _, _ := replyRoomClient(t)
 	n := c.node
-	n.sizes = sizeFor(83 << 20)
+	n.sizes = sizeFor(85 << 20)
 	n.connOut = n.sizes.connOut(1)
 	n.clients = 1
 	s.kind = kWatch
@@ -394,7 +394,7 @@ func watchOn(c *client, s *stream, id int64) {
 func TestAStalledWatchStreamHoldsUpNoOtherStreamsProgress(t *testing.T) {
 	c, a, _, _ := replyRoomClient(t)
 	n := c.node
-	n.sizes = sizeFor(83 << 20)
+	n.sizes = sizeFor(85 << 20)
 	n.connOut = n.sizes.connOut(1)
 	n.progressEvery, n.now = time.Second, time.Now()
 	watchOn(c, a, 1)

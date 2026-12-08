@@ -15,6 +15,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,8 @@ type OS struct {
 	// uncached, if set, says that a PreadNoWait finds its bytes out of
 	// the page cache, which the simulator does not have otherwise.
 	uncached atomic.Pointer[func() bool]
+	// onPread, if set, is told of each Pread (SetOnPread).
+	onPread atomic.Pointer[func(root, name string, off int64, n int)]
 }
 
 // SetUncached makes f say which PreadNoWait calls find their bytes out
@@ -70,6 +73,17 @@ func (o *OS) SetUncached(f func() bool) {
 	o.uncached.Store(&f)
 }
 
+// SetOnPread has f told of each Pread, the reads that wait for the disk:
+// the root of the node that reads, the file's name on its disk and the
+// place, and the bytes it read; nil, none.
+func (o *OS) SetOnPread(f func(root, name string, off int64, n int)) {
+	if f == nil {
+		o.onPread.Store(nil)
+		return
+	}
+	o.onPread.Store(&f)
+}
+
 // New returns an empty table.
 func New() *OS { return &OS{next: 3, fds: map[int]entry{}} }
 
@@ -78,6 +92,11 @@ type entry interface{ close() error }
 func (o *OS) add(e entry) int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.addLocked(e)
+}
+
+// addLocked is add with o.mu held.
+func (o *OS) addLocked(e entry) int {
 	fd := o.next
 	o.next++
 	o.fds[fd] = e
@@ -101,6 +120,65 @@ type Node struct {
 	root string
 	disk wal.FS
 	net  Net
+	// opened are the descriptors this start opened, some closed since,
+	// which Exited lets go of; at prune, those closed go (add).
+	opened []int
+	prune  int
+}
+
+// add is OS.add, which also keeps fd as one of n's (Exited).
+func (n *Node) add(e entry) int {
+	o := n.OS
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(n.opened) >= max(n.prune, 64) {
+		n.opened = slices.DeleteFunc(n.opened, func(fd int) bool {
+			_, ok := o.fds[fd]
+			return !ok
+		})
+		n.prune = 2 * len(n.opened)
+	}
+	fd := o.addLocked(e)
+	n.opened = append(n.opened, fd)
+	return fd
+}
+
+// Exited is the end of n's start, which opens nothing again: each
+// descriptor it left open holds nothing from then on, as the system
+// closes a process's files when it ends (#813). The table kept them for
+// good, and with them each file's handle, its writes not synced yet and,
+// through the disk, the run the node ran in: a cold restart's node,
+// stopped while it took a snapshot of 160 MB, kept that snapshot's
+// writes to the process's end, and so did each crash of a run's node,
+// for the files it had open. Each such descriptor's entry is replaced in
+// place, nothing closed and no key deleted: a close is a call to the
+// disk, and under gosim a map's new key draws from the run's random
+// stream, the number of which a delete would change.
+func (n *Node) Exited() {
+	o := n.OS
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, fd := range n.opened {
+		if _, ok := o.fds[fd]; ok {
+			o.fds[fd] = exited{}
+		}
+	}
+	n.opened, n.prune = nil, 0
+}
+
+// exited is a descriptor its start left open when it ended (Exited).
+type exited struct{}
+
+func (exited) close() error { return nil }
+
+// Eventfd is OS.Eventfd, kept as one of n's (Exited).
+func (n *Node) Eventfd(nonblock bool) (int, error) {
+	return n.add(&eventfd{nonblock: nonblock}), nil
+}
+
+// EpollCreate is OS.EpollCreate, kept as one of n's (Exited).
+func (n *Node) EpollCreate() (int, error) {
+	return n.add(&epoll{o: n.OS, regs: map[int]reg{}, wake: make(chan struct{}, 1)}), nil
 }
 
 var _ wl.Sys = (*Node)(nil)
@@ -150,6 +228,7 @@ func (e noSpace) Is(target error) bool { return target == unix.ENOSPC }
 // file is an open file of a node's disk.
 type file struct {
 	n      *Node
+	name   string // on the disk (Node.name)
 	h      wal.File
 	pos    int64
 	direct bool // each write is durable when it returns
@@ -194,7 +273,7 @@ func (n *Node) Open(path string, flags int, _ uint32) (int, error) {
 	if err != nil {
 		return -1, sysErr(err)
 	}
-	return n.add(&file{n: n, h: h}), nil
+	return n.add(&file{n: n, h: h, name: name}), nil
 }
 
 func (n *Node) OpenDirect(path string) (int, error) {
@@ -348,6 +427,22 @@ func (o *OS) Pread(fd int, p []byte, off int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	k, err := f.readAt(p, off)
+	if count := o.onPread.Load(); count != nil {
+		(*count)(f.n.root, f.name, off, k)
+	}
+	return k, err
+}
+
+func (o *OS) pread(fd int, p []byte, off int64) (int, error) {
+	f, err := o.file(fd)
+	if err != nil {
+		return 0, err
+	}
+	return f.readAt(p, off)
+}
+
+func (f *file) readAt(p []byte, off int64) (int, error) {
 	k, err := f.h.ReadAt(p, off)
 	if errors.Is(err, io.EOF) {
 		err = nil
@@ -361,7 +456,7 @@ func (o *OS) PreadNoWait(fd int, p []byte, off int64) (int, error) {
 	if f := o.uncached.Load(); f != nil && (*f)() {
 		return 0, unix.EAGAIN
 	}
-	return o.Pread(fd, p, off)
+	return o.pread(fd, p, off)
 }
 
 func (o *OS) Pwrite(fd int, p []byte, off int64) (int, error) {

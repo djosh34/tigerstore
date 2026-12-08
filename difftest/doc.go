@@ -11,6 +11,8 @@
 // lists for it. testdata/etcd-v3.7.2.json holds etcd v3.7.2's answers to
 // TestBoundaries, and testdata/etcd-v3.7.2-<name>.json those to the other
 // tests. The tests compare the endpoint's answers with them, step by step.
+// TestWatchGrouping records nothing: its writes are concurrent, so it
+// checks a rule etcd keeps as the responses come, on each server alike.
 // `scripts/difftest.sh etcd record` writes the files again and refuses an
 // endpoint that is not etcd 3.7.2.
 //

@@ -87,10 +87,13 @@ go test -count=1 -run '^$' ./pkg/storage/etcd3/... ./pkg/storage/testing
 # https://github.com/djosh34/tigerstore/issues/802): after each step of its
 # fake clock it gives the compactor 100 ms of wall time
 # (waitForClockWaiters) for a cycle of two writes through Raft on three
-# nodes. Kubernetes' own test server runs etcd with --unsafe-no-fsync;
-# tigerstore takes that flag and ignores it (#1108), so the runner's
-# shared disk made the nodes' fsyncs miss the 100 ms. Running alone also
-# keeps the other packages' clusters off its CPUs. Every other test runs
+# nodes. Kubernetes' own test server runs etcd with --unsafe-no-fsync,
+# which tigerstore ignored when the test was split off (#1108): the
+# runner's shared disk made the nodes' fsyncs miss the 100 ms. It honours
+# the flag since #1113, so the nodes sync nothing. The split stays
+# (#1114): on the tmpfs the nodes' writes wait for no disk at all, and
+# running alone keeps the other packages' clusters off its CPUs; the test
+# was not measured on the disk with the flag honoured. Every other test runs
 # as before, its data on the disk; -skip prints no --- SKIP, so #48's
 # check below covers both runs. There is no fallback: with /dev/shm
 # missing, not a tmpfs, or short of room for a cluster's three 64 MiB
@@ -122,6 +125,12 @@ else
 	phase "running the tests, all but TestCompact: ${run[*]}"
 	"${run[@]}" | tee "$work/test-$version.log"
 	shmFree=$(df --output=avail -B1 "$shm" | tail -1 | tr -d ' ')
+	# A df that gives no number fails here: inside the if below, [ fails
+	# on one with status 2, which reads as room enough (#1112).
+	if ! [[ $shmFree =~ ^[0-9]+$ ]]; then
+		echo "$shm: df gave no number of bytes free: $shmFree (#802)" >&2
+		exit 1
+	fi
 	if [ "$shmFree" -lt "$shmNeed" ]; then
 		echo "$shm has $shmFree bytes free, TestCompact needs $shmNeed (#802)" >&2
 		exit 1

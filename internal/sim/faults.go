@@ -71,7 +71,7 @@ func (s *Sim) scheduleDiskFaults() {
 		s.every(f.DiskFullEvery, s.diskFull)
 	}
 	if f.Checkpoint {
-		s.at(s.cfg.Duration/2+s.rng.Int64N(s.cfg.Duration/2)+1, func() {
+		s.atRun(s.cfg.Duration/2+s.rng.Int64N(s.cfg.Duration/2)+1, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.takeCheckpoint()
@@ -102,7 +102,7 @@ func (s *Sim) scheduleDiskFaults() {
 		s.downFor = min(3*Second+s.rng.Int64N(2*Second), s.cfg.Duration/2)
 		// The follower is back 2 s before healing, so that its first
 		// fetch, which the stream faults damage, comes during the faults.
-		s.at(1+s.rng.Int64N(max(s.cfg.Duration-s.downFor-2*Second, 1)), func() {
+		s.atRun(1+s.rng.Int64N(max(s.cfg.Duration-s.downFor-2*Second, 1)), func() {
 			for !s.downFollower() && s.sleep(200*Millisecond) {
 			}
 		})
@@ -709,7 +709,9 @@ type coldDisks struct {
 	at     int64
 	erased int
 	disks  []*simfs.Disk
-	nodes  []*node
+	// bad marks the damaged disks, which the restart kept out.
+	bad   []bool
+	nodes []*node
 }
 
 // newCheckpoint copies every disk. The lock is held, so every disk is
@@ -740,7 +742,10 @@ func (s *Sim) takeCheckpoint() {
 
 // checkColdRestarts erases each node's disk in turn at every checkpoint
 // and at the end, and cold-starts the others alone; a cluster of one
-// voter cold-starts with no disk erased. Every entry applied
+// voter cold-starts with no disk erased. A damaged disk stays out
+// (mayBeDamaged), as does a member that never joined, and an erasure
+// whose healthy disks left are no quorum of the voters is not tried
+// (coldQuorum). Every entry applied
 // anywhere by the checkpoint is committed, so the others must apply at least
 // as far, and every entry and state they reach up to there must be the
 // one in the run's record. An acknowledged write was applied before it was
@@ -762,15 +767,7 @@ func (s *Sim) checkColdRestarts(res *Result) error {
 	}
 	for _, c := range all {
 		for _, erased := range erasures {
-			// A damaged disk cannot stand in for the erased one: the
-			// healthy disks left must hold a quorum of the voters.
-			healthy := 0
-			for i, bad := range c.bad {
-				if !bad && i != erased {
-					healthy++
-				}
-			}
-			if healthy < s.cfg.voters()/2+1 {
+			if !c.coldQuorum(erased, s.cfg.voters()) {
 				continue
 			}
 			if err := s.coldRestart(c, erased); err != nil {
@@ -780,6 +777,20 @@ func (s *Sim) checkColdRestarts(res *Result) error {
 		}
 	}
 	return nil
+}
+
+// coldQuorum reports whether the disks of c left once erased is erased
+// hold a quorum of voters that are healthy: a damaged disk cannot stand in
+// for the erased one, nor can a member that never joined (inactive, or
+// with no run on its disk), as the membership work's added one may be.
+func (c *checkpoint) coldQuorum(erased, voters int) bool {
+	healthy := 0
+	for i, bad := range c.bad {
+		if !bad && i != erased && c.started[i] && !c.inactive[i] {
+			healthy++
+		}
+	}
+	return healthy >= voters/2+1
 }
 
 // coldWaitMax is the most a run's cold restarts wait in all for a node
@@ -1018,6 +1029,40 @@ func (s *Sim) holdsApplied(applied uint64) (bool, error) {
 	return false, nil
 }
 
+// endColdRestart shuts the cold restart r down and returns its error err,
+// with the error of a process of r's that never returned from Run. A
+// failure's report shows what the cold restart did and how it left its
+// nodes, and r's trace goes into the run's: after the shutdown, whose
+// lines naming the stuck nodes the copy left out when it came first
+// (#1061).
+func (s *Sim) endColdRestart(r *Sim, c *checkpoint, erased int, err error) error {
+	report := ""
+	if err != nil {
+		report = r.report()
+	}
+	if se := r.shutdown(); se != nil {
+		if report == "" {
+			report = r.report()
+		}
+		err = errors.Join(err, fmt.Errorf("the cold restart: %w", se))
+	}
+	if err == nil {
+		return nil
+	}
+	r.mu.Lock()
+	lines := slices.Clone(r.trace)
+	r.mu.Unlock()
+	s.mu.Lock()
+	for _, l := range lines {
+		s.tracef("cold restart: %s", l)
+	}
+	if s.cold == nil {
+		s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, bad: c.bad, nodes: r.nodes}
+	}
+	s.mu.Unlock()
+	return fmt.Errorf("%w\nthe nodes of the cold restart:\n%s", err, report)
+}
+
 // coldRestart starts the nodes whose disks were not erased, with no
 // clients and no faults, until they have applied everything they hold.
 // Every entry and state they reach up to the index applied at the
@@ -1034,30 +1079,7 @@ func (s *Sim) coldRestart(c *checkpoint, erased int) (err error) {
 	// A synthetic image's members keep their IDs (startWL), and its
 	// record starts after its snapshot (entryLog.from).
 	r.synth, r.log.from = s.synth, s.log.from
-	defer func() {
-		// A cold restart's process that never returned fails it.
-		if se := r.shutdown(); se != nil {
-			err = errors.Join(err, fmt.Errorf("the cold restart: %w", se))
-		}
-	}()
-	defer func() {
-		if err != nil {
-			// The failure's report shows what the cold restart did, and
-			// how it left its nodes.
-			err = fmt.Errorf("%w\nthe nodes of the cold restart:\n%s", err, r.report())
-			r.mu.Lock()
-			lines := slices.Clone(r.trace)
-			r.mu.Unlock()
-			s.mu.Lock()
-			for _, l := range lines {
-				s.tracef("cold restart: %s", l)
-			}
-			if s.cold == nil {
-				s.cold = &coldDisks{at: c.at, erased: erased, disks: c.disks, nodes: r.nodes}
-			}
-			s.mu.Unlock()
-		}
-	}()
+	defer func() { err = s.endColdRestart(r, c, erased, err) }()
 	r.healed, r.votes = true, true
 	r.base, r.baseUpTo = s.log, c.applied
 	for i, d := range c.disks {
@@ -1344,7 +1366,9 @@ type diskLog struct {
 // logOn reads the log n's disk holds durably, as its next start would
 // find it. The nodes are frozen.
 func (s *Sim) logOn(n *node) (diskLog, error) {
-	l, err := wl.ReadLog(s.os.NewNode(wlDataDir, n.disk.Durable(), nil), wlDataDir)
+	sys := s.os.NewNode(wlDataDir, n.disk.Durable(), nil)
+	l, err := wl.ReadLog(sys, wlDataDir)
+	sys.Exited()
 	if err != nil {
 		return diskLog{}, err
 	}

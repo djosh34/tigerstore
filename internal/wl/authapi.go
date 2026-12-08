@@ -136,18 +136,12 @@ func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 	// etcd checks no token of an Authenticate (v3_server.go's
 	// AuthInfoFromCtx is skipped for it): a client whose token went, or
 	// names an entry not applied, gets a new one.
-	var ai authInfo
-	ok := false
+	r := &etcdpb.InternalRaftRequest{}
 	if s.kind != kAuthenticate {
-		var err error
-		if ai, ok, err = n.identify(c, s); err != nil {
+		if err := n.setAuthHeader(r, c, s); err != nil {
 			n.reject(c, s, err)
 			return nil
 		}
-	}
-	r := &etcdpb.InternalRaftRequest{}
-	if ok {
-		r.Header = &etcdpb.RequestHeader{Username: ai.user, AuthRevision: ai.revision}
 	}
 	m.set(r, req)
 	h := mkHandle(c, s.id)
@@ -167,6 +161,20 @@ func (n *node) authRequest(c *client, s *stream, msg []byte) error {
 		}
 	}
 	return n.proposeAuth(h, r)
+}
+
+// setAuthHeader gives r the header etcd proposes it with: the caller of
+// stream s as identify knows it now, or none.
+func (n *node) setAuthHeader(r *etcdpb.InternalRaftRequest, c *client, s *stream) error {
+	ai, ok, err := n.identify(c, s)
+	if err != nil {
+		return err
+	}
+	r.Header = nil
+	if ok {
+		r.Header = &etcdpb.RequestHeader{Username: ai.user, AuthRevision: ai.revision}
+	}
+	return nil
 }
 
 // proposeAuth puts an auth request into the turn's batch, or refuses one
@@ -191,7 +199,9 @@ func (n *node) proposeAuth(h handle, r *etcdpb.InternalRaftRequest) error {
 }
 
 // hashThenPropose hashes password off the loop, puts the hash in r with
-// set, and proposes r.
+// set, and proposes r. As etcd, which hashes before it builds the header,
+// it takes the caller's identity as of the proposal: the auth revision
+// may have grown a byte while the hash ran (#1089).
 func (n *node) hashThenPropose(h handle, r *etcdpb.InternalRaftRequest, password string, set func(hash string)) {
 	cost := n.bcryptCost
 	n.offLoop(func() func() {
@@ -202,6 +212,12 @@ func (n *node) hashThenPropose(h handle, r *etcdpb.InternalRaftRequest, password
 				return
 			}
 			set(base64.StdEncoding.EncodeToString(hash))
+			if c, s := n.clientOf(h); c != nil {
+				if err := n.setAuthHeader(r, c, s); err != nil {
+					n.reject(c, s, err)
+					return
+				}
+			}
 			if err := n.proposeAuth(h, r); err != nil {
 				n.replyErrorH(h, codeInternal, err.Error())
 			}
