@@ -939,22 +939,22 @@ func segment(name string) bool {
 // merged builds, for node i, the log the checkers read: the node's own
 // files as kept in dir/data, with its checkpoints, and from its log
 // archive (logArchive) the segments below its oldest one, which its ring
-// let go of (#948).
-func merged(dir string, i int) (string, error) {
+// let go of (#948). It returns how many segments came from the archive.
+func merged(dir string, i int) (string, int, error) {
 	data := filepath.Join(dir, "data", fmt.Sprintf("node%d", i+1))
 	own := filepath.Join(data, "wal")
 	arch := logArchive(dir, i)
 	to := filepath.Join(dir, "wal-merged", fmt.Sprintf("node%d", i+1), "wal")
 	if err := os.MkdirAll(to, 0o755); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	// The newest checkpoint's pointer gives the commit index it kept.
 	if err := os.CopyFS(filepath.Join(filepath.Dir(to), "ckpt"), os.DirFS(filepath.Join(data, "ckpt"))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", 0, err
 	}
 	ents, err := os.ReadDir(own)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	oldest := ""
 	copyFile := func(from, name string) error {
@@ -972,21 +972,23 @@ func merged(dir string, i int) (string, error) {
 			oldest = e.Name()
 		}
 		if err := copyFile(own, e.Name()); err != nil {
-			return "", err
+			return "", 0, err
 		}
 	}
 	archived, err := os.ReadDir(arch)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", 0, err
 	}
+	fromArchive := 0
 	for _, e := range archived {
 		if segment(e.Name()) && oldest != "" && e.Name() < oldest {
 			if err := copyFile(arch, e.Name()); err != nil {
-				return "", err
+				return "", 0, err
 			}
+			fromArchive++
 		}
 	}
-	return filepath.Dir(to), nil
+	return filepath.Dir(to), fromArchive, nil
 }
 
 // mayHaveApplied reports whether a failed member change may still apply.

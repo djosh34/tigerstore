@@ -273,8 +273,10 @@ func run(c config, dir string) (err error) {
 	if e != nil {
 		fail("keep data", e.keep(dir))
 		for i := range dirs {
-			d, me := merged(dir, i)
+			d, archived, me := merged(dir, i)
 			fail("merge the archived log", me)
+			// The run's proof that the checkers read a cut log (#948).
+			logf("node%d: its log is read with %d segments its ring let go of, from its archive", i+1, archived)
 			dirs[i] = d
 		}
 	}

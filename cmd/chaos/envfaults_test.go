@@ -94,9 +94,12 @@ func TestMergedKeepsACutWlLog(t *testing.T) {
 	} {
 		write(filepath.Join(arch, name), body)
 	}
-	m, err := merged(dir, 0)
+	m, archived, err := merged(dir, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if archived != 3 {
+		t.Fatalf("merged counted %d segments from the archive, want the 3 below the node's oldest", archived)
 	}
 	want := map[string]string{
 		"wal/0000000000000000.seg": "arch 0", "wal/0000000000000001.seg": "arch 1", "wal/0000000000000002.seg": "arch 2",
