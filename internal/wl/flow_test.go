@@ -380,6 +380,51 @@ func TestWatchProgressWithTheWindowsShutStaysWithinTheClientPool(t *testing.T) {
 	}
 }
 
+// A watch stream's creates and cancels, with the client's windows shut,
+// keep what the client holds within the client pool (#931): each is
+// answered, and held; once the client holds past its share the stream is
+// reset, and what it held goes. Before, every answer was held: 300,000
+// pairs at 83 MiB held 49.7 MB against a client pool of 5.4 MB. A client
+// that reads is never reset.
+func TestWatchCreatesWithTheWindowsShutStayWithinTheClientPool(t *testing.T) {
+	create := appendBytesField(nil, 1, appendVarintField(appendBytesField(nil, 1, []byte("k")), 7, 9))
+	cancel := appendBytesField(nil, 2, appendVarintField(nil, 1, 9))
+	for _, reads := range []bool{false, true} {
+		c, s, _, _ := replyRoomClient(t)
+		n := c.node
+		n.sizes = sizeFor(85 << 20)
+		n.connOut = n.sizes.connOut(1)
+		n.clients = 1
+		s.kind = kWatch
+		if reads {
+			c.flow.conn, s.win = 1<<40, 1<<40
+		}
+		pairs := 0
+		for ; pairs < 300_000 && c.get(s.id) != nil; pairs++ {
+			if err := n.request(c, s, create); err != nil {
+				t.Fatal(err)
+			}
+			if c.get(s.id) == nil {
+				break
+			}
+			if err := n.request(c, s, cancel); err != nil {
+				t.Fatal(err)
+			}
+			if reads {
+				c.out, c.ow = c.out[:0], 0 // the client took it
+			}
+		}
+		used, ended := n.cpool+n.cout+idleConn, c.get(s.id) == nil
+		t.Logf("reads %v: after %d pairs the client holds %d of %d, %d entries held, stream ended %v", reads, pairs, used, n.sizes.clientPool, len(c.flow.held), ended)
+		switch {
+		case reads && ended:
+			t.Fatalf("a client that reads had its watch stream reset after %d pairs", pairs)
+		case !reads && (!ended || used > n.sizes.clientPool || len(c.flow.held) != 0 || len(n.w.ws) != 0 && n.w.ws[0].active):
+			t.Fatalf("with its windows shut, after %d pairs: stream ended %v, the client holds %d bytes of the client pool's %d, %d entries held", pairs, ended, used, n.sizes.clientPool, len(c.flow.held))
+		}
+	}
+}
+
 // watchOn opens watch id of stream s of client c, caught up.
 func watchOn(c *client, s *stream, id int64) {
 	s.kind, s.watch = kWatch, true

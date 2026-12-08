@@ -303,6 +303,20 @@ func (n *node) watchRequest(c *client, s *stream, msg []byte) error {
 	if err != nil {
 		return err
 	}
+	if (num == 1 || num == 2) && s.holds && c.holdsTooMuch() {
+		// A create or a cancel is answered, and its answer can be neither
+		// dropped nor merged, as a progress is (#912): with the client's
+		// windows shut each one was held, with no bound (#931). etcd
+		// stops reading such a stream; this node must go on reading the
+		// connection for its WINDOW_UPDATEs. So once the stream holds
+		// messages for want of window and its client holds past its
+		// share, the stream is reset, as one that a large response fails
+		// in is: its watches and what it held go, and clientv3 opens the
+		// stream again and resumes its watches, as after any stream
+		// error but a refusal.
+		n.abortBigWatch(c, s)
+		return nil
+	}
 	switch num {
 	case 1:
 		x := watcher{sock: c.idx, gen: c.gen, sid: s.id}
