@@ -1,6 +1,7 @@
 package wl
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -599,6 +600,57 @@ func TestACancelPastTheLimitReadsTheClusterFirst(t *testing.T) {
 			v = got.r.Version
 		}
 		t.Errorf("a CANCEL past the limit through node %x, which had not applied the leader's ENABLE: %v, version %q; want 3.6, as etcd answers after its read", held, got.err, v)
+	}
+}
+
+// TestAPutWithAGroupIsLoggedWithoutIt is #1094 at a node: etcd takes a
+// put with a group, an unknown field to it, and refuses one with a field
+// number 0. wl refused the first and took the second. The first is now
+// taken, and the log holds it without the group, which no release's
+// reader takes from the log (wireNorm); the second is refused as a
+// message that does not parse.
+func TestAPutWithAGroupIsLoggedWithoutIt(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	kv := etcdpb.NewKVClient(c.ActiveConnection())
+	put := &etcdpb.PutRequest{Key: []byte("/group"), Value: []byte("v")}
+	plain, err := proto.Marshal(put)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x0b, 0x0c}))
+	if _, err := kv.Put(ctx, put); err != nil {
+		t.Fatalf("a put with an empty group: %v; want it taken, as etcd takes it", err)
+	}
+	zero := &etcdpb.PutRequest{Key: []byte("/zero"), Value: []byte("v")}
+	zero.ProtoReflect().SetUnknown(protoreflect.RawFields([]byte{0x02, 0x00}))
+	if _, err := kv.Put(ctx, zero); status.Code(err) != codes.Internal {
+		t.Fatalf("a put with a field number 0: %v; want it refused as a message that does not parse, as etcd refuses it", err)
+	}
+	tc.stop(t)
+	lg, err := ReadLog(nil, tc.dataDir(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range lg.Entries {
+		b, err := ParseBatch(e.GetData())
+		if e.GetType() != raftpb.EntryNormal || err != nil {
+			continue
+		}
+		for _, op := range b.Ops {
+			if op.Kind == kPut && bytes.Contains(op.Req, []byte("/group")) {
+				found = true
+				if !bytes.Equal(op.Req, plain) {
+					t.Errorf("the log holds the put as % x; want % x, without its group", op.Req, plain)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the log holds no put of /group")
 	}
 }
 

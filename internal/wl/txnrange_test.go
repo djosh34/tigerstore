@@ -29,12 +29,13 @@ func (vLog) read(p []byte, _ int64) error {
 
 // txnRangeStore is a store of keys /a/000 on, each put at its own
 // revision with a value of size bytes of 'v' that lies in the log alone.
-func txnRangeStore(t *testing.T, budget int64, keys, size int) *node {
+// Its node's sizes are a 96 MiB budget's.
+func txnRangeStore(t *testing.T, keys, size int) *node {
 	t.Helper()
 	st, _ := newTestStore(t)
 	t.Cleanup(func() { _ = st.close() })
 	st.log = vLog{}
-	n := &node{st: st, sizes: sizeFor(budget)}
+	n := &node{st: st, sizes: sizeFor(96 << 20)}
 	n.connOut = n.sizes.connOut(1)
 	value := bytes.Repeat([]byte("v"), size)
 	for i := range keys {
@@ -60,7 +61,7 @@ func txnRangeStore(t *testing.T, budget int64, keys, size int) *node {
 // revision with nothing passing, it loads none.
 func TestATxnsRangeReadsOnlyTheValuesItReturns(t *testing.T) {
 	const keys = 384
-	n := txnRangeStore(t, 96<<20, keys, 1<<20)
+	n := txnRangeStore(t, keys, 1<<20)
 	st := n.st
 	cases := []struct {
 		name  string
@@ -126,7 +127,7 @@ func TestATxnsRangeSortedByValueIsSizedByWhatItReturns(t *testing.T) {
 // refused as a Range is, with no value read (#731's ruling); its writes
 // apply (TestTheRepliesBuiltAtOnceAreBounded).
 func TestATxnsRangeSortedByValuePastOnePieceIsRefused(t *testing.T) {
-	n := txnRangeStore(t, 96<<20, 4, 1<<20)
+	n := txnRangeStore(t, 4, 1<<20)
 	if n.oneShot() >= 4<<20 {
 		t.Fatalf("one piece is %d KiB: the candidates fit it, and the test shows nothing", n.oneShot()>>10)
 	}
@@ -302,7 +303,7 @@ func TestATxnsRangeOfManyKeysKeepsNoScratch(t *testing.T) {
 // area B, Astra's probe).
 func TestATxnOfManyRangesSortedByValueStaysWithinTheBudget(t *testing.T) {
 	const budget = 96 << 20
-	n := txnRangeStore(t, budget, 128, 1<<20)
+	n := txnRangeStore(t, 128, 1<<20)
 	n.st.setBudget(budget, 0)
 	req := &pb.TxnRequest{}
 	for i := range 128 {

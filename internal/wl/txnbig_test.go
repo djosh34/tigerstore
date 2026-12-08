@@ -8,7 +8,7 @@ import "testing"
 // room turned the refusal's message from the reply's size into the
 // sort's.
 func TestATxnsRangeStopsOnceItsReplyIsTooLarge(t *testing.T) {
-	n := txnRangeStore(t, 96<<20, 8, 16)
+	n := txnRangeStore(t, 8, 16)
 	scanned := 0
 	n.testTxnScanned = func() { scanned++ }
 	tr := txnRun{reply: true}
