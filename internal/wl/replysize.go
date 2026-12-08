@@ -58,7 +58,10 @@ func (n *node) recSize(r *rangeReq, id uint32, s *ckptState) int {
 // (B8); past one piece it is refused as a Range is. Kubernetes' Txns
 // range over one key, which is read as before.
 func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err error) {
-	if !t.reply {
+	// With no reply to build, or one already too large, it reads nothing:
+	// a later range then neither scans nor sorts for a reply that is
+	// refused, and the refusal keeps the first cause's message (#1135).
+	if !t.reply || t.big {
 		return 0, false, nil
 	}
 	st := n.st
@@ -120,9 +123,6 @@ func (n *node) txnRange(t *txnRun, r *rangeReq) (count int64, more bool, err err
 			}
 			return true
 		})
-		if t.big {
-			return 0, false, nil
-		}
 		if past {
 			t.big, t.byValue = true, true
 			return 0, false, nil
