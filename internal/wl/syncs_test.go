@@ -20,22 +20,63 @@ func (a walCounts) minus(b walCounts) walCounts {
 	return walCounts{a.all - b.all, a.marks - b.marks, a.stateOnly - b.stateOnly, a.skipped - b.skipped, a.flushes - b.flushes}
 }
 
-// walSyncs is node l's log counts.
-func walSyncs(t *testing.T, l *loop) walCounts {
-	t.Helper()
-	got := make(chan walCounts, 1)
+// nodeState is what one post to a node's loop shows: its log counts, its
+// term, applied and last index, how many of the test's members its list
+// has, whether it has an announcement to make (announces), and its log's
+// syncs owed: one in flight or deferred, appends pending or waiting for
+// the stage, a commit skipped and unsynced (skippedAt), and an idle mark
+// owed (markIdle). Its log is idle with none owed.
+type nodeState struct {
+	counts                                        walCounts
+	term, applied, last                           uint64
+	members, pending, waiting                     int
+	announcing, inflight, deferred, skipped, mark bool
+}
+
+func (s nodeState) idle() bool {
+	return !s.inflight && !s.deferred && s.pending == 0 && s.waiting == 0 && !s.skipped && !s.mark
+}
+
+func (s nodeState) String() string {
+	return fmt.Sprintf("term %d, applied %d, last %d, %d members, announcing %v; log idle %v: sync in flight %v, deferred %v, %d appends pending, %d waiting for the stage, a skipped commit unsynced %v, an idle mark owed %v",
+		s.term, s.applied, s.last, s.members, s.announcing, s.idle(), s.inflight, s.deferred, s.pending, s.waiting, s.skipped, s.mark)
+}
+
+// stateOf is node l's nodeState, of the members ids, if its loop answers
+// before deadline.
+func stateOf(l *loop, ids []uint64, deadline time.Time) (nodeState, bool) {
+	got := make(chan nodeState, 1)
 	l.post(func() error {
-		s := l.n.wal.stats
-		got <- walCounts{s.syncs, s.marks, s.stateOnly, s.skipped, s.flushes}
+		n, w := l.n, l.n.wal
+		st := nodeState{
+			counts:   walCounts{w.stats.syncs, w.stats.marks, w.stats.stateOnly, w.stats.skipped, w.stats.flushes},
+			term:     n.term,
+			applied:  n.applied,
+			last:     n.storage.lastIndex(),
+			pending:  len(w.pending),
+			waiting:  len(w.waiting),
+			inflight: w.inflight,
+			deferred: w.deferred,
+			skipped:  !w.skippedAt.IsZero(),
+			mark:     w.ring != nil && (w.claimed < w.dataEnd || w.hole >= 0),
+		}
+		for _, id := range ids {
+			if n.memberAt(id) >= 0 {
+				st.members++
+			}
+		}
+		if i := n.memberAt(n.id); i >= 0 {
+			st.announcing = n.announces(&n.members[i])
+		}
+		got <- st
 		return nil
 	})
 	select {
-	case c := <-got:
-		return c
-	case <-time.After(5 * time.Second):
-		t.Fatal("a node's loop runs nothing posted to it in 5 s")
+	case st := <-got:
+		return st, true
+	case <-time.After(time.Until(deadline)):
+		return nodeState{}, false
 	}
-	return walCounts{}
 }
 
 // TestSyncsPerWrite counts each node's log syncs per write, as the
@@ -54,6 +95,24 @@ func walSyncs(t *testing.T, l *loop) walCounts {
 //
 // The idle mark is apart: it syncs once the log goes idle, off the path
 // of a write.
+//
+// A window counts only its writes and their syncs (#956). It starts and
+// ends with the cluster still: every member in every node's list, none
+// with an announcement to make, every node at the same term, its log
+// applied to the same last index, and idle. Each node's counts and indexes
+// are read in one post. In between, every node took as many entries as
+// writes, in one term.
+//
+// A member announces itself by entries of its own, one a second until
+// each applies. The test waited a second after the cluster formed: with
+// none, the first window took them in, three entries more than its
+// writes, and failed as #956's sightings did. On a loaded host, then,
+// they likely ran into that window. A window that starts within a commit's
+// hold, its commit held on a follower or skipped on the leader, counts
+// that commit's sync with no entry: #1139's sighting, by the counts. A
+// copy of an announcement proposed again, a second after the first, can
+// still be on its way to the leader once the first applied: a write
+// through each member before the first window comes after it.
 func TestSyncsPerWrite(t *testing.T) {
 	loopOf := watchLoops(t)
 	was := segSize
@@ -62,26 +121,53 @@ func TestSyncsPerWrite(t *testing.T) {
 	tc := newTestClusterWith(t, func(tc *testCluster) { tc.logRing = 16 * segSize })
 	c := tc.clientOf(t, tc.endpoints[:3]...)
 	ctx := context.Background()
-	measure := func(name string, writes int, do func(i int) time.Duration) {
-		time.Sleep(time.Second)
-		lead := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
-		var before [3]walCounts
-		for i := range 3 {
-			before[i] = walSyncs(t, loopOf(tc.ids[i]))
+	ids := tc.ids[:3]
+	// still reads every node once the cluster is still, as clientOf
+	// waits for a write, 30 s at most, its reads included.
+	still := func(name, at string) [3]nodeState {
+		var s [3]nodeState
+		deadline := time.Now().Add(30 * time.Second)
+		for ; ; time.Sleep(10 * time.Millisecond) {
+			ok := true
+			for i := range 3 {
+				st, answered := stateOf(loopOf(ids[i]), ids, deadline)
+				if !answered {
+					t.Fatalf("%s: node %d's loop answered no read at the window's %s in 30 s; the last reads: node 1: %v; node 2: %v; node 3: %v", name, i+1, at, s[0], s[1], s[2])
+				}
+				s[i] = st
+				ok = ok && st.members == 3 && !st.announcing && st.idle() && st.applied == st.last &&
+					st.term == s[0].term && st.last == s[0].last
+			}
+			if ok {
+				return s
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the cluster is not still at the window's %s in 30 s: node 1: %v; node 2: %v; node 3: %v", name, at, s[0], s[1], s[2])
+			}
 		}
+	}
+	measure := func(name string, writes int, do func(i int) time.Duration) {
+		before := still(name, "start")
+		lead := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c))
 		var worst, total time.Duration
 		for i := range writes {
 			d := do(i)
 			total += d
 			worst = max(worst, d)
 		}
-		time.Sleep(time.Second)
+		after := still(name, "end")
 		if l := slices.Index(tc.endpoints[:3], tc.leaderEndpoint(t, c)); l != lead {
 			t.Fatalf("%s: the leader moved from node %d to node %d", name, lead+1, l+1)
 		}
 		w := uint64(writes)
 		for i := range 3 {
-			d := walSyncs(t, loopOf(tc.ids[i])).minus(before[i])
+			if after[i].term != before[i].term {
+				t.Errorf("%s, node %d: the term went from %d to %d in the window: an election's entry and votes are not the writes'", name, i+1, before[i].term, after[i].term)
+			}
+			if after[i].last != before[i].last+w {
+				t.Errorf("%s, node %d: the window took the entries from %d to %d for %d writes: its syncs are not the writes' alone", name, i+1, before[i].last, after[i].last, w)
+			}
+			d := after[i].counts.minus(before[i].counts)
 			role := "follower"
 			if i == lead {
 				role = "leader"
@@ -119,6 +205,13 @@ func TestSyncsPerWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		return time.Since(start)
+	}
+	// A write through each member, acked, comes after any announcement it
+	// proposed before: none is left on its way into the first window.
+	for i, ep := range tc.endpoints[:3] {
+		if _, err := tc.clientOf(t, ep).Put(ctx, fmt.Sprintf("/fence/%d", i), "v"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	measure("puts 150 ms apart", 10, func(i int) time.Duration {
 		d := put(fmt.Sprintf("/sparse/%d", i))
