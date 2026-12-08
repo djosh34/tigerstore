@@ -157,3 +157,15 @@ func TestVersionsAtMatchesSearch(t *testing.T) {
 		}
 	}
 }
+
+// With no op returned before t, boundAt is the revision the history
+// starts from, its start's, not 1 (#772): weaker before, not wrong.
+func TestBoundAtStartsAtTheStart(t *testing.T) {
+	r := &revisionOrder{first: 10}
+	if got := r.boundAt(5); got != 10 {
+		t.Fatalf("boundAt with no op returned is %d, want the start's revision 10", got)
+	}
+	if got := (&revisionOrder{}).boundAt(5); got != 1 {
+		t.Fatalf("boundAt with no start is %d, want 1", got)
+	}
+}
