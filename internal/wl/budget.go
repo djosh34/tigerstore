@@ -159,9 +159,9 @@ func startFollowers(members int, join bool) int {
 // count: it is refused only where the cluster already passed the
 // budget. Two adds asked of two nodes at once, or an add asked of a node
 // whose budget is larger than another member's, are not caught here:
-// every member is meant to run with the same budget, and one that does
-// not keep the cluster says so as it applies the add
-// (node.applyConfChange).
+// every member must run with the same budget (README, #1056): one that
+// does not keep the cluster says so as it applies the add
+// (node.applyConfChange), and nothing then holds it within its budget.
 func (n *node) budgetKeeps(members int) error {
 	if n.st.budget <= 0 || n.st.budget >= leastBudget(members-1) {
 		return nil
