@@ -1,3 +1,5 @@
+//go:build !(sim || simio)
+
 package wl
 
 import (

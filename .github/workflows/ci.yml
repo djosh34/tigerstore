@@ -51,6 +51,10 @@ jobs:
         with:
           version: v2.14.0
           args: --build-tags difftest,planted
+      # wl's tests build under the simulator's tags too, whose files are
+      # its own descriptors: a test that hands wl a file the OS opened goes
+      # in a file of its own, tagged !(sim || simio) (#1131).
+      - run: go vet -tags sim ./internal/wl && go vet -tags simio ./internal/wl
       # The Codex Cloud campaign script's planner and report parser.
       - run: node --test scripts/codex-campaign.test.mjs
 
