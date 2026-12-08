@@ -400,21 +400,39 @@ func TestTheMemberListAnswerHoldsNoAuthStore(t *testing.T) {
 }
 
 // TestTheStrictRemoveCheckCountsAsEtcds checks readyToRemove against
-// etcd's IsReadyToRemoveVotingMember: the voters started besides the one
-// removed must make a quorum of those left. A member this node has not
-// applied yet leaves every voter it knows, as etcd counts an ID it does not
-// know (#974's review). Of 4 voters 2 started: a known voter's removal
-// leaves 3, a quorum of 2; an unknown member's leaves 4, a quorum of 3.
+// etcd's mayRemoveMember. The voters started, those with a name, besides
+// the one removed must make a quorum of those left
+// (IsReadyToRemoveVotingMember); a member this node has not applied yet
+// leaves every voter it knows (#974's review). Connectivity is checked
+// apart, and not for a member the node does not reach (#1069).
 func TestTheStrictRemoveCheckCountsAsEtcds(t *testing.T) {
 	n := gateNode(t)
 	n.members = append(n.members, member{id: 4})
 	n.members[0].name, n.members[1].name = "node1", "node2"
 	n.peersOut = map[uint64]*peerOut{2: {}}
+	// Of 4 voters 2 are named: a known voter's removal leaves 3, a quorum
+	// of 2; an unknown member's leaves 4, a quorum of 3.
 	if err := n.readyToRemove(3); err != nil {
 		t.Errorf("removing voter 3 with voters 1 and 2 started: %v", err)
 	}
 	if err := n.readyToRemove(99); !errors.Is(err, errNotEnoughStarted) {
 		t.Errorf("removing member 99, which the node has not applied, with 2 of 4 voters started: %v, want %v", err, errNotEnoughStarted)
+	}
+	// #1069: every voter named, a link to voter 2 alone. An unknown
+	// member's removal is proposed, as is that of voter 3, which the node
+	// does not reach; before, both were "not enough started". Removing
+	// voter 2, the one it reaches, would leave it alone of 4: unhealthy.
+	n.members[2].name, n.members[3].name = "node3", "node4"
+	for _, id := range []uint64{99, 3} {
+		if err := n.readyToRemove(id); err != nil {
+			t.Errorf("removing member %d with 4 voters named and a link to one: %v, want it proposed", id, err)
+		}
+	}
+	if err := n.readyToRemove(2); !errors.Is(err, errUnhealthy) {
+		t.Errorf("removing voter 2, the only one the node reaches: %v, want %v", err, errUnhealthy)
+	}
+	if err := n.readyToAddVoter(); !errors.Is(err, errUnhealthy) {
+		t.Errorf("adding a voter with a link to 1 of 3 other voters: %v, want %v", err, errUnhealthy)
 	}
 }
 

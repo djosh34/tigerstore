@@ -222,13 +222,13 @@ func TestAClusterRunsOnTheSeam(t *testing.T) {
 // catch-up needs more of them than the loop keeps (fetchedMax, a
 // thirty-second of the budget), with a page cache that never holds them,
 // as one under pressure: here 300 values of history, 9.4 MiB, past the
-// 5 MiB a budget of 161 MiB keeps, the least three nodes start with
+// 5 MiB a budget of 164 MiB keeps, the least three nodes start with
 // (#760, raised by #1036's line). Trimmed before the watch caught up, the
 // values it needed went, it fetched them again, and the trim took them
 // again, turn after turn, for good (#689's area-3 review).
 func TestAWatchCatchesUpWithAPageCacheThatHoldsNothing(t *testing.T) {
 	c := newSimCluster(t)
-	c.budget = 161 << 20
+	c.budget = 164 << 20
 	for i := range 3 {
 		c.start(t, i)
 	}

@@ -87,6 +87,12 @@ func (n *node) sendSnapshot(m *pb.Message) {
 		return
 	}
 	n.stats.snapsSent++
+	if !snapKeepOff.Load() {
+		if n.snapSent == nil {
+			n.snapSent = map[uint64]time.Time{}
+		}
+		n.snapSent[m.GetTo()] = n.now
+	}
 	n.logf("sending the snapshot at index %d to %d", m.GetSnapshot().GetMetadata().GetIndex(), m.GetTo())
 	n.shell.sendSnapshot(m, f)
 }
@@ -127,7 +133,12 @@ func (n *node) snapWaits(path string) bool {
 // installSnapshot makes the node's state the snapshot's: the received
 // checkpoint becomes the newest, the store is loaded from it, and Raft's
 // storage and the log start after it.
+//
+// It runs on the loop, which answers nothing until it ends: the node
+// stalls for about 1.1-1.25 µs a key, plus the file's read (#811). Its
+// log line gives the keys, the bytes and how long the loop was held.
 func (n *node) installSnapshot(sn *pb.Snapshot) error {
+	start := time.Now()
 	meta := sn.GetMetadata()
 	n.simInstalling(meta.GetIndex())
 	path := string(sn.GetData())
@@ -154,6 +165,8 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 		// held two stores' tables, past the budget on a large store
 		// (#719). A load that fails stops the node, which starts again
 		// from its data dir: CURRENT still names the checkpoint before.
+		// The held replies of applied writes take their records first.
+		n.ownHeld(old)
 		if err := old.close(); err != nil {
 			_ = f.Close()
 			return err
@@ -238,7 +251,7 @@ func (n *node) installSnapshot(sn *pb.Snapshot) error {
 	// to wake it. It must now release the store the install replaced.
 	n.roomFreed = true
 	n.stats.snapsInstalled++
-	n.logf("installed a snapshot at index %d, revision %d, %d keys", meta.GetIndex(), st.rev, st.nkeys)
+	n.logf("installed a snapshot at index %d, revision %d: %d keys, %d bytes, the loop held for %v", meta.GetIndex(), st.rev, st.nkeys, m.size, time.Since(start).Round(time.Millisecond))
 	n.simInstallDone(meta.GetIndex())
 	return nil
 }

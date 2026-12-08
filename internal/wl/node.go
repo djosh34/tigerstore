@@ -175,7 +175,11 @@ type node struct {
 	// the ranges whose replies wait for room in it, served again once
 	// roomFreed (reserve.go).
 	reserved int64
-	roomWait []roomRead
+	// heldOwned is what the held replies' own records take (ownHeld):
+	// bytes read out of a store an install closed, at most a reserve's
+	// worth in all.
+	heldOwned int64
+	roomWait  []roomRead
 	// roomClients are local wakes: their own output changed without
 	// returning any shared reserve room. roomFreed still wakes all.
 	roomClients []*client
@@ -271,6 +275,10 @@ type node struct {
 	ckptDir string
 	// recvSnap is a snapshot received and not installed yet.
 	recvSnap string
+	// snapSent are the followers this leader sent a snapshot whose
+	// entries after it it keeps (snapKeep), with when each was last seen
+	// active.
+	snapSent map[uint64]time.Time
 	// shell does what takes other goroutines: waking the loop, and
 	// sending a snapshot to a follower.
 	shell shell
@@ -387,11 +395,11 @@ type node struct {
 	nudgedAt   uint64
 	nudgedWhen time.Time
 	// appendPledged is the log bytes of the appends this follower took
-	// that Raft has not handed to the log yet, and appendLast the last
-	// index they hold (followerDrops).
-	appendPledged  int64
-	appendLast     uint64
-	appendLastTerm uint64
+	// that Raft has not handed to the log yet, and appendTerms the terms
+	// of their entries, from index appendFrom on (followerDrops, taken).
+	appendPledged int64
+	appendFrom    uint64
+	appendTerms   []uint64
 	// sharePinned is Config.tablesShare, 0 for tablesShare's own.
 	sharePinned int64
 	// oldPeerWire makes the node act as a release before the refusal frame

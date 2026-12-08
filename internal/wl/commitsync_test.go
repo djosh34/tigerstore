@@ -131,7 +131,7 @@ func TestAHeldApplyKeepsItsEntriesWhenTheRingIsReused(t *testing.T) {
 	n.members = []member{{id: 1}, {id: 2}, {id: 3}}
 	n.st, _ = newTestStore(t)
 	t.Cleanup(func() { _ = n.st.close() })
-	want := []string{"entry one", "entry two"}
+	want := []string{emptyBatch(1), emptyBatch(2)}
 	var ents []*pb.Entry
 	for i, w := range want {
 		d, _ := put(n.rx, w)

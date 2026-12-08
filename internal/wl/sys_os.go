@@ -50,10 +50,6 @@ func newSysEnv(cfg *Config) (sysEnv, error) {
 // envOf is the system for sys, which the real binary leaves nil.
 func envOf(Sys) sysEnv { return sysEnv{} }
 
-// hooked reports whether the simulator's hooks watch the node: never in
-// this build, so the log gives back its stage (wal.shut, #1143).
-func (sysEnv) hooked() bool { return false }
-
 // RestoreSys is Restore of the snapshot of size bytes in snap, its files
 // written through sys, the simulator's seam: this build has none, so it
 // takes only a nil sys, and writes to the real system.
