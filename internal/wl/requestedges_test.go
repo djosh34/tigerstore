@@ -299,8 +299,10 @@ func TestADowngradeIsSizedAsEtcdProposesIt(t *testing.T) {
 	if r, err := cancels.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || !downgrading() {
 		t.Errorf("a CANCEL past the limit of %d, with a downgrade on: %v, version %q, downgrade on %v; want version 3.6, as etcd answers it, and the downgrade on", limit, err, version(r), downgrading())
 	}
-	if _, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || downgrading() {
-		t.Errorf("a CANCEL under the limit: %v, downgrade on %v; want it taken", err, downgrading())
+	// etcd answers the cluster version, which its monitor raises back only
+	// later: never an empty one (#1093).
+	if r, err := c.Downgrade(ctx, clientv3.DowngradeCancel, ""); err != nil || version(r) != "3.6" || downgrading() {
+		t.Errorf("a CANCEL under the limit: %v, version %q, downgrade on %v; want it taken and version 3.6, as etcd answers it", err, version(r), downgrading())
 	}
 }
 
