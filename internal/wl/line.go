@@ -68,7 +68,10 @@ func tablesLineOf(budget int64, followers int) int64 {
 		return 0
 	}
 	room := budget - sizeFor(budget).worst(budget, followers) - slabFloor(budget) - slabSlack(budget)
-	return max(room*1000/(1000+goPerTableMilli*5/4), 0)
+	// room*1000/per, by quotient and remainder: the product overflowed
+	// past a room of about 8 PiB, and the line came out 0 (#1104).
+	const per = 1000 + goPerTableMilli*5/4
+	return max(room/per*1000+room%per*1000/per, 0)
 }
 
 // lineFollowers is the followers this node's line counts its buffers for:

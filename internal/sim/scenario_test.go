@@ -166,9 +166,10 @@ func Scenario(seed uint64) Config {
 		cfg.LinkDelay = d
 		cfg.Faults.MaxDelay = max(cfg.Faults.MaxDelay, 2*d)
 	}
-	// The budgets start at the least a wl node keeps: below about 255
-	// MiB its buffers leave its store less than a quarter of the budget
-	// (TestTheBuffersFitTheBudget), and it takes the budget anyway (#760).
+	// The budgets start at 256 MiB, the generator's own lower bound, not
+	// the least a wl node starts on, which is 161 MiB for three members
+	// (#1105): below about 255 MiB a node's buffers leave its store less
+	// than a quarter of the budget (TestTheBuffersFitTheBudget).
 	if rng.IntN(2) == 0 {
 		cfg.MemoryBytes = logUniform(rng, 256<<20, 4<<30)
 	}
@@ -197,7 +198,48 @@ func Scenario(seed uint64) Config {
 		cfg.CertExpiresAt = cfg.Duration/4 + rng.Int64N(cfg.Duration/4)
 		cfg.CertRotateAt = cfg.CertExpiresAt + 3*Second + rng.Int64N(12*Second)
 	}
+	// Drawn last, so the draws before it, which tests pick seeds by (a
+	// seed that loses its quorum), stay as they were.
+	cfg.WLSegment = scenarioSegment(rng, segmentRing(cfg))
 	return cfg
+}
+
+// scenarioSegment draws the size of wl's log segments for a run whose ring
+// is ring bytes (#772): the simulator's default (simSegment) half the
+// time, the largest the ring allows, ringMinSegs of them filling it
+// (segmentChoices), a quarter, and one between, a quarter. A larger
+// segment gives fewer segments a ring: its cut frees room in bigger
+// steps, and the ring runs low sooner. A ring too small for a larger one
+// keeps the default.
+func scenarioSegment(rng *rand.Rand, ring int64) int64 {
+	c := segmentChoices(ring)
+	switch k := rng.IntN(4); {
+	case k < 2 || len(c) == 1:
+		return c[0]
+	case k == 2:
+		return c[1]
+	}
+	return c[2]
+}
+
+// segmentRing is the smallest ring a run of cfg formats: its nodes', and a
+// cold restart's, which takes no disk budget (wlRingFree). A segment too
+// large for it stopped the cold restart's nodes: "a log ring of 1048576
+// bytes holds fewer than 8 segments".
+func segmentRing(cfg Config) int64 { return min(ringOf(cfg), wlRingFree) }
+
+// segmentChoices are the segment sizes scenarioSegment draws for a ring:
+// simSegment, one between, and the largest that leaves ringMinSegs (8) of
+// them, each a multiple of the 4 KiB block wl takes. A ring with room for
+// none larger than simSegment has that one only.
+func segmentChoices(ring int64) []int64 {
+	const block, ringMinSegs = 4 << 10, 8
+	top := ring / ringMinSegs / block * block
+	if top <= simSegment {
+		return []int64{simSegment}
+	}
+	mid := (simSegment + top) / 2 / block * block
+	return []int64{simSegment, mid, top}
 }
 
 // scenarioRun is what a scenario's run tells the rules over a set: its
@@ -272,9 +314,9 @@ func (c Config) kind() string {
 
 // describe is one line of what a scenario drew.
 func (c Config) describe() string {
-	return fmt.Sprintf("%s on %d voters, %d clients (%d clientv3), %s of faults, crashes every %s, waves %v, link delays up to %s, memory budget %d, disk budget %d, catch-up %d entries, checkpoint chunks of %d keys, values of %d bytes",
+	return fmt.Sprintf("%s on %d voters, %d clients (%d clientv3), %s of faults, crashes every %s, waves %v, link delays up to %s, memory budget %d, disk budget %d, catch-up %d entries, checkpoint chunks of %d keys, values of %d bytes, log segments of %d KiB",
 		c.kind(), c.voters(), c.Clients+c.V3Clients, c.V3Clients, seconds(c.Duration), seconds(c.Faults.CrashEvery),
-		c.Waves, seconds(cmp.Or(c.LinkDelay, 2*Millisecond)), c.MemoryBytes, c.Faults.DiskBudget, cmp.Or(c.Catchup, wlCatchup), c.ckptChunkKeys, c.ValueBytes)
+		c.Waves, seconds(cmp.Or(c.LinkDelay, 2*Millisecond)), c.MemoryBytes, c.Faults.DiskBudget, cmp.Or(c.Catchup, wlCatchup), c.ckptChunkKeys, c.ValueBytes, cmp.Or(c.WLSegment, simSegment)>>10)
 }
 
 // TestScenarios runs $SIM_SEEDS fresh scenarios (Scenario) from $SIM_SEED

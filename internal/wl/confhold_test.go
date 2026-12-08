@@ -1,16 +1,56 @@
 package wl
 
 import (
+	"context"
 	"encoding/binary"
 	"testing"
 	"time"
 
+	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
 // confEntry is a membership change at index.
 func confEntry(index uint64) *pb.Entry {
 	return &pb.Entry{Index: new(index), Term: new(uint64(2)), Type: pb.EntryConfChange.Enum()}
+}
+
+// A change that comes while the node knows no leader, as in a start's
+// first moments, is held (#1091): Raft dropped it, and its client was
+// told it timed out. So is one that comes as Raft wins an election,
+// before the node's turn noted it (#1068): Raft put an empty entry in
+// its place. Once the node knows another leader, the change goes to it.
+func TestAChangeIsHeldByRaftsOwnRole(t *testing.T) {
+	n, _ := testNode(t)
+	n.rn = newTestRawNode(t) // a follower that knows no leader
+	if !n.confBlocked() {
+		t.Error("a change goes to a Raft that knows no leader, which drops it")
+	}
+	// Node 2's vote makes node 1 the leader of term 1; n.lead names no one
+	// until ready.
+	if err := n.rn.Campaign(); err != nil {
+		t.Fatal(err)
+	}
+	_ = n.rn.Ready() // its own vote, as it is persisted
+	for _, typ := range []pb.MessageType{pb.MsgPreVoteResp, pb.MsgVoteResp} {
+		for _, from := range []uint64{1, 2} {
+			_ = n.rn.Step(&pb.Message{Type: typ.Enum(), From: new(from), To: new(uint64(1)), Term: new(uint64(1))})
+		}
+		_ = n.rn.Ready()
+	}
+	if st := n.rn.BasicStatus(); st.RaftState != raft.StateLeader {
+		t.Fatalf("the test's Raft node is %v in term %d, want the leader", st.RaftState, st.GetTerm())
+	}
+	if !n.confBlocked() {
+		t.Error("a change goes to a Raft that won its term this turn, before the node appended that term's first entry")
+	}
+	n.rn = newTestRawNode(t)
+	if err := n.rn.Step(&pb.Message{Type: pb.MsgHeartbeat.Enum(), From: new(uint64(2)), To: new(uint64(1)), Term: new(uint64(1))}); err != nil {
+		t.Fatal(err)
+	}
+	if n.confBlocked() {
+		t.Error("a follower that knows its leader holds a change back")
+	}
 }
 
 // A leader that lost its lead, whose change at 100 a new leader then
@@ -82,11 +122,23 @@ func TestARetriedProposalOfAChangeIsHeld(t *testing.T) {
 func TestASingleVoterAddsItsSecond(t *testing.T) {
 	n, _ := testNode(t)
 	n.members = []member{{id: 1, name: "n1"}}
-	if err := n.readyForVoters(1); err != nil {
+	if err := n.readyToAddVoter(); err != nil {
 		t.Fatalf("a cluster of one voter may not add its second: %v", err)
 	}
 	n.members = append(n.members, member{id: 2, name: "n2"})
-	if err := n.readyForVoters(1); err == nil {
+	if err := n.readyToAddVoter(); err == nil {
 		t.Fatal("two voters, one of them not reached, may add a third")
+	}
+}
+
+// #1091 on a cluster: a one-node cluster's first call, a MemberAdd made
+// as the node starts, before it leads, is taken. It was answered
+// "request timed out" at once: Raft dropped the change.
+func TestAMemberAddInAStartsFirstMomentsIsTaken(t *testing.T) {
+	tc := newTestClusterOf(t, 1, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := tc.rawClient(t, tc.endpoints...).MemberAddAsLearner(ctx, []string{"https://127.0.0.1:1"}); err != nil {
+		t.Fatalf("a learner add as the cluster's first call: %v", err)
 	}
 }

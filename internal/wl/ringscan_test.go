@@ -263,7 +263,7 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 	segSize, maxStage = 1<<20, func() int64 { return 64 << 10 }
 	t.Cleanup(func() { segSize, maxStage = wasSeg, wasStage })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestAStartOfAnAlmostEmptyRingReadsOneOrTwoSegments(t *testing.T) {
 		}
 		before := readBytes(t)
 		n := 0
-		w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, run, func(*walRecord) error { n++; return nil })
+		w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, run, func(*walRecord) error { n++; return nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	})
 	dir := t.TempDir()
 	// This binary's start, run 1: it writes the marked file, from 0 on.
-	w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, stage, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestARingAnOlderBinaryWroteAfterThisBinarysStartIsReadToItsEnd(t *testing.T
 	bs[(a+recHead+30)/segSize][(a+recHead+30)%segSize] ^= 0xff
 	write(bs)
 	// Run 3, this binary's: the file is run 1's, not run 2's.
-	if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 3, nil); !errors.Is(err, ErrCorruptLog) {
+	if _, err := openWALRun(dir, stage, 8*segSize, 0, 0, 3, nil); !errors.Is(err, ErrCorruptLog) {
 		t.Fatalf("start 3, after an older binary's run 2: %v, want %v", err, ErrCorruptLog)
 	}
 }
@@ -460,7 +460,7 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 	// its end in the marked file. Its second reads from there within a
 	// stage. The log's end is its data's: the start reserves its first
 	// sync's mark past it (dataOff).
-	w, err = openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, 1, nil)
+	w, err = openWALRun(dir, stage, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestARingWrittenBeforeEverySyncHadItsMarkIsReadToItsEnd(t *testing.T) {
 		t.Fatalf("read within two stages, the log ends at %d, %v; want it cut at the damage, %d", end, err, a)
 	}
 	for _, run := range []uint64{2, 9} {
-		if _, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, run, nil); !errors.Is(err, ErrCorruptLog) {
+		if _, err := openWALRun(dir, stage, 8*segSize, 0, 0, run, nil); !errors.Is(err, ErrCorruptLog) {
 			t.Fatalf("start %d: %v, want %v", run, err, ErrCorruptLog)
 		}
 	}

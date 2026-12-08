@@ -23,6 +23,7 @@ flags=(-keys 10000)
 if [ "$wl" = list ]; then flags=(-keys 100000 -conns 2 -streams 16); fi
 trap 'cp "$dir"/n*.log "$out/" 2>/dev/null; "$here/cluster.sh" stop "$dir"' EXIT
 "$here/cluster.sh" start tigerstore "$bin" "$dir" "${layout[@]:1}"
+"$here/cluster.sh" ring "$dir"
 leader=$(cat "$dir/leader")
 taskset -c "${layout[0]}" "$bins/loadgen" -endpoints "$leader" \
 	-cacert "$certs/ca.pem" -cert "$certs/client.pem" -key "$certs/client-key.pem" \

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/djosh34/tigerstore/internal/planted"
@@ -13,11 +14,17 @@ import (
 // node that proposed it answers its clients. An error here is one the
 // node cannot go on from, such as a full store: the loop stops.
 
+// ErrNotABatch is a committed entry with data that is not a batch. Every
+// proposal with data is one (batch.go), so its bytes were damaged, and a
+// node that skipped it would serve a store without a committed write
+// (#1044).
+var ErrNotABatch = errors.New("wl: a committed entry's data is not a batch")
+
 // applyBatch applies one entry's batch; walOff is where its data lies in
 // the WAL.
 func (n *node) applyBatch(data []byte, index uint64, walOff int64) error {
 	if !isBatch(data) {
-		return nil
+		return fmt.Errorf("%w: index %d, %d bytes", ErrNotABatch, index, len(data))
 	}
 	if err := n.checkFormat(data[16]); err != nil {
 		return err
@@ -252,7 +259,8 @@ func (n *node) putKey(r *putReq, req []byte, voff, rev int64) ([]byte, error) {
 	// in memory costs nothing to hand on, and a key not live has none (nor
 	// a place in the tree yet, which wantsPrev looks up).
 	k := &st.keys[id]
-	wantPrev := r.prevKV || k.rec != 0 || k.create != 0 && n.w.wantsPrev(st, id, rev, false)
+	forWatches := !r.prevKV && k.rec == 0 && k.create != 0 && n.w.wantsPrev(st, id, rev, false)
+	wantPrev := r.prevKV || k.rec != 0 || forWatches
 	prev, err := st.put(id, value, r.lease, rev, vo, wantPrev)
 	if err != nil {
 		return nil, err
@@ -264,6 +272,9 @@ func (n *node) putKey(r *putReq, req []byte, voff, rev int64) ([]byte, error) {
 	wprev, err := n.watchPrev(id, rev, before, prev)
 	if err != nil {
 		return nil, err
+	}
+	if forWatches || before == rev && wprev != nil {
+		n.w.readForWatches(wprev)
 	}
 	n.w.record(st, id, false, rev, rec, wprev)
 	return prev, nil
@@ -331,7 +342,7 @@ func (n *node) deleteRange(r *delReq, rev int64, kvs [][]byte) ([][]byte, int64,
 			return nil
 		}
 		rev := n.plantedRev(rev)
-		before := st.keys[id].mod
+		before, held := st.keys[id].mod, st.keys[id].rec != 0
 		watched := n.w.wantsPrev(st, id, rev, true)
 		prev, live, err := st.del(id, rev, r.prevKV || watched)
 		if err != nil || !live {
@@ -342,6 +353,9 @@ func (n *node) deleteRange(r *delReq, rev int64, kvs [][]byte) ([][]byte, int64,
 		if watched {
 			if wprev, err = n.watchPrev(id, rev, before, prev); err != nil {
 				return err
+			}
+			if !r.prevKV && !held || before == rev {
+				n.w.readForWatches(wprev)
 			}
 		}
 		n.w.record(st, id, true, rev, nil, wprev)
@@ -445,6 +459,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	}
 	kvs, deleted, err := n.deleteRange(&r, rev, n.kvs[:0])
 	if err != nil {
+		n.putKVs(kvs)
 		return err
 	}
 	if deleted > 0 {
@@ -452,8 +467,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 	}
 	if tooLarge > 0 {
 		n.replyTooLarge(c, s, tooLarge)
-		clear(kvs)
-		n.kvs = kvs[:0]
+		n.putKVs(kvs)
 		return nil
 	}
 	if c != nil {
@@ -463,8 +477,7 @@ func (n *node) applyDel(req []byte, c *client, s *stream) error {
 			n.holdDel(c, s, deleted, kvs)
 		}
 	}
-	clear(kvs)
-	n.kvs = kvs[:0]
+	n.putKVs(kvs)
 	return nil
 }
 
@@ -613,6 +626,9 @@ type txnRun struct {
 	reply bool
 	size  int
 	big   bool
+	// sortRoom is the range sorted by value whose candidates passed what
+	// the node holds at once (shapeScratch): the reply is refused so.
+	sortRoom *rangeReq
 	// byValue is set when a range sorted by value passed one piece: the
 	// reply is refused as a Range's is (txnRange).
 	byValue bool
@@ -657,6 +673,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	t.path = path
 	r0, r1, err := n.runBranch(&t, ops, ok, 0)
 	if err != nil {
+		n.putKVs(t.kvs)
 		return err
 	}
 	if t.changed {
@@ -670,6 +687,8 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 		s.readonly = !t.wrote // for its request type, etcd's ReadonlyTxn
 	}
 	switch {
+	case c != nil && t.sortRoom != nil:
+		n.refuseSortRoom(c, s, t.sortRoom)
 	case c != nil && t.byValue:
 		n.refuseValueSort(c, s)
 	case c != nil && t.selFull:
@@ -679,8 +698,7 @@ func (n *node) applyTxn(req []byte, voff int64, c *client, s *stream) error {
 	case c != nil:
 		n.replyTxn(c, s, ok, t.res, r0, r1, t.kvs)
 	}
-	clear(t.kvs)
-	n.kvs = t.kvs[:0]
+	n.putKVs(t.kvs)
 	clear(t.res)
 	n.txnRes = t.res[:0]
 	return nil

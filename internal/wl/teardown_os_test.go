@@ -22,6 +22,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// mappedNode is a node of sys with a store and its three rings, as run
+// makes them, released at the test's end if they are still mapped.
+func mappedNode(t *testing.T, sys sysEnv) *node {
+	t.Helper()
+	st, err := newStoreFor(0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{sys: sys, st: st}
+	t.Cleanup(n.release)
+	sz := sizeFor(0)
+	for _, r := range []**ring{&n.ring, &n.rx, &n.side} {
+		if *r, err = newRing(sz.ring); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return n
+}
+
 // A stopped node gives back what it mapped and opened: its store, its
 // rings, its log's stage and its descriptors. Before, each node that ran
 // and stopped in a process left them all: three, some 200 GiB of address
@@ -104,7 +123,7 @@ func failedWALChild(t *testing.T) {
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &set); err != nil {
 		t.Fatal(err)
 	}
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 0, 0, 0, 0, nil)
+	w, err := openWALRun(dir, 64<<10, 0, 0, 0, 0, nil)
 	if err := unix.Setrlimit(unix.RLIMIT_NOFILE, &lim); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +202,7 @@ func TestALogsReopenAndCloseGiveBackItsZerosAndStage(t *testing.T) {
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +211,7 @@ func TestALogsReopenAndCloseGiveBackItsZerosAndStage(t *testing.T) {
 	}
 	syncWAL(t, w)
 	w.close()
-	w, err = openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 2, nil)
+	w, err = openWALRun(dir, 64<<10, 8*segSize, 0, 0, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +239,7 @@ func TestALogThatFailsInItsReopenLeavesNothing(t *testing.T) {
 	segSize = 1 << 20
 	t.Cleanup(func() { segSize = was })
 	dir := t.TempDir()
-	w, err := openWALRun(sysEnv{}, dir, 64<<10, 8*segSize, 0, 0, 1, nil)
+	w, err := openWALRun(dir, 64<<10, 8*segSize, 0, 0, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +265,7 @@ func TestALogThatFailsInItsReopenLeavesNothing(t *testing.T) {
 	fds, size := openFDs(t), procStatus(t, "VmSize")
 	var last error
 	for i := range opens {
-		w, err := openWALRun(sysEnv{}, dir, stage, 8*segSize, 0, 0, uint64(2+i), nil)
+		w, err := openWALRun(dir, stage, 8*segSize, 0, 0, uint64(2+i), nil)
 		if err == nil {
 			w.close()
 			t.Fatalf("open %d: the log opened with its segment read-only", i+1)

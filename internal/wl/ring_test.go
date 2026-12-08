@@ -9,13 +9,34 @@ import (
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
+// newTestRing is a ring of a page, whose mapping goes back when the test
+// ends (#1101).
 func newTestRing(t *testing.T) *ring {
 	t.Helper()
 	r, err := newRing(4096)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(r.close)
 	return r
+}
+
+// The shared fixtures give their mappings back when their test ends
+// (#1101): before, a store's tables and a ring's page stayed mapped until
+// the test binary's exit, and added up over a run.
+func TestTheFixturesReleaseTheirMappings(t *testing.T) {
+	var st *store
+	var r *ring
+	t.Run("a test", func(t *testing.T) {
+		st, _ = newTestStore(t)
+		r = newTestRing(t)
+	})
+	if !st.closed {
+		t.Error("the store of a test that ended is still mapped")
+	}
+	if r.mem != nil {
+		t.Error("the ring of a test that ended is still mapped")
+	}
 }
 
 // put writes p into the ring as a held span, or reports that the ring has

@@ -224,10 +224,17 @@ func TestFakeServerErrors(t *testing.T) {
 }
 
 // TestFakeServerPings sends so slowly that the server pings between
-// requests, and closes the connection if a ping goes unanswered.
+// requests, and closes the connection if a ping goes unanswered for
+// 300 ms. Two requests a second leave gaps past that, so a client that
+// answers a ping only at its next send, as one whose reader does not wake
+// its writer, is closed as one that never answers is. Answered within
+// 50 ms, a ping's answer, which waits for the client's reader and writer
+// to run, came late once on a loaded host, and the run read EOF 1.46 s in
+// (#764; #102 was the setup before the dial). #985's review: at ten
+// requests a second, gaps of 100 ms hid the late answer.
 func TestFakeServerPings(t *testing.T) {
-	fs := startFake(t, 0, 50*time.Millisecond)
-	s := fakeRun(t, fs, "/ok", 1024, 10, time.Second)
+	fs := startFake(t, 0, 300*time.Millisecond)
+	s := fakeRun(t, fs, "/ok", 1024, 2, 2*time.Second)
 	if len(s.errs) > 0 || s.ops < 3 {
 		t.Fatalf("ops %d, errors %v", s.ops, s.errs)
 	}

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/djosh34/tigerstore/internal/mvcc"
 	"github.com/djosh34/tigerstore/internal/simrun"
 	"github.com/djosh34/tigerstore/internal/wl"
 )
@@ -75,7 +76,7 @@ func (s *Sim) checkWL(res *Result) error {
 		if err := s.survivorReads(live); err != nil {
 			return err
 		}
-	} else if err := s.finalReads(live, model.Rev(), want.Kvs); err != nil {
+	} else if _, err := s.finalReads(live, model.Rev(), want.Kvs, false); err != nil {
 		return err
 	}
 	for _, r := range res.History {
@@ -251,8 +252,9 @@ func sameStates(nodes []*node) error {
 
 // finalReads reads every key of each live node at revision rev, which
 // the replayed record ends at, and its hash there, and checks that they
-// are want and the same on every node. A frozen node answers no call:
-// the nodes run while they are read, and the reads name the revision.
+// are want and the same on every node, and, if exact, that each node is
+// at rev. It returns the hash. A frozen node answers no call: the nodes
+// run while they are read, and the reads name the revision.
 //
 // A node the run rotted stops when a read reaches the rotted value, as
 // rotWL wants, and these reads, which read every key, may be the first
@@ -262,7 +264,7 @@ func sameStates(nodes []*node) error {
 // (rotStop), within rotStopWait: the checks leave out a node that did so
 // before them (live). An EOF alone, any other error, or no such stop in
 // time fails the run, and at least one node must answer.
-func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error {
+func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue, exact bool) (uint32, error) {
 	s.thaw()
 	defer func() { _ = s.freeze() }()
 	var hash uint32
@@ -272,7 +274,7 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		p, stops := n.proc, n.rotStops
 		s.mu.Unlock()
 		if p == nil {
-			return fmt.Errorf("node %d went down at the end", n.id)
+			return 0, fmt.Errorf("node %d went down at the end", n.id)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		// Every key in one answer, which in a long Kubernetes run is
@@ -283,7 +285,11 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 		// its hash after a wrong answer is not left out (#1129's review).
 		if err == nil && !proto.Equal(&pb.RangeResponse{Kvs: got.Kvs}, &pb.RangeResponse{Kvs: want}) {
 			cancel()
-			return fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+			return 0, fmt.Errorf("replaying the committed log gives %d keys at revision %d, node %d has %d", len(want), rev, n.id, len(got.Kvs))
+		}
+		if err == nil && exact && got.Header.GetRevision() != rev {
+			cancel()
+			return 0, fmt.Errorf("node %d is at revision %d, where its replay ends at %d", n.id, got.Header.GetRevision(), rev)
 		}
 		var h *pb.HashKVResponse
 		if err == nil {
@@ -296,7 +302,7 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 			// stop on rot that a background read found meanwhile does not
 			// excuse it (#1129's re-check).
 			if status.Code(err) != codes.Unavailable {
-				return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
+				return 0, fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
 			}
 			if why, ok := s.rotStoppedSince(n, stops); ok {
 				s.mu.Lock()
@@ -304,18 +310,18 @@ func (s *Sim) finalReads(live []*node, rev int64, want []*mvccpb.KeyValue) error
 				s.mu.Unlock()
 				continue
 			}
-			return fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
+			return 0, fmt.Errorf("node %d: the final reads at revision %d: %w", n.id, rev, err)
 		}
 		if first == nil {
 			first, hash = n, h.Hash
 		} else if h.Hash != hash {
-			return fmt.Errorf("node %d and node %d hash revision %d differently", n.id, first.id, rev)
+			return 0, fmt.Errorf("node %d and node %d hash revision %d differently", n.id, first.id, rev)
 		}
 	}
 	if first == nil {
-		return fmt.Errorf("no node finished the final reads at revision %d", rev)
+		return 0, fmt.Errorf("no node finished the final reads at revision %d", rev)
 	}
-	return nil
+	return hash, nil
 }
 
 // rotStopWait is how long the end's reads wait for a node whose read
@@ -369,8 +375,14 @@ func aliveLeases(imaged map[int64]int64, log []proto.Message) []int64 {
 
 // survivorReads reads every key of each live node of a run that lost its
 // quorum at the revision it applied to, and checks them against the log
-// up to there.
+// up to there: the node is at that revision, as nothing commits after
+// the loss, and survivors at the same revision hash it alike (#772).
 func (s *Sim) survivorReads(live []*node) error {
+	type at struct {
+		id   uint64
+		hash uint32
+	}
+	byRev := map[int64]at{}
 	for _, n := range live {
 		s.mu.Lock()
 		applied := n.proc.wl.turn.Applied
@@ -395,33 +407,103 @@ func (s *Sim) survivorReads(live []*node) error {
 		if err != nil {
 			return err
 		}
-		if err := s.finalReads([]*node{n}, model.Rev(), want.Kvs); err != nil {
+		hash, err := s.finalReads([]*node{n}, model.Rev(), want.Kvs, true)
+		if err != nil {
 			return err
 		}
+		if o, ok := byRev[model.Rev()]; ok && o.hash != hash {
+			return fmt.Errorf("survivors %d and %d hash revision %d differently", o.id, n.id, model.Rev())
+		}
+		byRev[model.Rev()] = at{n.id, hash}
 	}
 	return nil
 }
 
 // checkUnavailable checks a run that lost its quorum (Config.LoseQuorum):
-// no write that started after the loss succeeded, as none can commit.
-// An entry committed before the loss may still apply after it: a
-// survivor can learn its commit late.
+// no call that needs a quorum (needsQuorum) and started after the loss
+// succeeded: no write can commit, no ReadIndex round be answered, no
+// lease renewal's batch commit. An entry committed before the loss may
+// still apply after it: a survivor can learn its commit late.
 func (s *Sim) checkUnavailable(res *Result) error {
+	s.mu.Lock()
+	own := s.lossWrite
+	s.mu.Unlock()
+	if !own.tried && !own.skipped {
+		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms was never made", s.quorumLostAt/Millisecond)
+	}
+	if own.tried && own.err == nil {
+		return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms succeeded", s.quorumLostAt/Millisecond)
+	}
+	for _, op := range res.Log {
+		if p, ok := op.(*pb.PutRequest); ok && string(p.Key) == lossKey {
+			return fmt.Errorf("unavailable: the run's own write after the cluster lost its quorum at %d ms is in the committed log", s.quorumLostAt/Millisecond)
+		}
+	}
 	writes := 0
 	for _, r := range res.History {
-		if r.Call <= s.quorumLostAt || !isWrite(r.req) {
+		if r.Call <= s.quorumLostAt || !needsQuorum(r.req) {
 			continue
 		}
 		if r.Err == nil {
-			return fmt.Errorf("unavailable: client %d's write at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
+			return fmt.Errorf("unavailable: client %d's call at %d ms, after the cluster lost its quorum at %d ms, succeeded: %v",
 				r.Client, r.Call/Millisecond, s.quorumLostAt/Millisecond, r.req)
 		}
 		writes++
 	}
 	s.mu.Lock()
-	s.tracef("unavailable: %d writes after the loss of the quorum at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
+	s.tracef("unavailable: %d calls that need a quorum after the loss of it at %d ms, none succeeded", writes, s.quorumLostAt/Millisecond)
 	s.mu.Unlock()
 	return nil
+}
+
+// lossKey is the key of the run's own write after a quorum loss.
+const lossKey = "/quorum-lost/write"
+
+// writeAfterLoss writes lossKey through a node still up, a second after
+// the cluster lost its quorum: it must fail and stay out of the log
+// (checkUnavailable), and a run whose clients tried no write after the
+// loss still checks one (#772). With no node left it tries none.
+func (s *Sim) writeAfterLoss() {
+	var up *node
+	for up == nil {
+		if !s.sleep(Second) {
+			// The run ended with no node up to write through.
+			s.mu.Lock()
+			s.lossWrite.skipped = true
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Lock()
+		for _, n := range s.nodes {
+			if !n.out() && n.proc != nil {
+				up = n
+				break
+			}
+		}
+		s.mu.Unlock()
+	}
+	_, err := s.call(up, &pb.PutRequest{Key: []byte(lossKey), Value: []byte("after the loss")}, s.cfg.ClientTimeout)
+	s.mu.Lock()
+	s.lossWrite.tried, s.lossWrite.err = true, err
+	s.tracef("unavailable: the run's own write after the loss, through node %d: %v", up.id, err)
+	s.mu.Unlock()
+}
+
+// needsQuorum reports whether a call can succeed only with a quorum: a
+// write, a Txn that is not serializable (etcd answers one whose ops are
+// all serializable reads from the node's store), a linearizable read,
+// which a ReadIndex round answers, or a lease renewal, which wl
+// replicates in a batch (#772).
+func needsQuorum(req proto.Message) bool {
+	switch r := req.(type) {
+	case *pb.TxnRequest:
+		return !mvcc.IsTxnSerializable(r)
+	case *pb.LeaseKeepAliveRequest:
+		return true
+	case *pb.RangeRequest:
+		return !r.Serializable
+	}
+	return isWrite(req)
 }
 
 // isWrite reports whether req changes the store, which needs a quorum.

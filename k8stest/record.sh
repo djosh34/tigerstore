@@ -21,7 +21,7 @@ export PATH="$root/bin:$PATH"
 nodes=$(jq -er --arg s "$shape" '.[$s].nodes' k8stest/shapes.json)
 
 for f in kwok.yaml stage-fast.yaml; do
-  curl -fsSL --retry 3 "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/$f" -o "$results/$f"
+  curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -w '%{stderr}%{url_effective}: HTTP %{http_code}\n' "https://github.com/kubernetes-sigs/kwok/releases/download/v0.8.0/$f" -o "$results/$f"
 done
 sha256sum "$results/kwok.yaml" "$results/stage-fast.yaml" | tee "$results/kwok.sha256"
 kubectl apply -f "$results/kwok.yaml"

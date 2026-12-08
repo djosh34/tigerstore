@@ -17,7 +17,7 @@ func heldPair(t *testing.T, log logReader, l *memLog, sync []uint64) *node {
 	t.Cleanup(func() { _ = n.st.close() })
 	n.storage = newLogStorage(log)
 	var ents []*pb.Entry
-	for _, w := range []string{"entry one", "entry two"} {
+	for _, w := range []string{emptyBatch(1), emptyBatch(2)} {
 		i := uint64(len(ents) + 1)
 		e := &pb.Entry{Index: new(i), Term: new(uint64(1)), Data: []byte(w)}
 		if err := n.storage.append([]*pb.Entry{e}, []int64{addRecord(l, e)}); err != nil {

@@ -179,7 +179,9 @@ func (s *Sim) fork(img *image) {
 		s.traceDisk(n)
 	}
 	s.log, s.ckpts = img.log.clone(), maps.Clone(img.ckpts)
-	s.maxLogged, s.applied = img.maxLogged, img.applied
+	// The image's own entries are noted already: replayed in the fork,
+	// they leave the image's lease times alone (noteLeaseOps).
+	s.maxLogged, s.applied, s.revokesTo = img.maxLogged, img.applied, img.applied
 	s.expiredAt, s.revokedAt = maps.Clone(img.expiredAt), maps.Clone(img.revokedAt)
 	s.startRev, s.synth = img.start.Rev, img.synth
 }

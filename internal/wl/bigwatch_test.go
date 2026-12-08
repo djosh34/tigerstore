@@ -413,7 +413,7 @@ func TestAWatchCanceledBetweenItsFragmentsLosesNoOtherWatchsEvent(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.writeEvents(c, s, &n.w.ws[ib], []event{{key: id, rev: st.rev, kv: kv}})
+	n.writeEvents(c, s, &n.w.ws[ib], []event{{key: id, rev: st.rev, kv: kv}}, st.rev)
 	if err := n.watchRequest(c, s, appendBytesField(nil, 2, appendVarintField(nil, 1, 1))); err != nil {
 		t.Fatal(err)
 	}
