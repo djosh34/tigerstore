@@ -482,8 +482,14 @@ jobs:
           # into jobs/ itself, not into a directory of its name: the loop
           # below found no results in it (#1076).
           if compgen -G 'jobs/rtt-*' >/dev/null; then
-            only=jobs/bench-$(jq -r '.[0].name' <<<"$JOBS")
-            mkdir jobs.one && mv jobs/* jobs.one/ && mv jobs.one "$only"
+            if [ "$(jq length <<<"$JOBS")" -eq 1 ]; then
+              only=jobs/bench-$(jq -r '.[0].name' <<<"$JOBS")
+              mkdir jobs.one && mv jobs/* jobs.one/ && mv jobs.one "$only"
+            else
+              # The one artifact of several jobs does not say whose it is.
+              echo "Only one job of $(jq length <<<"$JOBS") left an artifact, which does not name its job: its runs are missing below." >> "$GITHUB_STEP_SUMMARY"
+              status=1
+            fi
           fi
           read -r first _ <<<"$RTTS"
           {
