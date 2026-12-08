@@ -230,6 +230,68 @@ func TestASortedRangeQueuedOnItsConnectionPlansWithWhatTheOthersLeave(t *testing
 	}
 }
 
+// A sorted Range within the whole room on arrival, but past what the
+// sorted Ranges being sent leave of it, is refused before any value is
+// read (#1136): with client b's sort planned and holding fifteen
+// sixteenths of the room, client a's over 100,000 of the keys, whose
+// records go in pieces, is refused from its keys' states. Before, it
+// read a piece of values, fetched if they were away, and was refused
+// when planned.
+func TestASortedRangePastWhatTheOthersLeaveIsRefusedBeforeItReads(t *testing.T) {
+	n, _ := testNode(t)
+	st, l := newTestStore(t)
+	n.st = st
+	st.setBudget(1, 0)
+	n.sizes = sizeFor(83 << 20)
+	keys := int(n.selRoom()/selKeySize) * 15 / 16
+	for i := range keys {
+		id, err := st.intern(fmt.Appendf(nil, "/k/%07d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.rev++
+		if _, err := st.put(id, []byte("v"), 0, st.rev, l.add("v"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.endApply()
+	sorted := func(end string, limit int) []byte {
+		m := appendBytesField(appendBytesField(nil, 1, []byte("/k/")), 2, []byte(end))
+		m = appendVarintField(m, 3, uint64(limit))
+		m = appendVarintField(m, 5, 2)    // descending
+		return appendVarintField(m, 6, 3) // by mod revision
+	}
+	n.connOut = n.sizes.connOut(2)
+	var cs [2]*client
+	for i := range cs {
+		c := newClient(&handoff{fd: -1, plain: true}, n)
+		c.takeBufs()
+		c.idx, c.gen = i, 1
+		c.flow.conn = 1 << 30
+		n.socks, n.gens = append(n.socks, c), append(n.gens, 1)
+		n.clients = i + 1
+		cs[i] = c
+	}
+	a, b := cs[0], cs[1]
+	sb := b.newStream(1, kRange)
+	sb.win = 8 // too small for its reply: it stays planned
+	n.startBig(b, sb, appendVarintField(sorted("/l", keys), 8, 1))
+	if len(n.bigs) != 1 || !n.bigs[0].planned {
+		t.Fatalf("b's sorted Range: %d queued; want it planned", len(n.bigs))
+	}
+	msg := sorted("/k/0100000", 1)
+	var req rangeReq
+	if err := parseRange(msg, &req); err != nil {
+		t.Fatal(err)
+	}
+	dropRecords(st)
+	loads := st.loads
+	n.serveRange(a, a.newStream(1, kRange), &req, msg)
+	if got := trailerMessage(t, a); st.loads != loads || len(n.bigs) != 1 || !strings.Contains(got, "refused past") {
+		t.Fatalf("a's sorted Range over 100000 keys, past what b's leaves: %d values read, %d ranges queued, answered %q; want it refused with none read", st.loads-loads, len(n.bigs), got)
+	}
+}
+
 // A range sorted past its room always goes in pieces, so serveRange
 // refuses from its keys' states the range planBig refuses (#980's
 // review): one record more than selRoom holds keys for, each of the
@@ -246,12 +308,11 @@ func TestASortPastItsRoomGoesInPieces(t *testing.T) {
 	}
 }
 
-// A sorted Range within its room on arrival reads its values, and if it
-// grows past the room while it waits to be planned, the plan refuses it
-// (#980's re-check; #1136 would bind the two to one revision). It waits
-// behind a large reply on its own connection, the one wait left (#981),
-// one key is added meanwhile, and once that reply ends it is refused,
-// its values read.
+// A sorted Range within its room on arrival that grows past the room
+// while it waits to be planned is refused by the plan (#980's re-check).
+// It waits behind a large reply on its own connection, the one wait left
+// (#981), one key is added meanwhile, and once that reply ends it is
+// refused.
 func TestASortedRangeThatGrowsPastItsRoomWhileItWaitsIsRefusedWhenPlanned(t *testing.T) {
 	n, _ := testNode(t)
 	st, l := newTestStore(t)
@@ -301,9 +362,11 @@ func TestASortedRangeThatGrowsPastItsRoomWhileItWaitsIsRefusedWhenPlanned(t *tes
 	dropRecords(st)
 	loads := st.loads
 	n.serveRange(a, ss, &req, msg)
-	if len(n.bigs) != 2 || !n.bigs[0].planned || n.bigs[1].planned || st.loads == loads {
-		t.Fatalf("over %d keys: %d ranges queued, %d values loaded; want a's sorted one waiting for its unsorted one, its values read", fit, len(n.bigs), st.loads-loads)
+	if len(n.bigs) != 2 || !n.bigs[0].planned || n.bigs[1].planned {
+		t.Fatalf("over %d keys: %d ranges queued; want a's sorted one waiting for its unsorted one", fit, len(n.bigs))
 	}
+	// Past the slots a sort reads at once (#908), it goes in pieces with
+	// no value read; before #908 it read a piece of them first.
 	t.Logf("over %d keys, within its room on arrival: %d values read before it waited", fit, st.loads-loads)
 	put(fit)
 	st.endApply()

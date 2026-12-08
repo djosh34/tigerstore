@@ -230,10 +230,12 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 		// is a range planBig refuses: its records pass oneShot at every
 		// budget, so it always goes in pieces, where planBig refused it
 		// only after reading (TestASortPastItsRoomGoesInPieces). One
-		// within selRoom reads its values, and if it is past what the
-		// sorted Ranges being sent leave of it (#981), or grows past that
-		// while it waits behind its connection's large reply, planBig
-		// refuses it then (#1136).
+		// within selRoom but past what the sorted Ranges being sent leave
+		// of it (#981) is refused here too, when it goes in pieces, its
+		// records past oneShot by their states (pastOneShot): planBig
+		// refused it only once its values were read (#1136). One that
+		// grows past the room while it waits behind its connection's
+		// large reply is still refused by planBig, its values read.
 		end := r.end
 		if len(end) == 1 && end[0] == 0 {
 			end = nil
@@ -243,7 +245,11 @@ func (n *node) serveRange(c *client, s *stream, r *rangeReq, msg []byte) {
 			rev = r.rev
 		}
 		if room := n.selRoom(); room > 0 {
-			if _, full := n.sortHeld(r, end, rev, room, true); full {
+			held, full := n.sortHeld(r, end, rev, room, true)
+			if left, _ := n.sortRoom(); !full && held*selKeySize > left && n.pastOneShot(r, end, rev) {
+				room, full = left, true
+			}
+			if full {
 				n.gs.rangesN++
 				n.refuseSortFull(c, s, room)
 				return
@@ -566,6 +572,32 @@ func (n *node) rangeKVs(r *rangeReq, kvs [][]byte, most int64) ([][]byte, int64,
 		kvs, more = kvs[:k0+int(r.limit)], true
 	}
 	return kvs, count, more, nil
+}
+
+// pastOneShot reports whether the records range r reads up to end at
+// rev pass oneShot, where rangeKVs stops and the range goes in pieces:
+// from their states, with no value read, and stopping once past it.
+func (n *node) pastOneShot(r *rangeReq, end []byte, rev int64) bool {
+	st := n.st
+	var taken, size int64
+	read, most := r.readLimit(), n.oneShot()
+	st.tree.scan(r.key, end, func(id uint32) bool {
+		ks, ok := st.stateAt(id, rev)
+		if !ok {
+			return true
+		}
+		if taken >= read {
+			return false
+		}
+		taken++
+		vlen := int(ks.vlen)
+		if r.keysOnly {
+			vlen = 0
+		}
+		size += int64(kvSize(int(st.keys[id].klen), vlen, ks.create, ks.mod, ks.ver, ks.lease))
+		return size <= most
+	})
+	return size > most
 }
 
 // slotSize is what a range holds for each candidate's slot: its record's
