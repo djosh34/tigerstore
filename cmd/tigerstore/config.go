@@ -13,6 +13,7 @@ import (
 	cconfig "go.etcd.io/etcd/server/v3/config"
 	"go.etcd.io/etcd/server/v3/embed"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/rafthttp"
+	"go.etcd.io/etcd/server/v3/features"
 	"go.uber.org/zap"
 	"sigs.k8s.io/yaml"
 
@@ -62,6 +63,11 @@ var errMaxRequestBytes = errors.New("--max-request-bytes is too large")
 
 // errMaxTxnOps refuses a --max-txn-ops above wl.MaxTxnOpsCeiling.
 var errMaxTxnOps = errors.New("--max-txn-ops is too large")
+
+// errLeaseCheckpoint refuses etcd's LeaseCheckpoint feature gate: wl has
+// no lease checkpoints (#758, #961), and a gate it reported on while
+// ignoring it claimed a feature it doesn't have.
+var errLeaseCheckpoint = errors.New("the LeaseCheckpoint feature gate is not supported")
 
 // config is a command line's configuration.
 type config struct {
@@ -182,6 +188,10 @@ func (c *config) parse(args []string, stdout io.Writer) error {
 	}
 	if err == nil && c.ec.MaxTxnOps > wl.MaxTxnOpsCeiling {
 		err = fmt.Errorf("%w: %d operations; tigerstore takes Txns of up to %d operations", errMaxTxnOps, c.ec.MaxTxnOps, wl.MaxTxnOpsCeiling)
+	}
+	if err == nil && c.ec.ServerFeatureGate.Enabled(features.LeaseCheckpoint) {
+		err = fmt.Errorf("%w: tigerstore has no lease checkpoints, so a new leader gives every lease its full TTL again; "+
+			"leave the gate off (with AllAlpha=true, add LeaseCheckpoint=false,LeaseCheckpointPersist=false)", errLeaseCheckpoint)
 	}
 	c.ec.V2Deprecation = cconfig.V2DeprDefault
 	if c.ec.WarningUnaryRequestDuration == 0 {
