@@ -454,7 +454,7 @@ func run(ctx context.Context, cfg Config) error {
 		m: n.metrics, prom: prom, set: set, cors: cfg.CORS, hosts: cfg.HostWhitelist, pprof: cfg.Pprof, raftStatus: l.raftStatus, read: l.healthRead,
 		clientCertAuth: cfg.ClientCertAuth, authOn: &n.metrics.authOn,
 	}
-	if l.http1, err = startHTTP1(ctx, l.self.ActiveConnection(), api); err != nil {
+	if l.http1, err = startHTTP1(ctx, l.self.ActiveConnection(), api, !cfg.NoGRPCGateway); err != nil {
 		return err
 	}
 	for _, ln := range cfg.MetricsListeners {

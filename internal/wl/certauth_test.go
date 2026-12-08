@@ -211,6 +211,21 @@ func TestAGatewayRefusesANamedCert(t *testing.T) {
 	}
 }
 
+// TestNoGatewayServesNoV3 is #1097: with --enable-grpc-gateway=false etcd
+// serves no /v3/ path, and its 400 for a named certificate, which is the
+// gateway's, is not applied (embed/serve.go). wl served the gateway and
+// the 400 whatever the flag said.
+func TestNoGatewayServesNoV3(t *testing.T) {
+	tc := newTestClusterOf(t, 1, func(tc *testCluster) { tc.config = func(c *Config) { c.NoGRPCGateway = true } })
+	c := tc.client(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	enableAuth(t, ctx, c)
+	if status, got := gatewayPut(t, ctx, tc, issue(t, tc, "x"), true, `{"key":"Z3c=","value":"MQ=="}`); status != http.StatusNotFound {
+		t.Errorf("a gateway put with no gateway, from a certificate named x: %d %s; want 404, as etcd answers a path it does not serve", status, got)
+	}
+}
+
 // TestAGatewayCallIsSizedWithNoCert is #1095's review (6): a gateway
 // call names no user by certificate, so with auth off and
 // --client-cert-auth its header holds the request ID alone, not the

@@ -76,9 +76,11 @@ type Config struct {
 	// the node; nil otherwise (sys.go).
 	Hooks Hooks
 	// CORS and HostWhitelist are etcd's --cors and --host-whitelist; Pprof
-	// serves /debug/pprof/, as --enable-pprof.
+	// serves /debug/pprof/, as --enable-pprof. NoGRPCGateway is
+	// --enable-grpc-gateway=false: /v3/ is not served (#1097).
 	CORS, HostWhitelist map[string]struct{}
 	Pprof               bool
+	NoGRPCGateway       bool
 	// Metrics is the node's set of etcd's metrics, a new one if nil;
 	// ExtensiveMetrics is --metrics extensive.
 	Metrics          *metrics.Set
